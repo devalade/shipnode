@@ -1,0 +1,177 @@
+[
+ {
+  "t": 0,
+  "type": "tick",
+  "gain": 0.5
+ },
+ {
+  "t": 0.5,
+  "type": "click",
+  "gain": 0.8
+ },
+ {
+  "t": 1,
+  "type": "click",
+  "gain": 0.75
+ },
+ {
+  "t": 1.5,
+  "type": "click",
+  "gain": 0.75
+ },
+ {
+  "t": 2,
+  "type": "click",
+  "gain": 0.75
+ },
+ {
+  "t": 2.5,
+  "type": "click",
+  "gain": 0.75
+ },
+ {
+  "t": 3,
+  "type": "click",
+  "gain": 0.75
+ },
+ {
+  "t": 3.5,
+  "type": "thump",
+  "gain": 1
+ },
+ {
+  "t": 4,
+  "type": "pop",
+  "gain": 0.7
+ },
+ {
+  "t": 6,
+  "type": "tick",
+  "gain": 0.6
+ },
+ {
+  "t": 6.5,
+  "type": "tick",
+  "gain": 0.6
+ },
+ {
+  "t": 7,
+  "type": "tick",
+  "gain": 0.6
+ },
+ {
+  "t": 7.5,
+  "type": "tick",
+  "gain": 0.6
+ },
+ {
+  "t": 8,
+  "type": "tick",
+  "gain": 0.6
+ },
+ {
+  "t": 8.5,
+  "type": "thump",
+  "gain": 0.9
+ },
+ {
+  "t": 10.5,
+  "type": "click",
+  "gain": 0.7
+ },
+ {
+  "t": 11.5,
+  "type": "thump",
+  "gain": 1
+ },
+ {
+  "t": 13,
+  "type": "click",
+  "gain": 0.5
+ },
+ {
+  "t": 13.5,
+  "type": "click",
+  "gain": 0.5
+ },
+ {
+  "t": 14,
+  "type": "click",
+  "gain": 0.5
+ },
+ {
+  "t": 14.5,
+  "type": "click",
+  "gain": 0.5
+ },
+ {
+  "t": 15,
+  "type": "click",
+  "gain": 0.5
+ },
+ {
+  "t": 15.5,
+  "type": "click",
+  "gain": 0.5
+ },
+ {
+  "t": 16,
+  "type": "thump",
+  "gain": 0.85
+ },
+ {
+  "t": 16.5,
+  "type": "whoosh",
+  "gain": 0.8
+ },
+ {
+  "t": 18,
+  "type": "tick",
+  "gain": 0.55
+ },
+ {
+  "t": 18.5,
+  "type": "tick",
+  "gain": 0.55
+ },
+ {
+  "t": 19,
+  "type": "tick",
+  "gain": 0.55
+ },
+ {
+  "t": 19.5,
+  "type": "thump",
+  "gain": 0.9
+ },
+ {
+  "t": 20,
+  "type": "tick",
+  "gain": 0.7
+ },
+ {
+  "t": 20.5,
+  "type": "tick",
+  "gain": 0.45
+ },
+ {
+  "t": 21,
+  "type": "tick",
+  "gain": 0.45
+ },
+ {
+  "t": 21.5,
+  "type": "tick",
+  "gain": 0.45
+ },
+ {
+  "t": 22,
+  "type": "click",
+  "gain": 0.7
+ },
+ {
+  "t": 24,
+  "type": "riser",
+  "gain": 0.5
+ }
+]

@@ -1,0 +1,821 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="assets/fonts/fonts.css" />
+    <style>
+      html, body { margin: 0; background: #0d0e0b; }
+      canvas { display: block; }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <script>
+      // ==========================================================================
+      // ShipNode launch film — 28s, 120 BPM, 56 beats.
+      //
+      // Render contract (motion-seek-engine):
+      //   window.seek(t) paints frame t. Nothing else drives time.
+      //   No Math.random, no Date, no timers, no state between frames.
+      //   M (springs, track, indicator, swapAlpha, shotAt, rng) is injected by
+      //   render.mjs before the first frame.
+      //
+      // Every string on screen is copied from the repo: website/src/components/
+      // Hero.astro, website/src/styles/docs.css, package.json, README.md.
+      // Timing comes from docs/beats.json (exact 120 BPM grid from score.mjs).
+      // ==========================================================================
+
+      const DUR = 28;
+      const SPB = 0.5; // 60 / 120
+
+      // --- brand tokens (website/src/styles/docs.css) ------------------------
+      const C = {
+        ink: '#0d0e0b',
+        inkRaised: '#16170f',
+        inkPanel: '#1f201a',
+        paper: '#f3f1e7',
+        paperDim: '#bab6a6',
+        paperFaint: '#807c70',
+        gold: '#d6a85d',
+        goldHi: '#f0c87a',
+        green: '#7bc38a',
+        hair: 'rgba(237,237,223,0.13)',
+      };
+
+      // --- the layout function: composition per format, never a crop --------
+      const FORMATS = {
+        '9:16': { w: 1080, h: 1920, pad: 84, type: 1.0, cols: 1, split: false },
+        '16:9': { w: 1920, h: 1080, pad: 96, type: 0.62, cols: 2, split: true },
+        '1:1': { w: 1080, h: 1080, pad: 84, type: 0.72, cols: 1, split: false },
+      };
+
+      // The renderer's --w/--h pick the composition, so one file serves all three.
+      const vp = { w: window.innerWidth, h: window.innerHeight };
+      let FORMAT = '9:16';
+      let best = Infinity;
+      for (const [k, v] of Object.entries(FORMATS)) {
+        const d = Math.abs(v.w / v.h - vp.w / vp.h);
+        if (d < best) { best = d; FORMAT = k; }
+      }
+      const F = { ...FORMATS[FORMAT] };
+      const cv = document.getElementById('c');
+      cv.width = F.w;
+      cv.height = F.h;
+      const g = cv.getContext('2d');
+      const W = F.w, H = F.h;
+      const CW = W - F.pad * 2; // content width
+      const TS = F.type; // type scale for this format
+
+      // Scaled geometry: everything is authored against a 1080-wide column and
+      // scaled by the format, so a 16:9 render is the same film recomposed.
+      const u = F.w / 1080;
+      const px = (n) => n * u;
+      const SANS = (w, size) => `${w} ${px(size) * TS * 1.0}px "Geist", sans-serif`;
+      const MONO = (w, size) => `${w} ${px(size) * TS * 1.0}px "JetBrains Mono", monospace`;
+
+      // --- drawing helpers ---------------------------------------------------
+      const clamp01 = (x) => M.clamp(x);
+
+      function text(str, x, y, o = {}) {
+        const { font = SANS(500, 34), color = C.paper, align = 'left',
+                tracking = '-0.01em', alpha = 1, blur = 0 } = o;
+        g.save();
+        g.globalAlpha *= alpha;
+        g.fillStyle = color;
+        g.font = font;
+        g.letterSpacing = tracking;
+        g.textAlign = align;
+        g.textBaseline = 'alphabetic';
+        if (blur > 0.05) g.filter = `blur(${px(blur)}px)`;
+        g.fillText(str, x, y);
+        g.restore();
+      }
+
+      function measure(str, font, tracking = '0em') {
+        g.save();
+        g.font = font;
+        g.letterSpacing = tracking;
+        const w = g.measureText(str).width;
+        g.restore();
+        return w;
+      }
+
+      // JetBrains Mono is monospace, so columns are a character grid — exactly
+      // how the site's console aligns its labels.
+      function charW(size) {
+        return measure('0', MONO(500, size));
+      }
+
+      function hairline(x, y, w, h, alpha = 1) {
+        g.save();
+        g.globalAlpha *= alpha;
+        g.fillStyle = C.hair;
+        g.fillRect(x, y, w, Math.max(1, px(h)));
+        g.restore();
+      }
+
+      function panel(x, y, w, h, o = {}) {
+        const { fill = C.inkRaised, border = true, shadow = false, alpha = 1 } = o;
+        g.save();
+        g.globalAlpha *= alpha;
+        if (shadow) {
+          g.shadowColor = 'rgba(5,6,4,0.32)';
+          g.shadowBlur = px(50);
+          g.shadowOffsetY = px(18);
+        }
+        g.fillStyle = fill;
+        g.fillRect(x, y, w, h);
+        g.restore();
+        if (border) {
+          g.save();
+          g.globalAlpha *= alpha;
+          g.strokeStyle = C.hair;
+          g.lineWidth = Math.max(1, px(1));
+          g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+          g.restore();
+        }
+      }
+
+      // The site's 88px grid, faded out toward the bottom. Static: it gives the
+      // black field texture without ever pulling the eye.
+      function grid(alphaMul = 1) {
+        const step = px(88);
+        g.save();
+        g.globalAlpha *= alphaMul;
+        for (let x = step; x < W; x += step) {
+          const a = Math.max(0, 1 - (x / W) * 0.35);
+          g.fillStyle = `rgba(237,237,223,${0.04 * a})`;
+          g.fillRect(Math.round(x), 0, 1, H);
+        }
+        for (let y = step; y < H; y += step) {
+          const fade = Math.max(0, 1 - y / (H * 0.9)); // masked out by 90% height
+          g.fillStyle = `rgba(237,237,223,${0.025 * fade})`;
+          g.fillRect(0, Math.round(y), W, 1);
+        }
+        g.restore();
+      }
+
+      function dot(cx, cy, r, color, alpha = 1, pulse = 0) {
+        g.save();
+        g.globalAlpha *= alpha;
+        g.fillStyle = color;
+        g.beginPath();
+        g.arc(cx, cy, px(r) * (1 + pulse * 0.12), 0, Math.PI * 2);
+        g.fill();
+        g.restore();
+      }
+
+      // Reveal a stroke progressively: dashoffset as a pure function of t.
+      function strokePath(pts, progress, color, width, alpha = 1) {
+        if (progress <= 0.001) return;
+        g.save();
+        g.globalAlpha *= alpha;
+        g.strokeStyle = color;
+        g.lineWidth = px(width);
+        g.lineCap = 'round';
+        g.lineJoin = 'round';
+        let total = 0;
+        const segs = [];
+        for (let i = 1; i < pts.length; i++) {
+          const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+          segs.push(d);
+          total += d;
+        }
+        g.setLineDash([total]);
+        g.lineDashOffset = total * (1 - clamp01(progress));
+        g.beginPath();
+        g.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
+        g.stroke();
+        g.restore();
+      }
+
+      // --- the mark (website/public/favicon.svg) -----------------------------
+      // Drawn on a 32-unit grid, scaled up. rx=8 is the icon's own radius and
+      // the one exception to "radius 0 everywhere".
+      function mark(x, y, size, progress, alpha = 1) {
+        const s = size / 32;
+        const P = (a, b) => [x + a * s, y + b * s];
+        g.save();
+        g.globalAlpha *= alpha;
+        g.fillStyle = C.ink;
+        g.beginPath();
+        const r = 8 * s;
+        g.roundRect(x, y, size, size, r);
+        g.fill();
+        g.strokeStyle = 'rgba(237,237,223,0.22)';
+        g.lineWidth = Math.max(1, px(1));
+        g.stroke();
+        g.restore();
+
+        const chev = [P(9, 11.5), P(14.5, 16), P(9, 20.5)];
+        const under = [P(16.5, 21), P(23, 21)];
+        const wire = [P(20.7, 10.5), P(16.5, 10.5), P(14, 13), P(14, 16)];
+        // wire first, then chevron, then the gold underscore, then the dot
+        strokePath(wire, clamp01(progress / 0.3), C.green, 1.45, alpha);
+        strokePath(chev, clamp01((progress - 0.2) / 0.35), C.paper, 2.15, alpha);
+        strokePath(under, clamp01((progress - 0.55) / 0.3), C.gold, 2.15, alpha);
+        const dp = clamp01((progress - 0.8) / 0.2);
+        if (dp > 0) {
+          const [cx, cy] = P(22.5, 10.5);
+          dot(cx, cy, 2.2 * (1 + (1 - dp) * 0.5), C.green, alpha * dp);
+        }
+      }
+
+      // How many trace rows have arrived: an integer 0..count, one per beat.
+// NOT M.clamp — clamp saturates at 1, which would cap this at a single row.
+function steps(t, t0, count, interval = 0.34) {
+  return Math.max(0, Math.min(count, Math.floor((t - t0) / interval)));
+}
+
+      // --- the terminal ------------------------------------------------------
+      // Hero.astro's console, verbatim strings, drawn in code so every line can
+      // arrive on its own beat.
+      const STEPS = [
+        ['rsync', './  ->  /var/www/api/releases/20260428194612'],
+        ['install', 'pnpm install --frozen-lockfile'],
+        ['build', 'pnpm run build'],
+        ['symlink', 'current -> releases/20260428194612'],
+        ['pm2', 'reload api --update-env'],
+        ['health', 'GET /health'],
+      ];
+
+      // Terminal metrics. monoSize and labelCols are set by the longest real trace
+      // line: 'deployed' is 8 chars, so the value column starts at 10 to leave a
+      // 2-char gap, and that 44-char rsync value then still clears the panel
+      // edge. The style guide's 28px floor is what this lands on.
+      const TERM = {
+        mono: F.split ? 19 : 28,
+        labelCols: 10,
+        x: F.pad / 2,
+        w: W - F.pad,
+      };
+
+      function terminal(t, opts = {}) {
+        const {
+          promptChars = 999, revealed = 6, healthOk = 0, deployed = 0,
+          x = TERM.x, w = TERM.w, y = F.h * 0.34, alpha = 1, monoSize = TERM.mono,
+        } = opts;
+        const box = { x, y, w, h: 0 };
+        if (alpha <= 0.001) return box;
+
+        const cw = charW(monoSize);
+        const rowH = px(monoSize) * 1.85;
+        const padX = px(monoSize) * 1.3;
+        const padY = px(monoSize) * 1.4;
+        const lines = 1 + revealed + (healthOk > 0 ? 1 : 0) + (deployed > 0 ? 1 : 0);
+        const barH = px(monoSize) * 1.15;
+        const h = rowH * lines + padY * 2 + barH;
+        box.h = h;
+
+        const appear = opts.appear ?? 1;
+        const hh = h * M.clamp(appear);
+
+        panel(x, y, w, hh, { fill: C.inkRaised, alpha });
+
+        if (appear > 0.6) {
+          const ba = (appear - 0.6) / 0.4;
+          hairline(x, y + barH, w, 1, alpha * ba);
+          const s = monoSize * 0.86;
+          const baseY = y + barH * 0.74;
+          text('deploy@vps-ams-04', x + padX, baseY, {
+            font: MONO(500, s), color: C.paperFaint, alpha: alpha * ba, tracking: '0.04em',
+          });
+          const rt = 'release healthy';
+          const rw = measure(rt, MONO(500, s), '0.04em');
+          const lx = x + w - padX - rw;
+          dot(lx - px(monoSize * 0.6), y + barH * 0.55, 4.5, C.green, alpha * ba);
+          text(rt, lx, baseY, {
+            font: MONO(500, s), color: C.green, alpha: alpha * ba, tracking: '0.04em',
+          });
+        }
+
+        const bodyY = y + barH + padY;
+        const line = (i) => bodyY + rowH * (i + 0.8);
+        const labelX = x + padX;
+        const valueX = labelX + cw * TERM.labelCols;
+
+        const cmd = '$ shipnode deploy';
+        const shown = Math.round(clamp01(promptChars) * cmd.length);
+        if (shown > 0) {
+          text(cmd.slice(0, shown), labelX, line(0), {
+            font: MONO(500, monoSize), color: C.paper, alpha: alpha * appear,
+          });
+          if (shown < cmd.length && Math.floor(t * 2.2) % 2 === 0) {
+            const cx2 = labelX + measure(cmd.slice(0, shown), MONO(500, monoSize)) + px(3);
+            g.save();
+            g.globalAlpha = alpha * 0.8;
+            g.fillStyle = C.gold;
+            g.fillRect(cx2, line(0) - px(monoSize) * 0.95, px(7), px(monoSize) * 1.05);
+            g.restore();
+          }
+        }
+
+        STEPS.slice(0, revealed).forEach(([label, value], i) => {
+          const isHealth = label === 'health';
+          const rowAlpha = alpha * appear;
+          const ry = line(i + 1);
+          text(label, labelX, ry, {
+            font: MONO(500, monoSize), color: C.gold, alpha: rowAlpha, tracking: '0.04em',
+          });
+          text(value, valueX, ry, {
+            font: MONO(500, monoSize), color: C.paperDim, alpha: rowAlpha, tracking: '0.02em',
+          });
+          // the health result is right-aligned, so the line never overflows
+          if (isHealth && healthOk > 0) {
+            const okA = rowAlpha * M.clamp(healthOk * 2);
+            const ok = '200 OK', ms = '47ms';
+            const msW = measure(ms, MONO(500, monoSize), '0.02em');
+            const rightX = x + w - padX;
+            text(ms, rightX, ry, {
+              font: MONO(500, monoSize), color: C.paperFaint, align: 'right',
+              alpha: okA * M.clamp(healthOk * 2 - 0.4), tracking: '0.02em',
+            });
+            text(ok, rightX - msW - cw * 2, ry, {
+              font: MONO(500, monoSize), color: C.green, align: 'right',
+              alpha: okA, tracking: '0.02em',
+            });
+          }
+        });
+
+        if (deployed > 0) {
+          const dAlpha = alpha * appear * M.clamp(deployed * 1.6);
+          text('deployed', labelX, line(revealed + 1), {
+            font: MONO(500, monoSize), color: C.green, alpha: dAlpha, tracking: '0.04em',
+          });
+          text('https://api.example.com', valueX, line(revealed + 1), {
+            font: MONO(500, monoSize), color: C.paper, alpha: dAlpha, tracking: '0.02em',
+          });
+        }
+
+        // never draw past the panel while it is wiping in
+        if (hh < h) {
+          g.save();
+          g.fillStyle = C.ink;
+          g.fillRect(x, y + hh, w, h - hh + 2);
+          g.restore();
+        }
+        return box;
+      }
+
+      // --- big display type --------------------------------------------------
+      function bigType(str, cx, cy, opts = {}) {
+        const { size = 116, alpha = 1, blur = 0, color = C.paper, weight = 700,
+                align = 'center', track = '-0.03em' } = opts;
+        text(str, cx, cy, {
+          font: SANS(weight, size), color, align, tracking: track, alpha, blur,
+        });
+      }
+
+      // A gold hairline above a mono kicker — the site's section-kicker pattern.
+      function kicker(str, x, y, alpha = 1, align = 'left') {
+        const s = 24;
+        const w = measure(str, MONO(500, s), '0.06em');
+        const ruleW = px(28);
+        const rx = align === 'center' ? x - w / 2 - ruleW - px(10) : x - ruleW - px(10);
+        g.save();
+        g.globalAlpha *= alpha;
+        g.fillStyle = C.gold;
+        g.fillRect(rx, y - px(9), ruleW, Math.max(2, px(2)));
+        g.restore();
+        text(str, x, y, {
+          font: MONO(500, s), color: C.gold, alpha, tracking: '0.06em', align,
+        });
+      }
+
+      // ==========================================================================
+      // Scenes. One object per shot; draw() receives LOCAL time.
+      // ==========================================================================
+      const SCENES = [
+        // 1 — HOOK: the terminal does the thing, in real time, on the beat.
+        {
+          from: 0, to: 3.5,
+          draw(t) {
+            grid(1);
+            const appear = M.clamp(t / 0.28);
+            const promptChars = M.clamp((t - 0.15) / 1.05);
+            const revealed = steps(t, 0.6, 6); // beats 2..7, one row per beat
+            const healthOk = M.clamp((t - 3.0) / 0.25);
+            const deployed = M.clamp((t - 3.15) / 0.3);
+            const outro = M.clamp((t - 3.3) / 0.2);
+
+            // mark + domain sit above the terminal, on the same column
+            const mAlpha = M.clamp((t - 3.05) / 0.2) * (1 - outro);
+            const markSize = px(78);
+            const markY = F.h * 0.14;
+            if (mAlpha > 0) {
+              mark(F.pad, markY, markSize, M.clamp((t - 3.05) / 0.35), mAlpha);
+              text('shipnode.dev', F.pad + markSize + px(28), markY + markSize * 0.66, {
+                font: MONO(500, 30), color: C.paperDim, alpha: mAlpha, tracking: '0.04em',
+              });
+            }
+
+            const box = terminal(t, {
+              promptChars, revealed, healthOk, deployed, appear,
+              alpha: 1 - outro * 0.55, y: F.h * 0.32,
+            });
+
+            // bottom strip: the site's own OG subtitle, as mono chrome
+            const stripA = M.clamp((t - 2.6) / 0.4) * (1 - outro * 0.8);
+            if (stripA > 0.001 && !F.split) {
+              const sy = F.h - F.pad - px(28);
+              hairline(TERM.x, sy - px(52), TERM.w, 1, stripA * 0.8);
+              text('zero-downtime Node.js deploys over SSH', TERM.x, sy, {
+                font: MONO(500, 30), color: C.paperDim, tracking: '0.06em', alpha: stripA,
+              });
+            }
+          },
+        },
+
+        // 2 — REWIND: everything collapses to one line.
+        {
+          from: 3.5, to: 5.6,
+          draw(t) {
+            grid(1);
+            const inT = M.clamp(t / 0.42);
+            const out = M.clamp((t - 1.75) / 0.35);
+            const cx = W / 2, cy = H * (F.split ? 0.52 : 0.46);
+            bigType('one command', cx, cy, {
+              size: F.split ? 104 : 116,
+              alpha: (1 - out) * M.clamp(inT * 2),
+              blur: (1 - M.clamp(inT * 1.6)) * 12 + out * 8,
+            });
+            kicker('120 bpm', cx, cy + px(56), (1 - out) * M.clamp((inT - 0.3) * 2), 'center');
+          },
+        },
+
+        // 3 — THE CEREMONY: five commands, one beat each, and a downtime bar.
+        {
+          from: 5.6, to: 10.0,
+          draw(t) {
+            grid(1);
+            const CHIPS = ['ssh', 'rsync', 'pm2 reload', 'caddy', 'restart'];
+            const cx = W / 2;
+            const top = H * (F.split ? 0.22 : 0.28);
+            kicker('the old way', cx, top, M.clamp(t / 0.3), 'center');
+
+            CHIPS.forEach((label, i) => {
+              const t0 = 0.4 + i * 0.5; // beat 13..17
+              const s = M.step(t, t0, 0.94, 1, 340, 30);
+              const a = M.clamp((t - t0) * 4) * (1 - M.clamp((t - 3.4 - i * 0.06) / 0.4) * 0.75);
+              if (a <= 0.001) return;
+              const size = 34;
+              const cw = charW(size);
+              const wpx = cw * label.length + px(size) * 2.4;
+              const hpx = px(size) * 2.3;
+              const perRow = F.split ? 3 : 2;
+              const col = i % perRow, row = Math.floor(i / perRow);
+              const gapX = px(24), gapY = px(34);
+              const rowW = perRow * wpx + (perRow - 1) * gapX;
+              const x = cx - rowW / 2 + col * (wpx + gapX);
+              const y = top + px(86) + row * (hpx + gapY);
+              g.save();
+              g.globalAlpha = a;
+              g.translate(x + wpx / 2, y + hpx / 2);
+              g.scale(s, s);
+              g.translate(-(x + wpx / 2), -(y + hpx / 2));
+              g.fillStyle = C.inkPanel;
+              g.fillRect(x, y, wpx, hpx);
+              g.strokeStyle = C.hair;
+              g.lineWidth = Math.max(1, px(1));
+              g.strokeRect(x + 0.5, y + 0.5, wpx - 1, hpx - 1);
+              g.restore();
+              text(label, x + wpx / 2, y + hpx * 0.66, {
+                font: MONO(500, size), color: C.paperDim, align: 'center', tracking: '0.04em', alpha: a,
+              });
+            });
+
+            // downtime bar fills under the chips, then the verdict
+            const barT = 2.9; // beat 18
+            const fill = M.clamp((t - barT) / 0.5);
+            // placed below the LAST chip row, so it can never sit on a chip
+            const perRow = F.split ? 3 : 2;
+            const chipRows = Math.ceil(CHIPS.length / perRow);
+            const by = top + px(86) + chipRows * (px(34) * 2.3 + px(34)) + px(46);
+            const barW = CW * 0.9, barH = px(12);
+            const bx = cx - barW / 2;
+            g.save();
+            g.globalAlpha *= M.clamp((t - barT) * 3);
+            g.fillStyle = 'rgba(237,237,223,0.08)';
+            g.fillRect(bx, by, barW, barH);
+            g.fillStyle = C.gold;
+            g.fillRect(bx, by, barW * fill, barH);
+            g.restore();
+            text('one window of downtime', cx, by + px(52), {
+              font: MONO(500, 26), color: C.gold, align: 'center', tracking: '0.06em',
+              alpha: M.clamp((t - barT - 0.1) * 3),
+            });
+
+            const vT = 3.4; // beat 20
+            bigType('that was the old way', cx, H * (F.split ? 0.72 : 0.70), {
+              size: F.split ? 60 : 68,
+              alpha: M.clamp((t - vT) * 3),
+              blur: (1 - M.clamp((t - vT) * 2)) * 10,
+            });
+          },
+        },
+
+        // 4 — THE TURN: releases panel, and the symlink slide. The film's idea.
+        {
+          from: 10.0, to: 13.0,
+          draw(t) {
+            grid(1);
+            const cx = W / 2;
+            const top = H * (F.split ? 0.18 : 0.2);
+            kicker('releases/', F.pad, top, M.clamp(t / 0.3));
+
+            // Three stacked rows, each with its own baseline, so nothing can
+            // collide: the previous release, the new release, then the symlink.
+            const panelX = F.pad / 2, panelW = W - F.pad;
+            const rowH = px(96);
+            const py = top + px(52);
+            const ph = rowH * 3 + px(24);
+            const rise = M.clamp(t / 0.45);
+            panel(panelX, py + (1 - rise) * px(20), panelW, ph * rise, {
+              fill: C.inkRaised, shadow: true, alpha: rise,
+            });
+
+            const OLD = '20260428180603';
+            const NEW = '20260428194612';
+            const inset = px(36);
+            const baseY = py + px(24) + px(46); // row 1 baseline
+
+            // row 1 — the release that already exists
+            text(OLD, panelX + inset, baseY, {
+              font: MONO(500, 32), color: C.paperFaint, tracking: '0.04em', alpha: rise,
+            });
+            hairline(panelX + inset, baseY + px(22), panelW - inset * 2, 1, rise * 0.6);
+
+            // row 2 — the new release grows from nothing; contents after the height
+            const gT = 1.0; // beat 23
+            const nTop = baseY + px(46);
+            const gh = px(74) * M.step(t, gT, 0, 1, 220, 26);
+            g.save();
+            g.globalAlpha *= rise;
+            g.fillStyle = C.inkPanel;
+            g.fillRect(panelX + inset, nTop, panelW - inset * 2, gh);
+            g.strokeStyle = C.gold;
+            g.globalAlpha *= rise * 0.5;
+            g.lineWidth = Math.max(1, px(1));
+            g.strokeRect(panelX + inset + 0.5, nTop + 0.5, panelW - inset * 2 - 1, gh - 1);
+            g.restore();
+            text(NEW, panelX + inset + px(20), nTop + px(50), {
+              font: MONO(500, 32), color: C.goldHi, tracking: '0.04em',
+              alpha: M.clamp((t - gT - 0.25) * 4),
+            });
+
+            // row 3 — THE FLIP. beat 24 in film time (t = 11.5s), so t = 1.5 here.
+            const fT = 1.5;
+            const sy = nTop + px(74) + px(46);
+            const trackX = panelX + inset + measure('current -> ', MONO(500, 30), '0.04em');
+            const trackW = panelW - inset * 2 - (trackX - panelX - inset) - px(70);
+            const ind = M.indicator(t, [[0, 0], [fT, 1]], 320, 30, 140, 22);
+            const flipA = M.clamp((t - fT + 0.3) * 5);
+
+            if (flipA > 0) {
+              // label first, so the track starts after it and never runs off-frame
+              text('current', panelX + inset, sy, {
+                font: MONO(500, 30), color: C.paper, tracking: '0.04em', alpha: flipA,
+              });
+              g.save();
+              g.globalAlpha *= flipA;
+              g.fillStyle = 'rgba(214,168,93,0.16)';
+              g.fillRect(trackX, sy - px(11), trackW, px(8));
+              const l = Math.min(ind.left, ind.right);
+              const r = Math.max(ind.left, ind.right);
+              g.fillStyle = C.gold;
+              g.fillRect(trackX + l * trackW, sy - px(12), Math.max(px(6), (r - l) * trackW), px(10));
+              g.restore();
+              dot(trackX + trackW + px(26), sy - px(6), 7, C.green, flipA, M.clamp((t - fT) * 3));
+
+              // the release it points at, right-aligned inside the panel
+              const landed = M.clamp((t - fT) * 4);
+              text(NEW, panelX + panelW - inset, sy, {
+                font: MONO(500, 30), color: C.goldHi, align: 'right', tracking: '0.04em', alpha: landed,
+              });
+            }
+          },
+        },
+
+        // 5 — THE PROOF: the trace again, then rollback snaps it back.
+        {
+          from: 13.0, to: 17.5,
+          draw(t) {
+            grid(1);
+            const revealed = steps(t, 0.1, 6); // beats 27..32
+            const healthOk = M.clamp((t - 3.0) / 0.25);
+            const terminalAlpha = 1 - M.clamp((t - 3.5) / 0.4) * 0.5;
+            terminal(t, {
+              promptChars: 1, revealed, healthOk, deployed: 0, appear: 1,
+              alpha: terminalAlpha, y: F.h * (F.split ? 0.24 : 0.28),
+            });
+
+            // rollback: the symlink snaps back one release, no hesitation
+            const rT = 3.5; // beat 34
+            const a = M.clamp((t - rT) / 0.3);
+            if (a > 0) {
+              const cx = W / 2;
+              const y = H * (F.split ? 0.72 : 0.74);
+              const size = 34;
+              const label = 'shipnode rollback';
+              const cw = charW(size);
+              const wpx = cw * label.length + px(size) * 2.6;
+              const hpx = px(size) * 2.4;
+              const x = cx - wpx / 2;
+              g.save();
+              g.globalAlpha = a;
+              g.fillStyle = C.inkPanel;
+              g.fillRect(x, y, wpx, hpx);
+              g.strokeStyle = C.green;
+              g.lineWidth = Math.max(1, px(1));
+              g.strokeRect(x + 0.5, y + 0.5, wpx - 1, hpx - 1);
+              g.restore();
+              text(label, cx, y + hpx * 0.66, {
+                font: MONO(500, size), color: C.green, align: 'center', tracking: '0.04em', alpha: a,
+              });
+              // the arrow going back, and the release it lands on
+              const back = M.clamp((t - rT - 0.2) / 0.3);
+              text('-> 20260428180603', cx, y + hpx + px(52), {
+                font: MONO(500, 28), color: C.paperDim, align: 'center', tracking: '0.04em',
+                alpha: back, blur: (1 - back) * 8,
+              });
+              text('rollback --steps 3', cx, y + hpx + px(104), {
+                font: MONO(500, 28), color: C.paperDim, align: 'center', tracking: '0.06em',
+                alpha: back,
+              });
+            }
+          },
+        },
+
+        // 6 — THE CLAIM: the stack, then no Docker.
+        {
+          from: 17.5, to: 20.5,
+          draw(t) {
+            grid(1);
+            const cx = W / 2;
+            const WORDS = ['PM2', 'CADDY', 'SSH'];
+            const y = H * (F.split ? 0.46 : 0.42);
+            const size = F.split ? 72 : 84;
+            const gap = px(72);
+            const ws = WORDS.map((w) => measure(w, SANS(700, size), '-0.03em'));
+            const total = ws.reduce((a, b) => a + b, 0) + gap * (WORDS.length - 1);
+            WORDS.forEach((w, i) => {
+              const t0 = 0.5 + i * 0.5; // beats 37..39
+              const a = M.clamp((t - t0) * 4);
+              if (a <= 0.001) return;
+              const x = cx - total / 2 + ws.slice(0, i).reduce((s, v) => s + v, 0) + i * gap;
+              bigType(w, x + ws[i] / 2, y, {
+                size, alpha: a, blur: (1 - M.clamp((t - t0) * 2)) * 10, align: 'center',
+              });
+              if (i < WORDS.length - 1) {
+                dot(x + ws[i] + gap / 2, y - px(size * 0.26), 5, C.gold, a * 0.85);
+              }
+            });
+
+            // no Docker required, with Docker struck once
+            const nT = 2.5; // beat 40
+            const a = M.clamp((t - nT) * 3);
+            const strike = M.clamp((t - 2.75) / 0.25);
+            const ny = H * (F.split ? 0.66 : 0.74);
+            const nsize = F.split ? 72 : 96;
+            const parts = ['no ', 'Docker', ' required'];
+            const widths = parts.map((p) => measure(p, SANS(700, nsize), '-0.03em'));
+            const wtotal = widths.reduce((s, v) => s + v, 0);
+            let x = cx - wtotal / 2;
+            parts.forEach((p, i) => {
+              text(p, x, ny, {
+                font: SANS(700, nsize), color: i === 1 ? C.paperFaint : C.paper,
+                tracking: '-0.03em', alpha: a,
+              });
+              if (i === 1 && strike > 0) {
+                g.save();
+                g.globalAlpha = a * strike;
+                g.strokeStyle = C.gold;
+                g.lineWidth = Math.max(3, px(6));
+                g.lineCap = 'round';
+                g.beginPath();
+                const yy = ny - px(nsize * 0.3);
+                g.moveTo(x - px(8), yy);
+                g.lineTo(x + widths[1] * strike + px(8), yy);
+                g.stroke();
+                g.restore();
+              }
+              x += widths[i];
+            });
+          },
+        },
+
+        // 7 — INSTALL: the command types itself out.
+        {
+          from: 20.5, to: 25.5,
+          draw(t) {
+            grid(1);
+            const cmd = 'npm i -D @devalade/shipnode';
+            const size = F.split ? 30 : 34;
+            const cw = charW(size);
+            const padX = px(size) * 1.6;
+            const padY = px(size) * 1.5;
+            const w = Math.min(CW, cw * cmd.length + padX * 2);
+            const h = px(size) * 2.4 + padY;
+            const x = F.pad, y = H * (F.split ? 0.32 : 0.38);
+
+            const chars = Math.round(M.clamp(t / 1.6) * cmd.length);
+            const shown = cmd.slice(0, chars);
+            panel(x, y, w, h, { fill: C.inkRaised, shadow: true });
+
+            // the $ prompt, always there
+            text('$', x + padX, y + padY + px(size), {
+              font: MONO(500, size), color: C.paperFaint, tracking: '0.04em',
+            });
+            text(shown, x + padX + cw * 3, y + padY + px(size), {
+              font: MONO(500, size), color: C.paper, tracking: '0.02em',
+            });
+            if (chars < cmd.length && Math.floor(t * 2.4) % 2 === 0) {
+              const cx2 = x + padX + cw * 3 + measure(shown, MONO(500, size), '0.02em') + px(3);
+              g.save();
+              g.globalAlpha = 0.85;
+              g.fillStyle = C.gold;
+              g.fillRect(cx2, y + padY + px(size) - px(size) * 0.95, px(7), px(size) * 1.05);
+              g.restore();
+            }
+            // copy glyph fills in at the end
+            const cA = M.clamp((t - 1.5) / 0.25);
+            if (cA > 0) {
+              const gx = x + w - padX - px(20), gy = y + padY + px(size * 0.9);
+              g.save();
+              g.globalAlpha = cA;
+              g.strokeStyle = C.gold;
+              g.lineWidth = Math.max(1, px(2));
+              g.strokeRect(gx, gy - px(14), px(15), px(15));
+              g.beginPath();
+              g.moveTo(gx + px(11), gy - px(19));
+              g.lineTo(gx - px(3), gy - px(3));
+              g.stroke();
+              g.restore();
+            }
+
+            // docs CTA
+            const cT = 2.0; // beat 45
+            const ca = M.clamp((t - cT) * 2.5);
+            text('shipnode.dev/docs', x, y + h + px(76), {
+              font: MONO(500, 34), color: C.goldHi, tracking: '0.04em',
+              alpha: ca, blur: (1 - ca) * 10,
+            });
+          },
+        },
+
+        // 8 — LOCKUP: the mark draws itself, then the wordmark holds.
+        {
+          from: 25.5, to: DUR,
+          draw(t) {
+            grid(1 + M.clamp((t - 0.3) / 0.8) * 0.6); // the grid lifts a little
+            const cx = W / 2;
+            const size = px(120);
+            const my = H * (F.split ? 0.34 : 0.38);
+            const mp = M.clamp(t / 0.9);
+            mark(cx - size / 2, my, size, mp, M.clamp(t / 0.2));
+
+            const wa = M.clamp((t - 0.7) * 2);
+            bigType('ShipNode', cx, my + size + px(96), {
+              size: F.split ? 76 : 92, alpha: wa, blur: (1 - M.clamp((t - 0.7) * 1.6)) * 12,
+            });
+
+            const sa = M.clamp((t - 1.1) * 2);
+            const strip = 'v3.2.0  ·  @devalade/shipnode  ·  zero-downtime';
+            text(strip, cx, my + size + px(160), {
+              font: MONO(500, 26), color: C.paperDim, align: 'center', tracking: '0.06em', alpha: sa,
+            });
+
+            // the health line, as on the OG image
+            const ha = M.clamp((t - 1.4) * 2);
+            const hy = my + size + px(240);
+            const label = 'HEALTH OK';
+            const lw = measure(label, MONO(500, 24), '0.06em');
+            const lx = cx - px(150);
+            dot(lx - px(18), hy - px(8), 6, C.green, ha, t * 1.6);
+            text(label, lx, hy, { font: MONO(500, 24), color: C.green, tracking: '0.06em', alpha: ha });
+            text('200 GET /health', lx + lw + px(24), hy, {
+              font: MONO(500, 24), color: C.paperFaint, tracking: '0.06em', alpha: ha,
+            });
+          },
+        },
+      ];
+
+      // ==========================================================================
+      function draw(t) {
+        g.fillStyle = C.ink;
+        g.fillRect(0, 0, W, H);
+        const { scene, local } = M.shotAt(t, SCENES);
+        scene.draw(local);
+      }
+
+      window.seek = (t) => { draw(t); return true; };
+
+      // Live preview in a normal browser; off under the headless renderer.
+      if (!navigator.webdriver) {
+        const t0 = performance.now();
+        (function loop() { draw(((performance.now() - t0) / 1000) % DUR); requestAnimationFrame(loop); })();
+      }
+    </script>
+  </body>
+</html>

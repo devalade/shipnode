@@ -1,0 +1,16 @@
+/* Local copies of the site's own faces, so a render is deterministic and offline.
+   Both are variable fonts: one file covers the whole weight range. */
+@font-face {
+  font-family: 'Geist';
+  src: url('assets/fonts/geist.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('assets/fonts/jetbrains-mono.woff2') format('woff2');
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: block;
+}
