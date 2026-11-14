@@ -125,7 +125,7 @@ describe('BackendStrategy.setupEnvironment', () => {
     await strategy.setupEnvironment!(makeCtx(executor));
 
     const cmd = executor.getLastCommand()!.command;
-    expect(cmd).toContain('mise use -y "node@lts"');
+    expect(cmd).toContain('mise use -y "node@24"');
     expect(cmd).toContain('npm ci');
   });
 

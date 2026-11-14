@@ -145,6 +145,8 @@ export function buildTasks(executor: RemoteExecutor, config: ShipnodeConfig, own
   const effectiveUser = ownerUser ?? config.ssh.user;
   const hasApps = config.apps.length > 0;
   const hasAccessories = Object.keys(config.accessories ?? {}).length > 0;
+  // OpenOrange apps keep their state in a Rivet engine container (ADR-0011).
+  const needsDocker = hasAccessories || config.apps.some((app) => app.runtime === 'orange');
 
   return new Listr(
     [
@@ -239,7 +241,7 @@ export function buildTasks(executor: RemoteExecutor, config: ShipnodeConfig, own
             'fi',
           ),
       }] : []),
-      ...(hasAccessories ? [{
+      ...(needsDocker ? [{
         title: 'Docker',
         task: () =>
           executor.execOrThrow(
@@ -342,7 +344,7 @@ async function configurePm2Startup(
     'SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; ' +
     `OWNER=${shellQuote(effectiveUser)}; HOME_DIR=$(getent passwd "$OWNER" | cut -d: -f6); ` +
     `PM2_BIN=$(${resolvePm2}); ` +
-    `[ -n "$HOME_DIR" ] && [ -x "$PM2_BIN" ] && ` +
+    `[ -n "$HOME_DIR" ] && $SUDO test -x "$PM2_BIN" && ` +
     `$SUDO env PATH="$(dirname "$PM2_BIN"):$PATH" "$PM2_BIN" startup systemd -u "$OWNER" --hp "$HOME_DIR" && ` +
     `$SUDO test -f ${shellQuote(`/etc/systemd/system/${unit}`)} && ` +
     `$SUDO systemctl is-enabled --quiet ${shellQuote(unit)} && ` +

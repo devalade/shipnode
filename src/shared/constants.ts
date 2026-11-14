@@ -88,3 +88,14 @@ export const PKG_MANAGER_COMMANDS: Record<string, { install: string; run: string
   pnpm: { install: 'pnpm install', run: 'pnpm' },
   bun: { install: 'bun install', run: 'bun run' },
 } as const;
+
+/**
+ * The Node version `setup` installs for `lts`. Every command must resolve `lts`
+ * the same way: mise's own `lts` moves (Node 26 became LTS) and a release
+ * pinned to it would run a Node that has no PM2 installed.
+ */
+export const LTS_NODE_VERSION = '24';
+
+export function resolveNodeVersion(nodeVersion: string): string {
+  return nodeVersion === 'lts' ? LTS_NODE_VERSION : nodeVersion;
+}

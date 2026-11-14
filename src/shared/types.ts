@@ -92,7 +92,21 @@ export interface Pm2Config {
 }
 
 /** Process supervisor for a backend app. `pm2` is the default. */
-export type AppRuntime = 'pm2' | 'watt';
+export type AppRuntime = 'pm2' | 'watt' | 'orange';
+
+/**
+ * Settings for the `orange` runtime: a Cloudflare Worker run by OpenOrange's
+ * `orange serve`, with Durable Objects, D1 and KV stored in a Rivet engine on
+ * the same server. See ADR-0011.
+ */
+export interface OrangeConfig {
+  /** Wrangler config OpenOrange packages. Defaults to `wrangler.jsonc`. */
+  config: string;
+  /** Local build command run before packaging. Defaults to the `build` script. */
+  build?: string;
+  /** Rivet engine image started on each server. */
+  engineImage: string;
+}
 
 /**
  * Settings for the opt-in `watt` runtime (wattpm — worker threads sharing the
@@ -257,11 +271,14 @@ export interface ShipnodeApp {
   domain?: string;
   caddy?: {
     append?: string;
+    /** Serve plain HTTP on the domain; TLS terminates upstream (e.g. Cloudflare Flexible). */
+    http?: boolean;
   };
   pm2?: Pm2Config;
   /** Process supervisor. Defaults to `pm2`; `watt` is opt-in and needs `watt`. */
   runtime?: AppRuntime;
   watt?: WattConfig;
+  orange?: OrangeConfig;
   docker?: DockerConfig;
   healthCheck: HealthCheckConfig;
   envFile: string;

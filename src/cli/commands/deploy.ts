@@ -372,6 +372,9 @@ function renderAppPlan(
   } else if (app.appType === 'frontend') {
     buildRows.push(['', 'npm run build']);
     buildRows.push(['output', app.buildDir ?? 'dist/ (auto-detected)']);
+  } else if (app.runtime === 'orange') {
+    buildRows.push(['', app.orange?.build ?? 'build script, locally']);
+    buildRows.push(['package', `orange deploy --dry-run -c ${app.orange?.config ?? 'wrangler.jsonc'}`]);
   } else {
     buildRows.push(['', chalk.dim('runs on remote server')]);
   }

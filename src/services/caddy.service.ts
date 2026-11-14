@@ -8,9 +8,18 @@ export function renderCaddyAppend(app: ShipnodeApp): string {
   return append ? `\n\n    ${append.replace(/\n/g, '\n    ')}\n` : '';
 }
 
+/**
+ * The site address for an app's domain. `caddy.http` serves plain HTTP: TLS
+ * terminates in front of the server (Cloudflare's Flexible mode), and a bare
+ * domain would make Caddy redirect every proxied request back to HTTPS forever.
+ */
+export function siteAddress(app: ShipnodeApp): string {
+  return app.caddy?.http ? `http://${app.domain}` : `${app.domain}`;
+}
+
 export function generateBackendCaddyfile(app: ShipnodeApp, port: number): string {
   const append = renderCaddyAppend(app);
-  return `${app.domain} {
+  return `${siteAddress(app)} {
     reverse_proxy localhost:${port}
 
     encode gzip
@@ -78,7 +87,7 @@ ${append}}`;
 
 export function generateFrontendCaddyfile(app: ShipnodeApp, servePath: string): string {
   const append = renderCaddyAppend(app);
-  return `${app.domain} {
+  return `${siteAddress(app)} {
     root * ${servePath}
     file_server
 
