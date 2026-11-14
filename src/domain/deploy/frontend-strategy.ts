@@ -4,6 +4,7 @@ import { resolve } from 'path';
 import type { ShipnodeConfig, ShipnodeApp } from '../../shared/types.js';
 import { getRunCommand, detectPkgManager } from '../framework/detector.js';
 import type { DeploymentStrategy, StrategyContext } from './strategy.js';
+import { rsyncRemoteShell } from '../../infrastructure/ssh/rsync.js';
 
 export class FrontendStrategy implements DeploymentStrategy {
   readonly name = 'frontend';
@@ -27,7 +28,7 @@ export class FrontendStrategy implements DeploymentStrategy {
       '-avz',
       '--progress',
       '--delete',
-      '-e', `ssh -p ${this.workspace.ssh.port}`,
+      '-e', rsyncRemoteShell(this.workspace.ssh),
       '--exclude', 'shared/',
       '--exclude', '.shipnode/',
       '--exclude', 'releases/',

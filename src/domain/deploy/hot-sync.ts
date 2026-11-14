@@ -13,6 +13,7 @@ import { readDeployState, portFor } from './blue-green.js';
 import { runWithDotenv } from './dotenv.js';
 import { envSymlinkCommand } from './env-links.js';
 import { isWatt, resolveWattUnits, restartUnitCommand } from '../runtime/watt.js';
+import { rsyncRemoteShell } from '../../infrastructure/ssh/rsync.js';
 
 /**
  * The `deploy --watch` inner loop: patch the *live* release in place and reload.
@@ -159,7 +160,7 @@ export class HotSync {
       '-a',
       '--delete',
       '--out-format=%n',
-      '-e', `ssh -p ${this.config.ssh.port}`,
+      '-e', rsyncRemoteShell(this.config.ssh),
       '--exclude', 'shared/',
       '--exclude', '.shipnode/',
       '--exclude', 'releases/',
@@ -243,7 +244,7 @@ export class HotSync {
     const baseArgs = [
       '-a',
       '--out-format=%n',
-      '-e', `ssh -p ${this.config.ssh.port}`,
+      '-e', rsyncRemoteShell(this.config.ssh),
       ...RSYNC_DEFAULT_EXCLUDES.flatMap((exclude) => ['--exclude', exclude]),
       ...(await this.ignoreFileArgs()),
     ];

@@ -37,8 +37,9 @@ type AssembleInput = {
   domain?: string;
   caddy?: ShipnodeApp['caddy'];
   pm2?: LegacyPm2Input | Pm2Config;
-  runtime?: 'pm2' | 'watt';
+  runtime?: 'pm2' | 'watt' | 'orange';
   watt?: { main: string; module?: string; maxHeapUsed?: string };
+  orange?: { config?: string; build?: string; engineImage?: string };
   backend?: { port?: number };
   healthCheck?: unknown;
   envFile?: string;

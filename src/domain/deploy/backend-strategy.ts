@@ -8,7 +8,7 @@ import { getPm2Name } from '../pm2/apps.js';
 import { coloredWebName } from './blue-green.js';
 import { drainCommand, pm2DeleteExactCommand, reapColourCommand, reapsPreviousColour } from './retention.js';
 import { getInstallCommand, getRunCommand, detectPkgManager } from '../framework/detector.js';
-import { RSYNC_DEFAULT_EXCLUDES } from '../../shared/constants.js';
+import { RSYNC_DEFAULT_EXCLUDES, resolveNodeVersion } from '../../shared/constants.js';
 import { DeployError } from '../../shared/errors.js';
 import type { DeploymentStrategy, StrategyContext } from './strategy.js';
 import { runWithDotenv, uploadEnvironmentFile } from './dotenv.js';
@@ -19,6 +19,7 @@ import {
   renderRuntimeConfig, renderUnit, restartUnitCommand, runScriptName, stopUnitCommand, wattEnsureInstalledCommand, wattInstalledGuard, wattUnitName,
 } from '../runtime/watt.js';
 import type { DeployColor } from './blue-green.js';
+import { rsyncRemoteShell } from '../../infrastructure/ssh/rsync.js';
 
 function escapeSingleQuotes(s: string): string {
   return s.replace(/'/g, "\\'");
@@ -37,15 +38,15 @@ function parseCommand(command: string | undefined, pkgManager: string): { script
 }
 
 export class BackendStrategy implements DeploymentStrategy {
-  readonly name = 'backend';
+  readonly name: string = 'backend';
 
   constructor(
-    private workspace: ShipnodeConfig,
-    private app: ShipnodeApp,
-    private cwd: string,
+    protected workspace: ShipnodeConfig,
+    protected app: ShipnodeApp,
+    protected cwd: string,
   ) {}
 
-  private get appPath(): string {
+  protected get appPath(): string {
     return `${this.workspace.remotePath}/${this.app.name}`;
   }
 
@@ -57,7 +58,7 @@ export class BackendStrategy implements DeploymentStrategy {
     const args = [
       '-avz',
       '--progress',
-      '-e', `ssh -p ${this.workspace.ssh.port}`,
+      '-e', rsyncRemoteShell(this.workspace.ssh),
       ...excludes.flatMap((e) => ['--exclude', e]),
       ...(hasIgnoreFile ? ['--exclude-from', ignoreFile] : []),
       `${this.cwd}/`,
@@ -77,7 +78,7 @@ export class BackendStrategy implements DeploymentStrategy {
    * Never in CI. There the env belongs to `ci env-sync` (ADR-0006), and a missing
    * file is a misconfigured workflow rather than a first deploy.
    */
-  private async provisionFirstEnv(ctx: StrategyContext): Promise<void> {
+  protected async provisionFirstEnv(ctx: StrategyContext): Promise<void> {
     if (!this.app.envFile || process.env['CI']) return;
 
     const sharedEnvPath = `${this.appPath}/shared/${this.app.envFile}`;
@@ -105,7 +106,7 @@ export class BackendStrategy implements DeploymentStrategy {
     const commands = [
       `cd "${ctx.workDir}"`,
       `export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"`,
-      `mise use -y "node@${this.workspace.nodeVersion}"`,
+      `mise use -y "node@${resolveNodeVersion(this.workspace.nodeVersion)}"`,
       `mise install -y`,
     ];
 
@@ -513,7 +514,7 @@ export class BackendStrategy implements DeploymentStrategy {
    * installCommand is used verbatim — appending --prefer-offline would compose
    * poorly with the user's chosen flags.
    */
-  private async relinkPackages(
+  protected async relinkPackages(
     ctx: StrategyContext,
     pkgManager: PkgManager,
     cdPath: string,
@@ -656,7 +657,7 @@ ${envLines}
     );
   }
 
-  private async resolvePkgManager() {
+  protected async resolvePkgManager() {
     if (this.workspace.pkgManager) return this.workspace.pkgManager;
     const detected = await detectPkgManager(this.cwd);
     return detected ?? 'npm';

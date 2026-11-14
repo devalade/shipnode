@@ -16,6 +16,7 @@ import type {
   PkgManager,
   AppRuntime,
   WattConfig,
+  OrangeConfig,
 } from '../shared/types.js';
 import { assembleConfig } from './assembly.js';
 
@@ -39,7 +40,9 @@ type BuilderState = {
   pm2?: { apps: Pm2App[] };
   runtime?: AppRuntime;
   watt?: WattConfig;
+  orange?: Partial<OrangeConfig>;
   domain?: string;
+  caddy?: ShipnodeApp['caddy'];
   keepReleases?: number;
   healthCheck?: Partial<HealthCheckConfig>;
   envFile?: string;
@@ -138,10 +141,32 @@ export class ShipnodeBuilder {
    * PM2 cluster/fork processes. `pm2` stays the default.
    */
   runtime(kind: 'watt', opts: WattConfig): this;
+  runtime(kind: 'orange', opts?: Partial<OrangeConfig>): this;
   runtime(kind: 'pm2'): this;
-  runtime(kind: AppRuntime, opts?: WattConfig): this {
+  runtime(kind: AppRuntime, opts?: WattConfig | Partial<OrangeConfig>): this {
     this.config.runtime = kind;
-    this.config.watt = kind === 'watt' ? opts : undefined;
+    this.config.watt = kind === 'watt' ? opts as WattConfig : undefined;
+    this.config.orange = kind === 'orange' ? (opts as Partial<OrangeConfig> | undefined) ?? {} : undefined;
+    return this;
+  }
+
+  /**
+   * An OpenOrange app: a Cloudflare Worker served by `orange serve` under PM2,
+   * with its Durable Objects, D1 and KV in a Rivet engine on each server.
+   * Shorthand for `.backend().runtime('orange', opts)`. See ADR-0011.
+   */
+  orange(opts: Partial<OrangeConfig> = {}): this {
+    this.config.app = 'backend';
+    return this.runtime('orange', opts);
+  }
+
+  /**
+   * Serve the domain over plain HTTP. Use it when TLS ends in front of the
+   * server, such as Cloudflare's Flexible mode, where Caddy's HTTPS redirect
+   * would loop.
+   */
+  plainHttp(): this {
+    this.config.caddy = { ...this.config.caddy, http: true };
     return this;
   }
 
@@ -382,10 +407,24 @@ export class ShipnodeAppBuilder {
    * PM2 cluster/fork processes. `pm2` stays the default.
    */
   runtime(kind: 'watt', opts: WattConfig): this;
+  runtime(kind: 'orange', opts?: Partial<OrangeConfig>): this;
   runtime(kind: 'pm2'): this;
-  runtime(kind: AppRuntime, opts?: WattConfig): this {
+  runtime(kind: AppRuntime, opts?: WattConfig | Partial<OrangeConfig>): this {
     this.state.runtime = kind;
-    this.state.watt = kind === 'watt' ? opts : undefined;
+    this.state.watt = kind === 'watt' ? opts as WattConfig : undefined;
+    this.state.orange = kind === 'orange' ? (opts ?? {}) as OrangeConfig : undefined;
+    return this;
+  }
+
+  /** An OpenOrange app. Shorthand for `.backend().runtime('orange', opts)`. See ADR-0011. */
+  orange(opts: Partial<OrangeConfig> = {}): this {
+    this.state.appType = 'backend';
+    return this.runtime('orange', opts);
+  }
+
+  /** Serve the domain over plain HTTP; TLS ends in front of the server. */
+  plainHttp(): this {
+    this.state.caddy = { ...this.state.caddy, http: true };
     return this;
   }
 
@@ -411,7 +450,7 @@ export class ShipnodeAppBuilder {
     return this;
   }
 
-  caddy(opts: { append?: string }): this {
+  caddy(opts: { append?: string; http?: boolean }): this {
     this.state.caddy = opts;
     return this;
   }
