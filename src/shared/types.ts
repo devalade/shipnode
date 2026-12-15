@@ -257,6 +257,15 @@ export interface HooksConfig {
  * declares one or more of these; each has its own release directory, PM2 process
  * group, Caddy site, and Cloudflare ingress entry.
  */
+export interface PrebuiltConfig {
+  /**
+   * Files or directories to upload to the release, relative to `appRoot` (or
+   * the repo root without one). Defaults to the Nitro/TanStack Start runtime:
+   * `.output` and `package.json`.
+   */
+  paths: string[];
+}
+
 export interface ShipnodeApp {
   name: string;
   appType: AppType;
@@ -268,6 +277,12 @@ export interface ShipnodeApp {
    */
   on?: string | string[];
   appRoot?: string;
+  /**
+   * Upload only the listed runtime paths built on the developer's machine and
+   * skip remote install/build and package relinking. Use for self-contained
+   * server bundles such as Nitro's `.output`.
+   */
+  prebuilt?: PrebuiltConfig;
   domain?: string;
   caddy?: {
     append?: string;

@@ -51,6 +51,11 @@ export class BackendStrategy implements DeploymentStrategy {
   }
 
   async stage(ctx: StrategyContext): Promise<void> {
+    if (this.app.prebuilt) {
+      await this.stagePrebuilt(ctx);
+      return;
+    }
+
     const excludes = [...RSYNC_DEFAULT_EXCLUDES];
     const ignoreFile = resolve(this.cwd, '.shipnodeignore');
     const hasIgnoreFile = await pathExists(ignoreFile);
@@ -66,6 +71,34 @@ export class BackendStrategy implements DeploymentStrategy {
     ];
 
     await execa('rsync', args, { stdio: 'inherit' });
+  }
+
+  private async stagePrebuilt(ctx: StrategyContext): Promise<void> {
+    const paths = this.app.prebuilt?.paths ?? ['.output', 'package.json'];
+    const base = this.app.appRoot ? resolve(this.cwd, this.app.appRoot) : this.cwd;
+    const remoteBase = this.app.appRoot ? `${ctx.workDir}/${this.app.appRoot}` : ctx.workDir;
+    const remoteShell = rsyncRemoteShell(this.workspace.ssh);
+    const sources: string[] = [];
+
+    for (const path of paths) {
+      if (!(await pathExists(resolve(base, path)))) {
+        throw new DeployError(
+          `Prebuilt path "${path}" is missing for ${this.app.name}. Build locally before deploying.`,
+          'stage',
+        );
+      }
+      sources.push(`./${path.replace(/\\/g, '/').replace(/^\.\//, '')}`);
+    }
+
+    await ctx.executor.execOrThrow(`mkdir -p ${shellSingleQuote(remoteBase)}`);
+    await execa('rsync', [
+      '-avz',
+      '--progress',
+      '-R',
+      '-e', remoteShell,
+      ...sources,
+      `${this.workspace.ssh.user}@${this.workspace.ssh.host}:${remoteBase}/`,
+    ], { cwd: base, stdio: 'inherit' });
   }
 
   /**
@@ -100,7 +133,9 @@ export class BackendStrategy implements DeploymentStrategy {
   async setupEnvironment(ctx: StrategyContext): Promise<void> {
     await this.provisionFirstEnv(ctx);
     const pkgManager = await this.resolvePkgManager();
-    const installCmd = this.workspace.installCommand ?? getInstallCommand(pkgManager);
+    const installCmd = this.app.prebuilt
+      ? undefined
+      : this.workspace.installCommand ?? getInstallCommand(pkgManager);
     const runCmd = getRunCommand(pkgManager);
 
     const commands = [
@@ -137,9 +172,13 @@ export class BackendStrategy implements DeploymentStrategy {
       commands.push(`command -v bun &>/dev/null || npm install -g bun`);
     }
 
-    const envDependentCommands = [installCmd];
+    const envDependentCommands: string[] = [];
 
-    if (!ctx.skipBuild) {
+    if (installCmd) {
+      envDependentCommands.push(installCmd);
+    }
+
+    if (!ctx.skipBuild && !this.app.prebuilt) {
       envDependentCommands.push(`if [ -f package.json ] && jq -e '.scripts.build' package.json >/dev/null 2>&1; then ${runCmd} build; fi`);
     }
 
@@ -520,6 +559,8 @@ export class BackendStrategy implements DeploymentStrategy {
     cdPath: string,
     mise: string,
   ): Promise<void> {
+    if (this.app.prebuilt) return;
+
     const baseInstall = this.workspace.installCommand ?? getInstallCommand(pkgManager);
     const relinkInstall = this.workspace.installCommand ? baseInstall : `${baseInstall} --prefer-offline`;
     const installResult = await ctx.executor.exec(

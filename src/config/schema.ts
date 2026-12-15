@@ -273,6 +273,16 @@ const OrangeConfigSchema = z.object({
   engineImage: z.string().default('rivetdev/engine:3.1.1'),
 });
 
+const PrebuiltConfigSchema = z.object({
+  paths: z.array(z.string().min(1)).min(1).default(['.output', 'package.json']),
+});
+
+function isInsideAppRoot(value: string): boolean {
+  const normalized = value.replace(/\\/g, '/');
+  if (normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized)) return false;
+  return !normalized.split('/').some((part) => part === '..');
+}
+
 // Per-app fields — anything that differs between two apps deployed to the same server.
 // Workspace-level fields (ssh, deployTo, nodeVersion, pkgManager, cloudflare, database,
 // redis, backup, aliases) live on ShipnodeConfigSchema. See docs/adr/0004-workspace-multi-app.md
@@ -282,6 +292,7 @@ export const ShipnodeAppSchema = z.object({
   appType: z.enum(['backend', 'frontend']).default('backend'),
   on: ServerTargetSchema.optional(),
   appRoot: z.string().optional(),
+  prebuilt: PrebuiltConfigSchema.optional(),
   domain: z.string().refine(isValidDomain, 'Must be a valid domain (no protocol)').optional(),
   caddy: z.object({
     append: z.string().optional(),
@@ -305,6 +316,12 @@ export const ShipnodeAppSchema = z.object({
 }).refine(
   (cfg) => !(cfg.appType === 'frontend' && cfg.pm2),
   { message: 'frontend apps cannot declare pm2 (frontends are static files served by Caddy)', path: ['pm2'] },
+).refine(
+  (cfg) => !cfg.prebuilt || cfg.appType === 'backend',
+  { message: 'prebuilt applies to backend apps only', path: ['prebuilt'] },
+).refine(
+  (cfg) => !cfg.prebuilt || cfg.prebuilt.paths.every(isInsideAppRoot),
+  { message: 'prebuilt paths must be relative and stay inside the app root', path: ['prebuilt', 'paths'] },
 ).refine(
   (cfg) => {
     if (!cfg.domain || cfg.appType !== 'backend') return true;
@@ -569,6 +586,7 @@ export const ShipnodeConfigSchema = z.preprocess(
         appType: obj.app,
         on: obj.on,
         appRoot: obj.appRoot,
+        prebuilt: obj.prebuilt,
         domain: obj.domain,
         caddy: obj.caddy,
         pm2: obj.pm2,

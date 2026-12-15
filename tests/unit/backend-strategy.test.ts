@@ -116,6 +116,85 @@ describe('BackendStrategy.stage', () => {
   });
 });
 
+// ── prebuilt staging ───────────────────────────────────────────────
+
+describe('BackendStrategy.prebuilt', () => {
+  it('uploads only the declared runtime paths under appRoot and skips the repo rsync', async () => {
+    mockedPathExists.mockResolvedValue(true);
+    const config = makeConfig({
+      appRoot: 'apps/hub',
+      prebuilt: { paths: ['.output', 'package.json'] },
+    });
+    const strategy = makeStrategy(config, '/local/repo');
+    const executor = new FakeRemoteExecutor();
+    const ctx = makeCtx(executor, { config, workDir: '/var/www/app/releases/r1' });
+
+    await strategy.stage(ctx);
+
+    const calls = mockedExeca.mock.calls as Array<[string, string[], { cwd?: string }]>;
+    expect(calls).toHaveLength(1);
+    expect(calls[0][1]).toContain('-R');
+    expect(calls[0][1]).toContain('./.output');
+    expect(calls[0][1]).toContain('./package.json');
+    expect(calls[0][1].at(-1)).toBe('deploy@1.2.3.4:/var/www/app/releases/r1/apps/hub/');
+    expect(calls[0][2]?.cwd).toBe('/local/repo/apps/hub');
+    expect(executor.getHistory().map((entry) => entry.command)).toEqual([
+      "mkdir -p '/var/www/app/releases/r1/apps/hub'",
+    ]);
+  });
+
+  it('stops before uploading when a declared path has not been built', async () => {
+    mockedPathExists.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const config = makeConfig({ prebuilt: { paths: ['.output', 'package.json'] } });
+    const strategy = makeStrategy(config, '/local/repo');
+    const executor = new FakeRemoteExecutor();
+
+    await expect(strategy.stage(makeCtx(executor, { config }))).rejects.toThrow(
+      'Prebuilt path "package.json" is missing for myapp',
+    );
+    expect(mockedExeca).not.toHaveBeenCalled();
+  });
+
+  it('skips remote install and build in setupEnvironment', async () => {
+    const config = makeConfig({ pkgManager: 'pnpm', prebuilt: { paths: ['.output'] } });
+    const strategy = makeStrategy(config, '/local/project');
+    const executor = new FakeRemoteExecutor();
+
+    await strategy.setupEnvironment!(makeCtx(executor, { config, skipBuild: false }));
+
+    const cmd = executor.getLastCommand()!.command;
+    expect(cmd).toContain('mise use');
+    expect(cmd).not.toContain('pnpm install');
+    expect(cmd).not.toContain('run build');
+  });
+
+  it('skips package relinking when starting the app', async () => {
+    const config = makeConfig({ pkgManager: 'pnpm', prebuilt: { paths: ['.output'] } });
+    const strategy = makeStrategy(config, '/local/project');
+    const executor = new FakeRemoteExecutor();
+
+    await strategy.startApp!(makeCtx(executor, { config }));
+
+    const commands = executor.getHistory().map((entry) => entry.command);
+    expect(commands.some((command) => command.includes('pnpm install'))).toBe(false);
+    expect(commands.some((command) => command.includes('pm2 start'))).toBe(true);
+  });
+
+  it('validates prebuilt paths stay relative to the app root', () => {
+    expect(() => makeConfig({ prebuilt: { paths: ['../secret'] } })).toThrow();
+    expect(() => makeConfig({ prebuilt: { paths: ['/etc/passwd'] } })).toThrow();
+    expect(() =>
+      assembleConfig({
+        app: 'frontend',
+        ssh: { host: '1.2.3.4', user: 'deploy', port: 22 },
+        remotePath: '/var/www/app',
+        prebuilt: { paths: ['.output'] },
+        pkgManager: 'npm',
+      }),
+    ).toThrow();
+  });
+});
+
 // ── setupEnvironment ──────────────────────────────────────────────
 
 describe('BackendStrategy.setupEnvironment', () => {
