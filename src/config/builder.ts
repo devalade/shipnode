@@ -53,6 +53,7 @@ type BuilderState = {
   sharedDirs?: string[];
   sharedFiles?: string[];
   appRoot?: string;
+  prebuilt?: ShipnodeApp['prebuilt'];
   hooks?: HooksConfig;
   dependsOn?: string[];
   apps?: Partial<ShipnodeApp>[];
@@ -275,6 +276,11 @@ export class ShipnodeBuilder {
     return this;
   }
 
+  prebuilt(paths?: string[]): this {
+    this.config.prebuilt = { paths: paths ?? ['.output', 'package.json'] };
+    return this;
+  }
+
   database(opts: DatabaseConfig): this {
     this.config.database = opts;
     return this;
@@ -457,6 +463,12 @@ export class ShipnodeAppBuilder {
 
   appRoot(dir: string): this {
     this.state.appRoot = dir;
+    return this;
+  }
+
+  /** Upload only locally built runtime paths and skip remote install/build. */
+  prebuilt(paths?: string[]): this {
+    this.state.prebuilt = { paths: paths ?? ['.output', 'package.json'] };
     return this;
   }
 

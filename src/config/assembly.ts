@@ -51,6 +51,7 @@ type AssembleInput = {
   sharedFiles?: string[];
   buildDir?: string;
   appRoot?: string;
+  prebuilt?: ShipnodeApp['prebuilt'];
   hooks?: unknown;
   apps?: Partial<ShipnodeApp>[];
 };
