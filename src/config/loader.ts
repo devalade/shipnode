@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { resolve } from 'path';
 import { readFile } from 'node:fs/promises';
 import { pathExists } from 'fs-extra';
@@ -53,7 +54,13 @@ export async function loadConfig(cwd: string, configPath?: string): Promise<Ship
     );
   }
 
-  const jiti = createJiti(import.meta.url, { interopDefault: true });
+  // A global CLI install is outside the project's module search path.
+  const packageName = '@devalade/shipnode';
+  const local = createJiti(file).esmResolve(packageName, { try: true });
+  const jiti = createJiti(import.meta.url, {
+    interopDefault: true,
+    alias: local ? {} : { [packageName]: fileURLToPath(new URL('../index.js', import.meta.url)) },
+  });
   const mod = await jiti.import(file);
 
   const raw = (mod as { default?: unknown }).default ?? mod;
