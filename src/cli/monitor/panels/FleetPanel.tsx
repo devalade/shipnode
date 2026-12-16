@@ -2,7 +2,7 @@ import { Box, Text } from 'ink';
 import type { ReactNode } from 'react';
 import type { FleetView, ServerSnapshot } from '../../../domain/observe/snapshot.js';
 import { systemCpuPercent } from '../../../domain/observe/types.js';
-import { replicaProblem, type FleetRow } from '../fleet-model.js';
+import { isTimeoutError, replicaProblem, type FleetRow } from '../fleet-model.js';
 import { formatBytes, formatUptime } from '../charts.js';
 import { Meter } from '../components/charts.js';
 import { Panel, PANEL_INSET } from '../components/Panel.js';
@@ -24,9 +24,11 @@ const APP_COLUMNS: Column[] = [
   { key: 'restarts', header: '↻', width: 5, align: 'right', drop: 6 },
 ];
 
-function replicaStatus(row: FleetRow): { label: string; tone: 'bad' | 'warn' | 'ok'; reason?: string } {
+function replicaStatus(row: FleetRow, timedOut = false): { label: string; tone: 'bad' | 'warn' | 'ok'; reason?: string } {
   if (!row.reachable) {
-    return { label: 'Unreachable', tone: 'bad', reason: 'Poll failed' };
+    return timedOut
+      ? { label: 'Timed out', tone: 'warn', reason: 'Poll timed out' }
+      : { label: 'Unreachable', tone: 'bad', reason: 'Poll failed' };
   }
   const problem = row.snapshot && replicaProblem(row.snapshot);
   if (problem !== undefined) {
@@ -81,9 +83,11 @@ function rowCells(row: FleetRow, selected: boolean, status: ReturnType<typeof re
   };
 }
 
-function ReplicaRow({ row, selected, columns }: { row: FleetRow; selected: boolean; columns: readonly Column[] }) {
-  const status = replicaStatus(row);
-  const dot = !row.reachable ? glyph.down : status.tone === 'ok' ? glyph.ok : glyph.degraded;
+function ReplicaRow({ row, selected, columns, timedOut }: { row: FleetRow; selected: boolean; columns: readonly Column[]; timedOut: boolean }) {
+  const status = replicaStatus(row, timedOut);
+  const dot = row.reachable
+    ? status.tone === 'ok' ? glyph.ok : glyph.degraded
+    : timedOut ? glyph.degraded : glyph.down;
   const lead = (
     <Box width={LEAD} flexShrink={0}>
       <Text color={color.accent}>{selected ? glyph.select : ' '} </Text>
@@ -102,18 +106,24 @@ interface AppsPanelProps {
   /** Body rows available; the list scrolls to keep the selection in view. */
   height: number;
   serverCount: number;
+  /** Latest server polls, used to tell a poll timeout from an unreachable host. */
+  servers?: readonly ServerSnapshot[];
 }
 
 /** Repeat the app name so scrolling never separates a replica from its identity. */
-export function AppsPanel({ width, fleets, rows, selectedKey, height, serverCount }: AppsPanelProps) {
+export function AppsPanel({ width, fleets, rows, selectedKey, height, serverCount, servers = [] }: AppsPanelProps) {
   const layout = width < 52
     ? APP_COLUMNS.slice(0, 3).map((column) => column.key === 'server' ? { ...column, width: 10 } : column)
     : APP_COLUMNS;
   const columns = fitColumns(layout, width - PANEL_INSET, LEAD);
-  const down = rows.filter((row) => !row.reachable).length;
+  const timedOutServers = new Set(servers.filter((srv) => isTimeoutError(srv.error)).map((srv) => srv.server));
+  const rowTimedOut = (row: FleetRow) => !row.reachable && (timedOutServers.has(row.server) || isTimeoutError(row.error));
+  const down = rows.filter((row) => !row.reachable && !rowTimedOut(row)).length;
+  const timedOut = rows.filter((row) => rowTimedOut(row)).length;
   const issues = rows.filter((row) => row.reachable && replicaStatus(row).tone !== 'ok').length;
   const selected = rows.find((row) => row.key === selectedKey);
-  const reason = selected && replicaStatus(selected).reason;
+  const selectedTimedOut = selected !== undefined && rowTimedOut(selected);
+  const reason = selected && replicaStatus(selected, selectedTimedOut).reason;
   const split = fleets.filter((fleet) => fleet.convergence.releases.length > 1).length;
   const room = Math.max(1, height);
   const at = rows.findIndex((row) => row.key === selectedKey);
@@ -128,8 +138,9 @@ export function AppsPanel({ width, fleets, rows, selectedKey, height, serverCoun
       title="Apps"
       subtitle={rows.length === 0 ? undefined : (
         <Text>
-          <Text color={color.ok}>{rows.length - issues - down} up</Text>
+          <Text color={color.ok}>{rows.length - issues - down - timedOut} up</Text>
           {issues > 0 && <Text color={color.warn}>  {issues} flagged</Text>}
+          {timedOut > 0 && <Text color={color.warn}>  {timedOut} timed out</Text>}
           {down > 0 && <Text color={color.bad}>  {down} down</Text>}
           {split > 0 && <Text color={color.bad}>  {split} split</Text>}
           {reason && <Text>  {glyph.sep} {reason}</Text>}
@@ -143,7 +154,7 @@ export function AppsPanel({ width, fleets, rows, selectedKey, height, serverCoun
         <>
           <TableHeader columns={columns} lead={LEAD} />
           {visible.map((row) => (
-            <ReplicaRow key={row.key} row={row} selected={row.key === selectedKey} columns={columns} />
+            <ReplicaRow key={row.key} row={row} selected={row.key === selectedKey} columns={columns} timedOut={rowTimedOut(row)} />
           ))}
         </>
       )}
@@ -163,9 +174,12 @@ const SERVER_COLUMNS: Column[] = [
 /** Host-level facts, once per server rather than once per app on it. */
 export function ServersPanel({ width, servers, expected, offset, limit }: { width: number; servers: readonly ServerSnapshot[]; expected: number; offset: number; limit: number }) {
   const columns = fitColumns(SERVER_COLUMNS, width - PANEL_INSET, 2);
-  const down = servers.filter((server) => server.error !== undefined).length;
+  const timedOut = servers.filter((server) => isTimeoutError(server.error)).length;
+  const down = servers.filter((server) => server.error !== undefined && !isTimeoutError(server.error)).length;
   return (
-    <Panel title="Servers" subtitle={`${expected}${down > 0 ? ` ${glyph.sep} ${down} down` : ''}`}
+    <Panel
+      title="Servers"
+      subtitle={`${expected}${timedOut > 0 ? ` ${glyph.sep} ${timedOut} timed out` : ''}${down > 0 ? ` ${glyph.sep} ${down} down` : ''}`}
       right={expected > limit ? <Text dimColor>← →  {offset + 1}–{Math.min(offset + limit, expected)} of {expected}</Text> : undefined}
     >
       <TableHeader columns={columns} lead={2} />
@@ -173,11 +187,12 @@ export function ServersPanel({ width, servers, expected, offset, limit }: { widt
       {servers.slice(offset, offset + limit).map((server) => {
         const name = <Text bold>{server.server}</Text>;
         if (server.error !== undefined) {
+          const timedOutServer = isTimeoutError(server.error);
           return (
             <Box key={server.server} height={1}>
-              <Box width={2} flexShrink={0}><Text color={color.bad}>{glyph.down}</Text></Box>
+              <Box width={2} flexShrink={0}><Text color={timedOutServer ? color.warn : color.bad}>{timedOutServer ? glyph.degraded : glyph.down}</Text></Box>
               <Cell width={columns[0].width}>{name}</Cell>
-              <Text color={color.bad} wrap="truncate-end">{server.error}</Text>
+              <Text color={timedOutServer ? color.warn : color.bad} wrap="truncate-end">{timedOutServer ? 'Timed out' : server.error}</Text>
             </Box>
           );
         }

@@ -267,4 +267,43 @@ describe('fleet presentation', () => {
     expect(output).toContain('north');
     expect(output).not.toContain('west');
   });
+
+  it('separates poll timeouts from genuinely unreachable apps on every affected row', () => {
+    const healthy = server('ok', [app('r1')]);
+    const timedOut = server('timed', [], {
+      error: 'Command timed out after 15000ms',
+      plannedApps: [{ app: 'api', appType: 'backend' }, { app: 'web', appType: 'frontend' }],
+    });
+    const refused = server('down', [], {
+      error: 'ssh: connect to host down port 22: Connection refused',
+      plannedApps: [{ app: 'api', appType: 'backend' }],
+    });
+    const fleets = pivotByApp([healthy, timedOut, refused]);
+    const rows = buildFleetRows(fleets);
+    const servers = [healthy, timedOut, refused];
+    const output = renderToString(createElement(AppsPanel, {
+      width: 100, fleets, rows, selectedKey: null, height: 6, serverCount: 3, servers,
+    }));
+    expect(output.match(/Timed out/g)).toHaveLength(2);
+    expect(output).toContain('Unreachable');
+    expect(output).toContain('2 timed out');
+    expect(output).toContain('1 down');
+    expect(output).toContain('1 up');
+    expect(output).not.toContain('3 down');
+  });
+
+  it('separates poll timeouts from unreachable hosts in the servers panel', () => {
+    const servers = [
+      server('east', [], { error: 'Command timed out after 15000ms' }),
+      server('west', [], { error: 'ssh: connect to host west port 22: Connection refused' }),
+      server('north', []),
+    ];
+    const output = renderToString(createElement(ServersPanel, { width: 80, servers, expected: 3, offset: 0, limit: 3 }));
+    expect(output).toContain('1 timed out');
+    expect(output).toContain('1 down');
+    expect(output).not.toContain('2 down');
+    expect(output).toContain('Timed out');
+    expect(output).not.toContain('Command timed out');
+    expect(output).toContain('Connection refused');
+  });
 });

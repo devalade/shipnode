@@ -19,7 +19,7 @@ import { MonitorFrame, type Flash, type HeaderAlert } from './layout/MonitorFram
 import { Panel } from './components/Panel.js';
 import type { Hint } from './components/KeyHints.js';
 import type { Tone } from './theme.js';
-import { buildFleetRows, replicaProblem, toMetricsSnapshot } from './fleet-model.js';
+import { buildFleetRows, isTimeoutError, replicaProblem, toMetricsSnapshot } from './fleet-model.js';
 import { INITIAL_LOG_VIEW, logViewReducer } from './log-view-state.js';
 import { useFleet } from './hooks/use-fleet.js';
 import { useLogStream } from './hooks/use-log-stream.js';
@@ -123,7 +123,7 @@ export function App({ fleet: connection, interval, focusApp }: AppProps) {
   // ── Alerts ───────────────────────────────────────────────────────
   const alerts: HeaderAlert[] = [];
   for (const server of state.servers) {
-    if (server.error !== undefined) alerts.push({ text: `${server.server} unreachable` });
+    if (server.error !== undefined) alerts.push({ text: `${server.server} ${isTimeoutError(server.error) ? "poll timed out" : "unreachable"}` });
     else if (server.deployLock != null) alerts.push({ text: `${server.server} deploy lock ${server.deployLock.ageSeconds}s` });
   }
   for (const row of rows) {
@@ -393,7 +393,7 @@ export function App({ fleet: connection, interval, focusApp }: AppProps) {
         crumbs={['fleet']}
         hints={[['↑↓', 'select'], ['⏎', 'open'], ['f', 'logs'], ['l', stripOn ? 'activity' : 'log strip'], ['r', 'refresh']]}
       >
-        <AppsPanel width={terminalCols} fleets={state.fleets} rows={rows} selectedKey={selected?.key ?? null} height={appsBody} serverCount={connection.hosts.length} />
+        <AppsPanel servers={state.servers} width={terminalCols} fleets={state.fleets} rows={rows} selectedKey={selected?.key ?? null} height={appsBody} serverCount={connection.hosts.length} />
         <Box height={serversHeight} flexShrink={0}>
           <ServersPanel width={terminalCols} servers={state.servers} expected={connection.hosts.length} offset={page * serverLimit} limit={serverLimit} />
         </Box>
@@ -417,9 +417,9 @@ export function App({ fleet: connection, interval, focusApp }: AppProps) {
   if (detail !== undefined && !detail.reachable) {
     return (
       <MonitorFrame {...frame} crumbs={crumbs} hints={[['esc', 'fleet'], ['f', 'logs']]}>
-        <Panel title={detail.server} subtitle="unreachable" focused>
+        <Panel title={detail.server} subtitle={isTimeoutError(detailServer?.error) ? "poll timed out" : "unreachable"} focused>
           <Text color="red">{detailServer?.error ?? detail.error ?? 'The last poll could not reach this server.'}</Text>
-          <Text dimColor>Reconnecting automatically. This view updates when the server responds.</Text>
+          <Text dimColor>Polling continues automatically. This view updates when the server responds.</Text>
         </Panel>
       </MonitorFrame>
     );

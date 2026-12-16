@@ -159,6 +159,12 @@ export function toMetricsSnapshot(server: ServerSnapshot, app: AppSnapshot): Met
   };
 }
 
+const TIMEOUT_PREFIX = 'Command timed out';
+
+export function isTimeoutError(error: string | undefined): boolean {
+  return error?.startsWith(TIMEOUT_PREFIX) === true;
+}
+
 /** Wording for an event; colour is the renderer's business. */
 export function describeEvent(event: ObserveEvent): { tone: 'ok' | 'warn' | 'bad' | 'info'; text: string } {
   switch (event.kind) {
@@ -167,6 +173,9 @@ export function describeEvent(event: ObserveEvent): { tone: 'ok' | 'warn' | 'bad
     case 'health-recovered':
       return { tone: 'ok', text: `${event.app} on ${event.server}: health check recovered` };
     case 'server-unreachable':
+      if (isTimeoutError(event.message)) {
+        return { tone: 'warn', text: `${event.server} poll timed out` };
+      }
       return { tone: 'bad', text: `${event.server} unreachable: ${event.message}` };
     case 'server-recovered':
       return { tone: 'ok', text: `${event.server} reachable again` };
