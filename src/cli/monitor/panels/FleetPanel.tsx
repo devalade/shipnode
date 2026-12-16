@@ -2,7 +2,7 @@ import { Box, Text } from 'ink';
 import type { ReactNode } from 'react';
 import type { FleetView, ServerSnapshot } from '../../../domain/observe/snapshot.js';
 import { systemCpuPercent } from '../../../domain/observe/types.js';
-import { describeFleet, type FleetRow } from '../fleet-model.js';
+import { describeFleet, replicaProblem, type FleetRow } from '../fleet-model.js';
 import { formatBytes, formatUptime } from '../charts.js';
 import { Meter } from '../components/charts.js';
 import { Panel, PANEL_INSET } from '../components/Panel.js';
@@ -60,7 +60,7 @@ function rowCells(row: FleetRow, selected: boolean): Record<string, ReactNode> {
 }
 
 function ReplicaRow({ row, selected, columns }: { row: FleetRow; selected: boolean; columns: readonly Column[] }) {
-  const degraded = row.error !== undefined || (row.total > 0 && row.online < row.total);
+  const degraded = row.snapshot !== undefined && replicaProblem(row.snapshot) !== undefined;
   const dot = !row.reachable ? glyph.down : degraded ? glyph.degraded : glyph.ok;
   const dotColor = !row.reachable || row.error !== undefined ? color.bad : degraded ? color.warn : color.ok;
   const lead = (
