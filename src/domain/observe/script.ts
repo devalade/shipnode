@@ -44,14 +44,28 @@ function buildLockSection(lockPath: string): string {
   );
 }
 
-function buildHealthSection(port: number, path: string, maxTimeSeconds: number): string {
-  const url = `http://localhost:${port}${path}`;
-  return (
-    `start=$(date +%s%N); ` +
-    `code=$(curl -s -o /dev/null -w "%{http_code}" --max-time ${maxTimeSeconds} "${url}" 2>/dev/null); ` +
-    `end=$(date +%s%N); ` +
-    `echo "$code $(( (end - start) / 1000000 ))"`
-  );
+// Each curl emits one short, indexed line. Completion order is immaterial.
+export const HEALTH_BATCH_SIZE = 32;
+
+// Shipnode writes a flat deploy-state.json. Only a valid recorded port can
+// override the configured one. Missing state is normal before the first flip.
+const ACTIVE_PORT = `active_port() {
+  awk -F: -v fallback="$2" '
+    BEGIN { RS = "[{},]" }
+    { gsub(/[[:space:]"]/, "", $0) }
+    $1 == "activeColor" { color = $2 }
+    $1 == "bluePort" || $1 == "greenPort" { ports[$1] = $2 }
+    END {
+      port = ports[color "Port"]
+      if (port !~ /^[0-9]+$/ || port < 1 || port > 65535) port = fallback
+      print port
+    }
+  ' "$1" 2>/dev/null || echo "$2"
+}`;
+
+function healthProbe(index: number, port: number, path: string, timeout: number, stateFile?: string): string {
+  const target = stateFile === undefined ? String(port) : `"$(active_port ${shellQuote(stateFile)} ${port})"`;
+  return `curl -gs -o /dev/null -w '${index} %{http_code} %{time_total}\\n' --max-time ${timeout} http://localhost:${target}${shellQuote(path)} 2>/dev/null &`;
 }
 
 /**
@@ -132,17 +146,17 @@ export function buildObserveScript(config: ShipnodeConfig, request: ObserveReque
     sections.push(['accessories', buildAccessoriesSection(request.accessoryNames)]);
   }
 
+  if (request.apps.some((app) => app.appType === 'backend' && app.pm2 && !isWatt(app))) {
+    sections.push(['pm2', `pm2 jlist 2>/dev/null || echo "${PM2_FAILED}"`]);
+  }
+
+  const probes: string[] = [];
   request.apps.forEach((app, index) => {
     const appPath = `${config.remotePath}/${app.name}`;
     const named = (section: string): string => appSectionName(index, section);
 
     if (app.appType === 'backend' && app.pm2 && isWatt(app)) {
       sections.push([named('units'), buildUnitsSection(wattCandidateUnits(app))]);
-    } else {
-      sections.push([
-        named('pm2'),
-        app.appType === 'backend' && app.pm2 ? `pm2 jlist 2>/dev/null || echo "${PM2_FAILED}"` : `echo "[]"`,
-      ]);
     }
     sections.push([named('current'), `readlink "${appPath}/current" 2>/dev/null || echo "none"`]);
     sections.push([named('releases'), `cat "${appPath}/.shipnode/releases.json" 2>/dev/null || echo "[]"`]);
@@ -153,7 +167,8 @@ export function buildObserveScript(config: ShipnodeConfig, request: ObserveReque
         1,
         Math.min(app.healthCheck.timeout, request.healthMaxTimeSeconds ?? app.healthCheck.timeout),
       );
-      sections.push([named('health'), buildHealthSection(webPort, app.healthCheck.path, maxTime)]);
+      const stateFile = app.zeroDowntime ? `${appPath}/.shipnode/deploy-state.json` : undefined;
+      probes.push(healthProbe(index, webPort, app.healthCheck.path, maxTime, stateFile));
     }
 
     if (app.appType === 'frontend') {
@@ -166,6 +181,15 @@ export function buildObserveScript(config: ShipnodeConfig, request: ObserveReque
     }
   });
 
-  const script = sections.map(([name, command]) => `${sectionMarker(name)}; ${command}`);
-  return [MISE, ...script].join('; ');
+  if (probes.length > 0) {
+    const batches: string[] = [];
+    for (let i = 0; i < probes.length; i += HEALTH_BATCH_SIZE) {
+      batches.push(`${probes.slice(i, i + HEALTH_BATCH_SIZE).join(' ')} wait`);
+    }
+    sections.push(['probes', batches.join('; ')]);
+  }
+
+  const script = sections.map(([name, command]) => `${sectionMarker(name)}; ${command}; echo`);
+  const setup = request.apps.some((app) => app.zeroDowntime) ? [MISE, ACTIVE_PORT] : [MISE];
+  return [...setup, ...script].join('; ');
 }
