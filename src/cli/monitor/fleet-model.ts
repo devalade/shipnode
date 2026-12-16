@@ -143,6 +143,8 @@ export function describeEvent(event: ObserveEvent): { tone: 'ok' | 'warn' | 'bad
       return { tone: 'bad', text: `${event.server} unreachable: ${event.message}` };
     case 'server-recovered':
       return { tone: 'ok', text: `${event.server} reachable again` };
+    case 'app-recovered':
+      return { tone: 'ok', text: `${event.app} on ${event.server} reporting again` };
     case 'app-error':
       return { tone: 'bad', text: `${event.app} on ${event.server}: ${event.message}` };
     case 'notice':

@@ -259,13 +259,13 @@ describe('ObserveSession', () => {
     expect(seen).toHaveLength(before);
   });
 
-  it('bounds the event log', async () => {
-    const a = new StubObserver('a', serverSnapshot('a', [appSnapshot('api', { error: 'PM2 command failed' })]));
-    const session = new ObserveSession({ targets: [target(a)], intervalSeconds: 2, maxEvents: 5 });
-
-    for (let i = 0; i < 12; i += 1) await session.tick();
-
+  it('bounds the event log', () => {
+    const session = new ObserveSession({ targets: [], intervalSeconds: 2, maxEvents: 5 });
+    for (let i = 0; i < 12; i += 1) {
+      session.notice(String(i));
+    }
     expect(session.getState().events).toHaveLength(5);
+    expect(session.getState().events[0]).toMatchObject({ message: '7' });
   });
 });
 
@@ -287,5 +287,42 @@ describe('ObserveSession scheduling', () => {
     session.stop();
     await vi.advanceTimersByTimeAsync(10000);
     expect(a.requests).toHaveLength(3);
+  });
+});
+
+describe('monitor incident handling', () => {
+  it('isolates rejected polls, removes stale accessory data and resamples on recovery', async () => {
+    const poll = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('offline'));
+    const a = new StubObserver('a', serverSnapshot('a', [appSnapshot('api')], {
+      accessories: [{ name: 'db', status: 'running', health: 'healthy', image: 'postgres' }],
+    }), poll);
+    const b = new StubObserver('b', serverSnapshot('b', [appSnapshot('api')]));
+    const session = new ObserveSession({ targets: [target(a, ['api'], ['db']), target(b)], intervalSeconds: 2 });
+    await session.tick();
+    await session.tick();
+    expect(session.getState().servers[0].accessories).toBeUndefined();
+    expect(session.getState().fleets[0].unreachable).toEqual(['a']);
+    expect(b.requests).toHaveLength(2);
+    await session.tick();
+    expect(a.requests[2].accessoryNames).toEqual(['db']);
+    expect(session.getState().events.map((e) => e.kind)).toEqual(['server-unreachable', 'server-recovered']);
+  });
+
+  it('reports a persistent error once, then changes and recovery', async () => {
+    const failed = serverSnapshot('a', [appSnapshot('api', { error: 'no data' })]);
+    const observer = new StubObserver('a', serverSnapshot('a', [appSnapshot('api')]))
+      .queueUp(failed, failed, serverSnapshot('a', [appSnapshot('api', { error: 'pm2 missing' })]));
+    const session = new ObserveSession({ targets: [target(observer)], intervalSeconds: 2 });
+    for (let tick = 0; tick < 5; tick += 1) {
+      await session.tick();
+    }
+    expect(session.getState().events.map((e) => e.kind)).toEqual(['app-error', 'app-error', 'app-recovered']);
+  });
+
+  it('bounds a one-event buffer', () => {
+    const session = new ObserveSession({ targets: [], intervalSeconds: 2, maxEvents: 1 });
+    session.notice('old');
+    session.notice('new');
+    expect(session.getState().events).toMatchObject([{ message: 'new' }]);
   });
 });
