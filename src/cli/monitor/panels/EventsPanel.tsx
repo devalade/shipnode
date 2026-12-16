@@ -11,24 +11,46 @@ interface EventsPanelProps {
 
 const MARK = { ok: '✓', warn: glyph.alert, bad: glyph.alert, info: glyph.sep } as const;
 
+const LABEL: Record<ObserveEvent['kind'], string> = {
+  'health-failing': 'ISSUE',
+  'health-recovered': 'RECOVERY',
+  'server-unreachable': 'ISSUE',
+  'server-recovered': 'RECOVERY',
+  'app-recovered': 'RECOVERY',
+  'app-error': 'ISSUE',
+  notice: 'ACTION',
+};
+
+const LABEL_WIDTH = 8;
+
 function clock(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], { hour12: false });
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return '--:--:--';
+  }
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-/** What changed and what you did, newest last. */
+/** Newest first, one truncated line per event. */
 export function EventsPanel({ events, rows = 5 }: EventsPanelProps) {
+  const visible = [...events].reverse().slice(0, Math.max(0, rows));
   return (
     <Panel title="Activity">
       {events.length === 0 ? (
-        <Text dimColor>Quiet so far. Changes in health, reachability and your actions land here.</Text>
+        <Text dimColor wrap="truncate-end">
+          No activity yet.
+        </Text>
       ) : (
-        events.slice(-rows).map((event, index) => {
+        visible.map((event, index) => {
           const { tone, text } = describeEvent(event);
           return (
-            <Box key={`${index}-${event.at}`} height={1}>
+            <Box key={`${index}-${event.at}`} height={1} flexShrink={0} overflow="hidden">
               <Text wrap="truncate-end">
-                <Text dimColor>{clock(event.at)}  </Text>
-                <Text color={toneColor(tone)}>{MARK[tone]} {text}</Text>
+                <Text dimColor>{clock(event.at)} </Text>
+                <Text color={toneColor(tone)}>
+                  {LABEL[event.kind].padEnd(LABEL_WIDTH)} {MARK[tone]} {text}
+                </Text>
               </Text>
             </Box>
           );
