@@ -31,13 +31,19 @@ function readString(value: unknown): string | undefined {
 }
 
 export function parsePm2Jlist(stdout: string, namespace: string): ProcessInfo[] {
+  return pm2Processes(stdout)(namespace);
+}
+
+export function pm2Processes(stdout: string): (namespace: string) => ProcessInfo[] {
   try {
     const raw: unknown = JSON.parse(stdout.trim());
-    if (!Array.isArray(raw)) return [];
-    return raw.flatMap((entry) => parsePm2Entry(entry, namespace));
+    if (Array.isArray(raw)) {
+      return (namespace) => raw.flatMap((entry: unknown) => parsePm2Entry(entry, namespace));
+    }
   } catch {
-    return [];
+    return () => [];
   }
+  return () => [];
 }
 
 function parsePm2Entry(entry: unknown, namespace: string): ProcessInfo[] {

@@ -25,7 +25,7 @@ vi.mock('../../src/infrastructure/ssh/connection.js', () => ({
         'mem:2048 1024\nload:0.5 0.4 0.3\ncores:2\nuptime:1000\ndisk:40 10',
         '@@SHIPNODE:lock@@',
         '',
-        '@@SHIPNODE:a0-pm2@@',
+        '@@SHIPNODE:pm2@@',
         '[]',
         '@@SHIPNODE:a0-current@@',
         current,

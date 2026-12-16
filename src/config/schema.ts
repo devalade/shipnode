@@ -265,6 +265,24 @@ export const HooksConfigSchema = z.object({
   afterFleet: HookFnSchema.optional(),
 }).optional();
 
+// OpenOrange runtime (ADR-0011): a Cloudflare Worker served by `orange serve`
+// against a Rivet engine on the same server.
+const OrangeConfigSchema = z.object({
+  config: z.string().default('wrangler.jsonc'),
+  build: z.string().optional(),
+  engineImage: z.string().default('rivetdev/engine:3.1.1'),
+});
+
+const PrebuiltConfigSchema = z.object({
+  paths: z.array(z.string().min(1)).min(1).default(['.output', 'package.json']),
+});
+
+function isInsideAppRoot(value: string): boolean {
+  const normalized = value.replace(/\\/g, '/');
+  if (normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized)) return false;
+  return !normalized.split('/').some((part) => part === '..');
+}
+
 // Per-app fields — anything that differs between two apps deployed to the same server.
 // Workspace-level fields (ssh, deployTo, nodeVersion, pkgManager, cloudflare, database,
 // redis, backup, aliases) live on ShipnodeConfigSchema. See docs/adr/0004-workspace-multi-app.md
@@ -274,13 +292,16 @@ export const ShipnodeAppSchema = z.object({
   appType: z.enum(['backend', 'frontend']).default('backend'),
   on: ServerTargetSchema.optional(),
   appRoot: z.string().optional(),
+  prebuilt: PrebuiltConfigSchema.optional(),
   domain: z.string().refine(isValidDomain, 'Must be a valid domain (no protocol)').optional(),
   caddy: z.object({
     append: z.string().optional(),
+    http: z.boolean().optional(),
   }).optional(),
   pm2: Pm2ConfigSchema.optional(),
-  runtime: z.enum(['pm2', 'watt']).optional(),
+  runtime: z.enum(['pm2', 'watt', 'orange']).optional(),
   watt: WattConfigSchema.optional(),
+  orange: OrangeConfigSchema.optional(),
   healthCheck: HealthCheckConfigSchema,
   envFile: z.string().default('.env'),
   keepReleases: z.number().int().min(1).default(5),
@@ -295,6 +316,12 @@ export const ShipnodeAppSchema = z.object({
 }).refine(
   (cfg) => !(cfg.appType === 'frontend' && cfg.pm2),
   { message: 'frontend apps cannot declare pm2 (frontends are static files served by Caddy)', path: ['pm2'] },
+).refine(
+  (cfg) => !cfg.prebuilt || cfg.appType === 'backend',
+  { message: 'prebuilt applies to backend apps only', path: ['prebuilt'] },
+).refine(
+  (cfg) => !cfg.prebuilt || cfg.prebuilt.paths.every(isInsideAppRoot),
+  { message: 'prebuilt paths must be relative and stay inside the app root', path: ['prebuilt', 'paths'] },
 ).refine(
   (cfg) => {
     if (!cfg.domain || cfg.appType !== 'backend') return true;
@@ -329,6 +356,12 @@ export const ShipnodeAppSchema = z.object({
 ).refine(
   (cfg) => cfg.runtime !== 'watt' || cfg.appType === 'backend',
   { message: "runtime 'watt' is for backend apps", path: ['runtime'] },
+).refine(
+  (cfg) => cfg.runtime === 'orange' || cfg.orange === undefined,
+  { message: "orange settings require runtime 'orange'", path: ['runtime'] },
+).refine(
+  (cfg) => cfg.runtime !== 'orange' || (cfg.appType === 'backend' && (cfg.pm2?.apps.some((a) => a.port !== undefined) ?? false)),
+  { message: "runtime 'orange' requires a backend web app: one process must declare a port", path: ['runtime'] },
 );
 
 // A z.preprocess wrapper synthesizes `apps[0]` from the legacy top-level fields when
@@ -553,11 +586,13 @@ export const ShipnodeConfigSchema = z.preprocess(
         appType: obj.app,
         on: obj.on,
         appRoot: obj.appRoot,
+        prebuilt: obj.prebuilt,
         domain: obj.domain,
         caddy: obj.caddy,
         pm2: obj.pm2,
         runtime: obj.runtime,
         watt: obj.watt,
+        orange: obj.orange,
         healthCheck: obj.healthCheck,
         envFile: obj.envFile,
         keepReleases: obj.keepReleases,

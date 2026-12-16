@@ -47,6 +47,12 @@ Stages source files, installs dependencies on the remote host, builds remotely, 
 ### FrontendStrategy
 Builds locally, stages build output, and relies on Caddy to serve static files.
 
+### OrangeStrategy
+Deploys an OpenOrange app (`runtime: 'orange'`): builds and packages locally with `orange deploy --dry-run`, ensures the server's Rivet engine, installs the runtime in the release, then hands PM2, blue-green and health checks to `BackendStrategy`. Written in Effect. See ADR-0011.
+
+### RivetEngine
+The `shipnode-rivet` container on each server that stores orange apps' Durable Objects, D1 and KV. One per server, shared by its orange apps, loopback only.
+
 ### HotSync
 One iteration of `deploy --watch`: rsync changed files into the **live** release, reinstall only when a dependency manifest moved, rebuild, reload the running processes, probe health. Deliberately *not* a Release — it mutates what is already serving, so there is no rollback target. Trades the release pipeline's safety for a sub-second edit-to-live loop.
 

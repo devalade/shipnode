@@ -29,6 +29,12 @@ const systemAuthenticationFiles: SshAuthenticationFiles = {
   read: readFileSync,
 };
 
+export function defaultIdentityFile(homeDir = homedir(), exists: (path: string) => boolean = existsSync): string | undefined {
+  return ['id_ed25519', 'id_ecdsa', 'id_rsa', 'id_dsa']
+    .map((name) => join(homeDir, '.ssh', name))
+    .find((path) => exists(path));
+}
+
 /** Resolve the first usable SSH authentication method without throwing expected failures. */
 export function resolveSshAuthentication(
   config: SshConfig,
@@ -45,9 +51,8 @@ export function resolveSshAuthentication(
 
   const agent = environment.sshAuthSock;
 
-  for (const name of ['id_ed25519', 'id_ecdsa', 'id_rsa', 'id_dsa']) {
-    const keyPath = join(environment.homeDir, '.ssh', name);
-    if (!files.exists(keyPath)) continue;
+  const keyPath = defaultIdentityFile(environment.homeDir, (path) => files.exists(path));
+  if (keyPath) {
     try {
       return Result.ok({
         ...(agent ? { agent } : {}),
@@ -121,6 +126,7 @@ export class SshConnection extends RemoteExecutor {
 
       this.client.on('close', () => {
         this.connected = false;
+        reject(new SshError('SSH connection closed before ready'));
       });
 
       this.client.connect(sshConfig);

@@ -9,6 +9,7 @@ ${chalk.bold('USAGE')}
   shipnode <command> [options]
 
 ${chalk.bold('CORE')}
+  ${chalk.green('up')} <host>         Configure, provision and deploy to a fresh server
   ${chalk.green('init')}              Initialize a new shipnode.config.ts
   ${chalk.green('setup')}             Setup a new server with required dependencies
   ${chalk.green('deploy')}            Deploy your application

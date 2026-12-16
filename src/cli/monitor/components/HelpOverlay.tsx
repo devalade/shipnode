@@ -19,6 +19,7 @@ const LEFT: Section[] = [
     title: 'Fleet',
     bindings: [
       ['↑ ↓', 'select a replica'],
+      ['← →', 'page through servers'],
       ['⏎', 'open it'],
     ],
   },

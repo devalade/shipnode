@@ -17,12 +17,14 @@ import { isFleet } from '../../domain/servers.js';
 import { loadUsersYml, saveUsersYml, syncUsers, upsertUser } from './user.js';
 import { isWatt } from '../../domain/runtime/watt.js';
 import { Pm2StartupError } from '../../shared/result-errors.js';
+import { defaultIdentityFile } from '../../infrastructure/ssh/connection.js';
 
 const DEPLOY_USER = 'deploy';
 
 interface SetupOptions {
   config?: string;
   noDeployUser?: boolean;
+  firstDeployKey?: string;
   on?: string;
 }
 
@@ -32,7 +34,7 @@ export async function cmdSetup(cwd: string, options: SetupOptions): Promise<void
     async ({ config, executor, serverName, ssh }) => {
       ui.banner();
       ui.step(`Setting up ${serverName} (${ssh.user}@${ssh.host})`);
-      const created = !options.noDeployUser && (await bootstrapDeployUser(cwd, config, executor));
+      const created = !options.noDeployUser && (await bootstrapDeployUser(cwd, config, executor, options.firstDeployKey));
       await buildTasks(executor, config, created ? DEPLOY_USER : null).run();
       if (created && config.ssh.user !== DEPLOY_USER) {
         ui.note(
@@ -45,7 +47,7 @@ export async function cmdSetup(cwd: string, options: SetupOptions): Promise<void
           'Next steps',
         );
       } else {
-        ui.outro('Server ready — run: shipnode deploy');
+        ui.outro(options.firstDeployKey ? 'Server ready' : 'Server ready — run: shipnode deploy');
       }
     },
     {
@@ -67,10 +69,15 @@ async function bootstrapDeployUser(
   cwd: string,
   config: ShipnodeConfig,
   executor: RemoteExecutor,
+  firstDeployKey?: string,
 ): Promise<boolean> {
-  const pubPath = `${config.ssh.identityFile}.pub`;
-  if (!existsSync(pubPath)) {
-    ui.warn(`Skipping ${DEPLOY_USER} user: no public key at ${pubPath}. Pass --no-deploy-user to silence or generate one with 'ssh-keygen'.`);
+  const identity = firstDeployKey ?? config.ssh.identityFile ?? defaultIdentityFile();
+  const pubPath = identity ? `${identity}.pub` : undefined;
+  if (!pubPath || !existsSync(pubPath)) {
+    if (firstDeployKey) {
+      throw new Error('The confirmed SSH public key is missing.');
+    }
+    ui.warn(`Skipping ${DEPLOY_USER} user: no public key at ${pubPath ?? '~/.ssh/'}. Pass --no-deploy-user to silence or generate one with 'ssh-keygen'.`);
     return false;
   }
   const publicKey = readFileSync(pubPath, 'utf8').trim();
@@ -145,6 +152,8 @@ export function buildTasks(executor: RemoteExecutor, config: ShipnodeConfig, own
   const effectiveUser = ownerUser ?? config.ssh.user;
   const hasApps = config.apps.length > 0;
   const hasAccessories = Object.keys(config.accessories ?? {}).length > 0;
+  // OpenOrange apps keep their state in a Rivet engine container (ADR-0011).
+  const needsDocker = hasAccessories || config.apps.some((app) => app.runtime === 'orange');
 
   return new Listr(
     [
@@ -239,7 +248,7 @@ export function buildTasks(executor: RemoteExecutor, config: ShipnodeConfig, own
             'fi',
           ),
       }] : []),
-      ...(hasAccessories ? [{
+      ...(needsDocker ? [{
         title: 'Docker',
         task: () =>
           executor.execOrThrow(
@@ -342,7 +351,7 @@ async function configurePm2Startup(
     'SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; ' +
     `OWNER=${shellQuote(effectiveUser)}; HOME_DIR=$(getent passwd "$OWNER" | cut -d: -f6); ` +
     `PM2_BIN=$(${resolvePm2}); ` +
-    `[ -n "$HOME_DIR" ] && [ -x "$PM2_BIN" ] && ` +
+    `[ -n "$HOME_DIR" ] && $SUDO test -x "$PM2_BIN" && ` +
     `$SUDO env PATH="$(dirname "$PM2_BIN"):$PATH" "$PM2_BIN" startup systemd -u "$OWNER" --hp "$HOME_DIR" && ` +
     `$SUDO test -f ${shellQuote(`/etc/systemd/system/${unit}`)} && ` +
     `$SUDO systemctl is-enabled --quiet ${shellQuote(unit)} && ` +

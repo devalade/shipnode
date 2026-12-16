@@ -10,6 +10,16 @@ npm install -g @devalade/shipnode
 
 ## Quick start
 
+For a new project with a detected framework and a fresh Ubuntu or Debian VPS, run this from the project root with your server address.
+
+```bash
+shipnode up 203.0.113.10 --domain app.example.com
+```
+
+The domain is optional. You need root SSH access and a default local SSH key pair. Review the detected app, server and key before confirming. Shipnode writes the config, provisions the server, grants the deploy user passwordless sudo and deploys the app. The first backend deploy can upload your local `.env`. Subsequent releases use `shipnode deploy`.
+
+To choose the app type yourself or review the config before provisioning, run each step separately.
+
 ```bash
 shipnode init     # asks for your server's IP (and a domain, if you have one)
 shipnode setup    # once per server: installs Node, PM2, Caddy, creates a 'deploy' user
@@ -98,6 +108,24 @@ export default shipnode
 ```
 
 Shipnode installs `wattpm` and `@platformatic/node` for you if your app doesn't list them; add them to your own dependencies to pin the versions. Zero-downtime blue-green, `rollback`, `logs`, `stop` and `env` work as with PM2; supervision is systemd (`shipnode-<app>[-<colour>]`). Scaling past one worker needs Linux. See `docs/adr/0009-watt-runtime.md` for the trade-offs.
+
+### OpenOrange apps (Cloudflare Workers on your server)
+
+Deploy a Worker built for Cloudflare to your own VPS with [OpenOrange](https://www.npmjs.com/package/open-orange). Durable Objects, D1 and KV are stored in a Rivet engine that shipnode runs on each server (`shipnode-rivet`, loopback only).
+
+```ts
+export default shipnode
+  .orange({ config: 'wrangler.deploy.jsonc' })  // the config `orange deploy` packages
+  .ssh({ host: '1.2.3.4', user: 'deploy' })
+  .deployTo('/var/www/game')
+  .pm2('game')
+  .port(3010)
+  .domain('game.example.com')
+  .plainHttp()                                    // only behind Cloudflare's Flexible mode
+  .build();
+```
+
+The app needs `open-orange` in its devDependencies. `shipnode setup` installs Docker for the engine; `deploy` builds locally, packages with `orange deploy --dry-run`, uploads the release, and runs `orange serve` under PM2 with the usual blue-green flip. Configs using `images`, `vectorize` or `artifacts` are refused: OpenOrange cannot run them. Keep apps with state on one server. See `docs/adr/0011-orange-runtime-and-effect.md`.
 
 ### Web + workers
 

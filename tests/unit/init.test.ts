@@ -31,6 +31,12 @@ describe('init — generated config', () => {
     return loadConfig(dir, name);
   }
 
+  it('loads the generated config outside a project with Shipnode installed', async () => {
+    const source = generateConfig({ app: 'backend', appName: 'shop', sshHost: 'example.org' });
+    await writeFile(join(dir, 'shipnode.config.ts'), source);
+    expect((await loadConfig(dir)).ssh.host).toBe('example.org');
+  });
+
   it('writes a backend that deploys as the deploy user and probes leniently', async () => {
     const source = generateConfig({ app: 'backend', appName: 'shop', sshHost: '1.2.3.4', backendPort: 4000, pkgManager: 'pnpm' });
     const config = await load(source, 'backend.config.ts');

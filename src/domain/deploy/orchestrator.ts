@@ -17,6 +17,7 @@ import {
   type DeployTarget,
 } from './blue-green.js';
 import type { DeploymentStrategy, StrategyContext } from './strategy.js';
+import { OrangeStrategy } from '../runtime/orange/strategy.js';
 import { BackendStrategy } from './backend-strategy.js';
 import { FrontendStrategy } from './frontend-strategy.js';
 import { runWithDotenv } from './dotenv.js';
@@ -93,6 +94,9 @@ export class DeployOrchestrator {
   }
 
   private createStrategy(app: ShipnodeApp, cwd: string): DeploymentStrategy {
+    if (app.appType === 'backend' && app.runtime === 'orange') {
+      return new OrangeStrategy(this.config, app, cwd);
+    }
     if (app.appType === 'backend') {
       return new BackendStrategy(this.config, app, cwd);
     }
@@ -124,6 +128,7 @@ export class DeployOrchestrator {
         app,
         executor: this.executor,
         workDir: releasePath,
+        hasPreviousRelease: previousReleasePath !== null,
         cwd: options.cwd,
         skipBuild: options.skipBuild,
         primaryReplica: fleetRole.primary,

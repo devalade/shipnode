@@ -4,6 +4,21 @@ All notable changes to `@devalade/shipnode` will be documented here.
 
 ## [Unreleased]
 
+## [3.2.0-rc.2] - 2026-12-16
+
+### Fixed
+- On hosts with many apps, one slow monitor poll could mark every replica unreachable. Shipnode now reads PM2 once per host, runs health checks in bounded parallel batches and distinguishes timeouts from lost connections.
+- Blue-green health checks follow the active release port. The live dashboard reconnects after SSH drops and restores log history.
+- Generated configs now work with a global Shipnode installation. Setup can find the default SSH key pair.
+
+### Added
+- Run `shipnode up <host>` to configure, provision and deploy a detected app after confirmation. Review the SSH key, sudo access and environment upload before proceeding.
+- Deploy self-contained server bundles with `.prebuilt()` or configure the OpenOrange runtime with `.orange()`.
+
+### Changed
+- The fleet dashboard keeps app and server names visible, supports paging through servers, and shows recent incidents and recoveries first.
+- The CLI loads command implementations on demand. Source and frontend uploads reuse checksum-verified files from the previous release.
+
 ## [3.2.0-rc.1] - 2026-10-02
 
 ### Fixed

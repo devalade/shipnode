@@ -19,7 +19,7 @@ import { MonitorFrame, type Flash, type HeaderAlert } from './layout/MonitorFram
 import { Panel } from './components/Panel.js';
 import type { Hint } from './components/KeyHints.js';
 import type { Tone } from './theme.js';
-import { buildFleetRows, toMetricsSnapshot } from './fleet-model.js';
+import { buildFleetRows, isTimeoutError, replicaProblem, toMetricsSnapshot } from './fleet-model.js';
 import { INITIAL_LOG_VIEW, logViewReducer } from './log-view-state.js';
 import { useFleet } from './hooks/use-fleet.js';
 import { useLogStream } from './hooks/use-log-stream.js';
@@ -27,10 +27,6 @@ import { useLogStream } from './hooks/use-log-stream.js';
 type View = 'fleet' | 'detail' | 'logs';
 type Overlay = 'none' | 'help' | 'confirmRestart' | 'confirmRollback';
 
-/** Lines of log or activity in the strip under the fleet and replica views. */
-const STRIP_ROWS = 5;
-/** The strip's panel: its lines plus top and bottom edges. */
-const BOTTOM_HEIGHT = STRIP_ROWS + 2;
 const MAX_ALERTS = 3;
 const FLASH_MS = 4000;
 
@@ -49,6 +45,7 @@ export function App({ fleet: connection, interval, focusApp }: AppProps) {
   const [returnTo, setReturnTo] = useState<Exclude<View, 'logs'>>('fleet');
   const [overlay, setOverlay] = useState<Overlay>('none');
   const [stripOn, setStripOn] = useState(false);
+  const [serverPage, setServerPage] = useState(0);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [detailKey, setDetailKey] = useState<string | null>(null);
   const [detailRow, setDetailRow] = useState(0);
@@ -126,12 +123,20 @@ export function App({ fleet: connection, interval, focusApp }: AppProps) {
   // ── Alerts ───────────────────────────────────────────────────────
   const alerts: HeaderAlert[] = [];
   for (const server of state.servers) {
-    if (server.error !== undefined) alerts.push({ text: `${server.server} unreachable` });
+    if (server.error !== undefined) alerts.push({ text: `${server.server} ${isTimeoutError(server.error) ? "poll timed out" : "unreachable"}` });
     else if (server.deployLock != null) alerts.push({ text: `${server.server} deploy lock ${server.deployLock.ageSeconds}s` });
   }
-  for (const row of state.fleets.flatMap((f) => f.replicas.map((r) => ({ app: f.app, server: r.server })))) {
+  for (const row of rows) {
+    if (row.snapshot === undefined) {
+      continue;
+    }
     const streak = session.healthFailStreak(row.server, row.app);
-    if (streak >= HEALTH_ALERT_THRESHOLD) alerts.push({ text: `${row.app} on ${row.server} health failing ×${streak}` });
+    const problem = replicaProblem(row.snapshot);
+    if (streak >= HEALTH_ALERT_THRESHOLD && row.health?.status === 'fail') {
+      alerts.push({ text: `${row.app} on ${row.server} health failing ×${streak}` });
+    } else if (problem !== undefined) {
+      alerts.push({ text: `${row.app} on ${row.server} ${problem}` });
+    }
   }
   const shownAlerts = alerts.slice(0, MAX_ALERTS);
   if (alerts.length > MAX_ALERTS) shownAlerts.push({ text: `+${alerts.length - MAX_ALERTS} more` });
@@ -139,6 +144,11 @@ export function App({ fleet: connection, interval, focusApp }: AppProps) {
   // ── Height budget ────────────────────────────────────────────────
   // Every view gets the terminal minus the header, the alert bar when shown, and the footer.
   const bodyHeight = Math.max(8, terminalRows - 2 - (shownAlerts.length > 0 ? 1 : 0));
+  const stripRows = Math.min(5, Math.max(1, bodyHeight - 18));
+  const bottomHeight = stripRows + 2;
+  const serverLimit = Math.max(1, Math.floor((bodyHeight - bottomHeight - 6) / 2));
+  const lastPage = Math.max(0, Math.ceil(connection.hosts.length / serverLimit) - 1);
+  const page = Math.min(serverPage, lastPage);
   const logHeight = Math.max(3, bodyHeight - LOG_VIEWER_CHROME);
   const maxScroll = Math.max(0, filtered.lines.length - logHeight);
 
@@ -245,6 +255,10 @@ export function App({ fleet: connection, interval, focusApp }: AppProps) {
     }
 
     if (view === 'fleet') {
+      if (key.leftArrow || key.rightArrow) {
+        setServerPage(Math.max(0, Math.min(lastPage, page + (key.rightArrow ? 1 : -1))));
+        return;
+      }
       if (key.upArrow) setSelectedKey(rows[Math.max(0, selectedAt - 1)]?.key ?? null);
       else if (key.downArrow) setSelectedKey(rows[Math.min(rows.length - 1, selectedAt + 1)]?.key ?? null);
       else if (key.return && selected !== undefined) {
@@ -364,26 +378,26 @@ export function App({ fleet: connection, interval, focusApp }: AppProps) {
   }
 
   const bottom = stripOn ? (
-    <LogViewer {...viewerProps} compact lines={filtered.lines} height={STRIP_ROWS} offset={0} typing={false} />
+    <LogViewer {...viewerProps} compact lines={filtered.lines} height={stripRows} offset={0} typing={false} />
   ) : (
-    <EventsPanel events={state.events} rows={STRIP_ROWS} />
+    <EventsPanel events={state.events} rows={stripRows} />
   );
 
   if (view === 'fleet') {
-    const serversHeight = serversPanelHeight(connection.hosts.length);
+    const serversHeight = serversPanelHeight(Math.min(serverLimit, connection.hosts.length));
     // The apps panel takes what is left; its body loses the two edges and the column header.
-    const appsBody = bodyHeight - serversHeight - BOTTOM_HEIGHT - 3;
+    const appsBody = bodyHeight - serversHeight - bottomHeight - 3;
     return (
       <MonitorFrame
         {...frame}
         crumbs={['fleet']}
         hints={[['↑↓', 'select'], ['⏎', 'open'], ['f', 'logs'], ['l', stripOn ? 'activity' : 'log strip'], ['r', 'refresh']]}
       >
-        <AppsPanel width={terminalCols} fleets={state.fleets} rows={rows} selectedKey={selected?.key ?? null} height={appsBody} serverCount={connection.hosts.length} />
+        <AppsPanel servers={state.servers} width={terminalCols} fleets={state.fleets} rows={rows} selectedKey={selected?.key ?? null} height={appsBody} serverCount={connection.hosts.length} />
         <Box height={serversHeight} flexShrink={0}>
-          <ServersPanel width={terminalCols} servers={state.servers} expected={connection.hosts.length} />
+          <ServersPanel width={terminalCols} servers={state.servers} expected={connection.hosts.length} offset={page * serverLimit} limit={serverLimit} />
         </Box>
-        <Box height={BOTTOM_HEIGHT} flexShrink={0}>{bottom}</Box>
+        <Box height={bottomHeight} flexShrink={0}>{bottom}</Box>
       </MonitorFrame>
     );
   }
@@ -403,9 +417,9 @@ export function App({ fleet: connection, interval, focusApp }: AppProps) {
   if (detail !== undefined && !detail.reachable) {
     return (
       <MonitorFrame {...frame} crumbs={crumbs} hints={[['esc', 'fleet'], ['f', 'logs']]}>
-        <Panel title={detail.server} subtitle="unreachable" focused>
-          <Text color="red">{detail.error ?? 'The last poll could not reach this server.'}</Text>
-          <Text dimColor>The overview keeps polling; this view fills in once the server answers.</Text>
+        <Panel title={detail.server} subtitle={isTimeoutError(detailServer?.error) ? "poll timed out" : "unreachable"} focused>
+          <Text color="red">{detailServer?.error ?? detail.error ?? 'The last poll could not reach this server.'}</Text>
+          <Text dimColor>Polling continues automatically. This view updates when the server responds.</Text>
         </Panel>
       </MonitorFrame>
     );
@@ -469,7 +483,7 @@ export function App({ fleet: connection, interval, focusApp }: AppProps) {
         </Box>
       )}
 
-      <Box height={BOTTOM_HEIGHT} flexShrink={0}>{bottom}</Box>
+      <Box height={bottomHeight} flexShrink={0}>{bottom}</Box>
     </MonitorFrame>
   );
 }

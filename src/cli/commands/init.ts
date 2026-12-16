@@ -16,6 +16,7 @@ function cancelIfNeeded(v: unknown): asserts v is string | boolean | number {
 
 interface InitOptions {
   nonInteractive?: boolean;
+  firstDeploy?: boolean;
   print?: boolean;
   host?: string;
   domain?: string;
@@ -31,6 +32,11 @@ interface InitOptions {
 export async function cmdInit(cwd: string, options: InitOptions): Promise<void> {
   const configPath = resolve(cwd, 'shipnode.config.ts');
   if (!options.print && (await pathExists(configPath))) {
+    if (options.firstDeploy) {
+      ui.error('Config already exists. Check the host, then run shipnode setup if needed and shipnode deploy.');
+      process.exitCode = 1;
+      return;
+    }
     ui.warn('shipnode.config.ts already exists — edit it, or delete it to start over.');
     return;
   }
@@ -52,6 +58,29 @@ export async function cmdInit(cwd: string, options: InitOptions): Promise<void> 
   }
 
   if (options.nonInteractive || options.print) {
+    let firstDeployKey: string | undefined;
+    if (options.firstDeploy) {
+      if (!options.host || detection.appType === 'unknown') {
+        ui.error('Could not detect a supported app. Run shipnode init to choose the app type.');
+        process.exitCode = 1;
+        return;
+      }
+      const { defaultIdentityFile } = await import('../../infrastructure/ssh/connection.js');
+      firstDeployKey = defaultIdentityFile();
+      if (!firstDeployKey || !(await pathExists(`${firstDeployKey}.pub`))) {
+        ui.error('A local SSH key pair is required. Run ssh-keygen or configure an identityFile with shipnode init.');
+        process.exitCode = 1;
+        return;
+      }
+      const accepted = await confirm({
+        message: `Deploy ${appName} (${detection.name}, ${detection.appType}) to ${options.host}${options.domain ? ' for ' + options.domain : ''}? Setup may log in as root, grants deploy passwordless sudo with ${firstDeployKey}.pub and uploads local .env if needed.`,
+        initialValue: false,
+      });
+      if (accepted !== true) {
+        ui.warn('Cancelled.');
+        return;
+      }
+    }
     const config = generateConfig({
       app: detection.appType === 'backend' ? 'backend' : 'frontend',
       appName,
@@ -66,10 +95,16 @@ export async function cmdInit(cwd: string, options: InitOptions): Promise<void> 
       return;
     }
 
-    await writeFile(configPath, config, 'utf-8');
+    await writeFile(configPath, config, { encoding: 'utf-8', flag: 'wx' });
     ui.success('Created shipnode.config.ts');
     if (!options.host) ui.warn("Set your server's IP in .ssh({ host }) before running shipnode setup.");
     await generateShipnodeDir(cwd);
+    if (firstDeployKey) {
+      const { cmdSetup } = await import('./setup.js');
+      await cmdSetup(cwd, { firstDeployKey });
+      const { cmdDeploy } = await import('./deploy.js');
+      await cmdDeploy(cwd, {});
+    }
     return;
   }
 
@@ -176,7 +211,7 @@ async function getAppName(cwd: string): Promise<string> {
   } catch {
     // ignore
   }
-  return cwd.split('/').pop() ?? 'myapp';
+  return cwd.split('/').pop()?.replace(/[^a-zA-Z0-9._-]/g, '-') || 'myapp';
 }
 
 interface ConfigOptions {
