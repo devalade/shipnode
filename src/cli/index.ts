@@ -4,38 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { Command } from 'commander';
-import { cmdInit } from './commands/init.js';
-import { cmdDeploy } from './commands/deploy.js';
-import { cmdSetup } from './commands/setup.js';
-import { cmdDoctor } from './commands/doctor.js';
-import { cmdStatus } from './commands/status.js';
-import { cmdRollback } from './commands/rollback.js';
-import { cmdEnv } from './commands/env.js';
-import { cmdUnlock } from './commands/unlock.js';
-import { cmdRun } from './commands/run.js';
-import { cmdHarden } from './commands/harden.js';
-import { cmdMigrate } from './commands/migrate.js';
-import { cmdCiGithub, cmdCiEnvSync } from './commands/ci.js';
-import { cmdConfigShow, cmdConfigValidate, cmdConfigPath } from './commands/config.js';
-import { cmdLogs } from './commands/logs.js';
-import { cmdRestart } from './commands/restart.js';
-import { cmdStop } from './commands/stop.js';
-import { cmdMetrics } from './commands/metrics.js';
-import { cmdMonitor } from './commands/monitor.js';
-import { cmdEject } from './commands/eject.js';
 import { cmdHelp } from './commands/help.js';
-import { cmdUserAdd, cmdUserSync, cmdUserList, cmdUserRemove } from './commands/user.js';
-import { cmdUpgrade } from './commands/upgrade.js';
-import { cmdBackupSetup, cmdBackupRun, cmdBackupStatus, cmdBackupList, cmdBackupRestore } from './commands/backup.js';
-import { cmdCloudflareInit, cmdCloudflareAudit, cmdCloudflareStatus } from './commands/cloudflare.js';
-import {
-  cmdAccessoryHealth,
-  cmdAccessoryLogs,
-  cmdAccessoryRestart,
-  cmdAccessoryStatus,
-  cmdAccessoryStop,
-} from './commands/accessory.js';
-import { cmdRegistryLogin, cmdSecretSet } from './commands/secrets.js';
 
 // Read version from package.json so `shipnode --version` stays in sync with the published
 // version automatically. The dist layout puts this file at dist/cli/index.js, so the
@@ -59,7 +28,7 @@ program
   .option('--domain <domain>', 'Domain to serve the app on (HTTPS is automatic)')
   .option('--non-interactive', 'Generate config without prompts')
   .option('--print', 'Print config to stdout without writing file')
-  .action((opts) => cmdInit(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/init.js')).cmdInit(process.cwd(), opts));
 
 program
   .command('setup')
@@ -70,7 +39,7 @@ program
   // Commander turns `--no-deploy-user` into `deployUser: false`, not
   // `noDeployUser: true`, so passing opts straight through silently ignored the
   // flag and created the user anyway.
-  .action((opts) => cmdSetup(process.cwd(), { ...opts, noDeployUser: opts.deployUser === false }));
+  .action(async (opts) => (await import('./commands/setup.js')).cmdSetup(process.cwd(), { ...opts, noDeployUser: opts.deployUser === false }));
 
 program
   .command('deploy')
@@ -82,14 +51,14 @@ program
   .option('--build <where>', 'Watch mode: where each cycle builds — remote, local, or none')
   .option('--config <path>', 'Use a specific config file')
   .option('--on <server>', 'Target a specific server (default: every server the app runs on)')
-  .action((opts) => cmdDeploy(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/deploy.js')).cmdDeploy(process.cwd(), opts));
 
 program
   .command('doctor')
   .description('Check local and remote configuration')
   .option('--security', 'Run security audit instead of standard checks')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdDoctor(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/doctor.js')).cmdDoctor(process.cwd(), opts));
 
 program
   .command('status')
@@ -97,7 +66,7 @@ program
   .option('--app <name>', 'Target a specific app')
   .option('--config <path>', 'Use a specific config file')
   .option('--on <server>', 'Target a specific server')
-  .action((opts) => cmdStatus(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/status.js')).cmdStatus(process.cwd(), opts));
 
 // ── Release management ────────────────────────────────────────────
 
@@ -109,13 +78,13 @@ program
   .option('--on <server>', 'Roll back one replica of a fleet instead of all of them')
   .option('--yes', 'Roll back without confirmation (for CI and scripts)')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdRollback(process.cwd(), { steps: parseInt(opts.steps, 10), app: opts.app, on: opts.on, yes: opts.yes, config: opts.config }));
+  .action(async (opts) => (await import('./commands/rollback.js')).cmdRollback(process.cwd(), { steps: parseInt(opts.steps, 10), app: opts.app, on: opts.on, yes: opts.yes, config: opts.config }));
 
 program
   .command('migrate')
   .description('Migrate existing deploy to zero-downtime release structure')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdMigrate(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/migrate.js')).cmdMigrate(process.cwd(), opts));
 
 // ── Environment ───────────────────────────────────────────────────
 
@@ -127,7 +96,7 @@ program
   .option('--app <name>', 'Target a specific app')
   .option('--config <path>', 'Use a specific config file')
   .option('--on <server>', 'Target a specific server')
-  .action((opts) => cmdEnv(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/env.js')).cmdEnv(process.cwd(), opts));
 
 program
   .command('run [cmd...]')
@@ -135,7 +104,7 @@ program
   .option('--tty', 'Force interactive TTY mode')
   .option('--app <name>', 'Target a specific app')
   .option('--config <path>', 'Use a specific config file')
-  .action((cmdArgs: string[], opts) => cmdRun(process.cwd(), opts, cmdArgs));
+  .action(async (cmdArgs: string[], opts) => (await import('./commands/run.js')).cmdRun(process.cwd(), opts, cmdArgs));
 
 // ── Process management ────────────────────────────────────────────
 
@@ -150,7 +119,7 @@ program
   .option('--app <name>', 'Target a specific app')
   .option('--config <path>', 'Use a specific config file')
   .option('--on <server>', 'Target a specific server')
-  .action((opts) => cmdLogs(process.cwd(), {
+  .action(async (opts) => (await import('./commands/logs.js')).cmdLogs(process.cwd(), {
     lines: parseInt(opts.lines, 10),
     follow: opts.follow,
     level: opts.level,
@@ -168,7 +137,7 @@ program
   .option('--app <name>', 'Target a specific app')
   .option('--config <path>', 'Use a specific config file')
   .option('--on <server>', 'Target a specific server')
-  .action((opts) => cmdRestart(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/restart.js')).cmdRestart(process.cwd(), opts));
 
 program
   .command('stop')
@@ -177,7 +146,7 @@ program
   .option('--app <name>', 'Target a specific app')
   .option('--config <path>', 'Use a specific config file')
   .option('--on <server>', 'Target a specific server')
-  .action((opts) => cmdStop(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/stop.js')).cmdStop(process.cwd(), opts));
 
 program
   .command('metrics')
@@ -185,7 +154,7 @@ program
   .option('--app <name>', 'Target a specific app')
   .option('--on <server>', 'Target a specific replica of a fleet')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdMetrics(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/metrics.js')).cmdMetrics(process.cwd(), opts));
 
 program
   .command('monitor')
@@ -196,7 +165,7 @@ program
   .option('--once', 'Collect one snapshot and exit')
   .option('--json', 'Print one snapshot as JSON (implies --once)')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdMonitor(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/monitor.js')).cmdMonitor(process.cwd(), opts));
 
 // ── Security & maintenance ────────────────────────────────────────
 
@@ -205,7 +174,7 @@ program
   .description('Apply server security hardening (SSH, firewall, fail2ban)')
   .option('--on <server>', 'Harden one server instead of every server in the workspace')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdHarden(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/harden.js')).cmdHarden(process.cwd(), opts));
 
 program
   .command('unlock')
@@ -213,7 +182,7 @@ program
   .option('--config <path>', 'Use a specific config file')
   .option('--yes', 'Clear without confirmation (for CI and scripts)')
   .option('--on <server>', 'Target a specific server')
-  .action((opts) => cmdUnlock(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/unlock.js')).cmdUnlock(process.cwd(), opts));
 
 // ── CI/CD ─────────────────────────────────────────────────────────
 
@@ -225,7 +194,7 @@ ci.command('github')
   .option('--config <path>', 'Use a specific config file')
   .option('--environment <name>', 'GitHub Environment name', 'production')
   .option('--sync-env', 'Upload an environment-scoped dotenv secret before deploying')
-  .action((opts) => cmdCiGithub(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/ci.js')).cmdCiGithub(process.cwd(), opts));
 
 ci.command('env-sync')
   .description('Sync a complete dotenv file to a GitHub Environment secret')
@@ -235,7 +204,7 @@ ci.command('env-sync')
   .option('--environment <name>', 'GitHub Environment name', 'production')
   .option('--file <path>', 'Path to the dotenv file (default: app envFile)')
   .option('--dry-run', 'Show the target without changing GitHub secrets')
-  .action((opts) => cmdCiEnvSync(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/ci.js')).cmdCiEnvSync(process.cwd(), opts));
 
 // ── Config ────────────────────────────────────────────────────────
 
@@ -245,17 +214,17 @@ config.command('show')
   .description('Show resolved configuration')
   .option('--app <name>', 'Show only a specific app (default: all)')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdConfigShow(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/config.js')).cmdConfigShow(process.cwd(), opts));
 
 config.command('validate')
   .description('Validate configuration file')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdConfigValidate(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/config.js')).cmdConfigValidate(process.cwd(), opts));
 
 config.command('path')
   .description('Print path to config file')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdConfigPath(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/config.js')).cmdConfigPath(process.cwd(), opts));
 
 // ── Users ─────────────────────────────────────────────────────────
 
@@ -267,22 +236,22 @@ user.command('add <username>')
   .option('--sudo', 'Grant sudo privileges')
   .option('--no-sync', 'Only write to users.yml, do not sync to server')
   .option('--config <path>', 'Use a specific config file')
-  .action((username: string, opts) => cmdUserAdd(process.cwd(), username, opts));
+  .action(async (username: string, opts) => (await import('./commands/user.js')).cmdUserAdd(process.cwd(), username, opts));
 
 user.command('sync')
   .description('Sync users from .shipnode/users.yml to server')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdUserSync(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/user.js')).cmdUserSync(process.cwd(), opts));
 
 user.command('list')
   .description('List non-system users on server')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdUserList(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/user.js')).cmdUserList(process.cwd(), opts));
 
 user.command('remove <username>')
   .description('Remove a user from the server')
   .option('--config <path>', 'Use a specific config file')
-  .action((username: string, opts) => cmdUserRemove(process.cwd(), username, opts));
+  .action(async (username: string, opts) => (await import('./commands/user.js')).cmdUserRemove(process.cwd(), username, opts));
 
 // ── Backup ────────────────────────────────────────────────────────
 
@@ -291,22 +260,22 @@ const backup = program.command('backup').description('Database & file backups to
 backup.command('setup')
   .description('Install backup script and systemd timer on server')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdBackupSetup(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/backup.js')).cmdBackupSetup(process.cwd(), opts));
 
 backup.command('run')
   .description('Run a backup immediately')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdBackupRun(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/backup.js')).cmdBackupRun(process.cwd(), opts));
 
 backup.command('status')
   .description('Show backup timer and last run status')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdBackupStatus(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/backup.js')).cmdBackupStatus(process.cwd(), opts));
 
 backup.command('list')
   .description('List recent backups in S3')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdBackupList(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/backup.js')).cmdBackupList(process.cwd(), opts));
 
 backup.command('restore [snapshot]')
   .description('Restore a restic snapshot to a target directory (default: latest)')
@@ -314,7 +283,7 @@ backup.command('restore [snapshot]')
   .option('--tag <tag>', 'Filter by tag (db | files)')
   .option('--host <host>', 'Filter by hostname')
   .option('--config <path>', 'Use a specific config file')
-  .action((snapshot: string | undefined, opts) => cmdBackupRestore(process.cwd(), snapshot, opts));
+  .action(async (snapshot: string | undefined, opts) => (await import('./commands/backup.js')).cmdBackupRestore(process.cwd(), snapshot, opts));
 
 // ── Accessories ──────────────────────────────────────────────────
 
@@ -323,28 +292,28 @@ const accessory = program.command('accessory').description('Manage Docker access
 accessory.command('status [name]')
   .description('Show accessory container status')
   .option('--config <path>', 'Use a specific config file')
-  .action((name: string | undefined, opts) => cmdAccessoryStatus(process.cwd(), { ...opts, name }));
+  .action(async (name: string | undefined, opts) => (await import('./commands/accessory.js')).cmdAccessoryStatus(process.cwd(), { ...opts, name }));
 
 accessory.command('logs <name>')
   .description('Show accessory logs')
   .option('--lines <n>', 'Number of log lines to show', '100')
   .option('--config <path>', 'Use a specific config file')
-  .action((name: string, opts) => cmdAccessoryLogs(process.cwd(), name, { ...opts, lines: parseInt(opts.lines, 10) }));
+  .action(async (name: string, opts) => (await import('./commands/accessory.js')).cmdAccessoryLogs(process.cwd(), name, { ...opts, lines: parseInt(opts.lines, 10) }));
 
 accessory.command('restart <name>')
   .description('Restart an accessory')
   .option('--config <path>', 'Use a specific config file')
-  .action((name: string, opts) => cmdAccessoryRestart(process.cwd(), name, opts));
+  .action(async (name: string, opts) => (await import('./commands/accessory.js')).cmdAccessoryRestart(process.cwd(), name, opts));
 
 accessory.command('stop <name>')
   .description('Stop an accessory')
   .option('--config <path>', 'Use a specific config file')
-  .action((name: string, opts) => cmdAccessoryStop(process.cwd(), name, opts));
+  .action(async (name: string, opts) => (await import('./commands/accessory.js')).cmdAccessoryStop(process.cwd(), name, opts));
 
 accessory.command('health <name>')
   .description('Run an accessory health check')
   .option('--config <path>', 'Use a specific config file')
-  .action((name: string, opts) => cmdAccessoryHealth(process.cwd(), name, opts));
+  .action(async (name: string, opts) => (await import('./commands/accessory.js')).cmdAccessoryHealth(process.cwd(), name, opts));
 
 // ── Secrets / Registry ───────────────────────────────────────────
 
@@ -354,7 +323,7 @@ secret.command('set <name> [value]')
   .description('Set a remote secret from an explicit value or local environment variable')
   .option('--on <target>', 'Server target name')
   .option('--config <path>', 'Use a specific config file')
-  .action((name: string, value: string | undefined, opts) => cmdSecretSet(process.cwd(), name, value, opts));
+  .action(async (name: string, value: string | undefined, opts) => (await import('./commands/secrets.js')).cmdSecretSet(process.cwd(), name, value, opts));
 
 const registry = program.command('registry').description('Manage Docker registry auth');
 
@@ -362,7 +331,7 @@ registry.command('login')
   .description('Store configured registry token on the target and run docker login')
   .option('--on <target>', 'Server target name')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdRegistryLogin(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/secrets.js')).cmdRegistryLogin(process.cwd(), opts));
 
 // ── Cloudflare ────────────────────────────────────────────────────
 
@@ -371,37 +340,37 @@ const cloudflare = program.command('cloudflare').description('Cloudflare Tunnel 
 cloudflare.command('init')
   .description('Install cloudflared and configure tunnel/DNS/Access')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdCloudflareInit(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/cloudflare.js')).cmdCloudflareInit(process.cwd(), opts));
 
 cloudflare.command('audit')
   .description('Verify Cloudflare DNS and tunnel configuration')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdCloudflareAudit(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/cloudflare.js')).cmdCloudflareAudit(process.cwd(), opts));
 
 cloudflare.command('status')
   .description('Show cloudflared service and tunnel status')
   .option('--config <path>', 'Use a specific config file')
-  .action((opts) => cmdCloudflareStatus(process.cwd(), opts));
+  .action(async (opts) => (await import('./commands/cloudflare.js')).cmdCloudflareStatus(process.cwd(), opts));
 
 // ── Self-update ───────────────────────────────────────────────────
 
 program
   .command('upgrade')
   .description('Upgrade shipnode to the latest version')
-  .action(() => cmdUpgrade());
+  .action(async () => (await import('./commands/upgrade.js')).cmdUpgrade());
 
 // ── Customization ─────────────────────────────────────────────────
 
 program
   .command('eject [target]')
   .description('Eject PM2/Caddy templates for customization (pm2, caddy, all)')
-  .action((target: string = 'all') => {
+  .action(async (target: string = 'all') => {
     const valid = ['pm2', 'caddy', 'all'];
     if (!valid.includes(target)) {
       console.error(`Unknown eject target: ${target}. Use: pm2, caddy, all`);
       process.exit(1);
     }
-    return cmdEject(process.cwd(), target as 'pm2' | 'caddy' | 'all');
+    return (await import('./commands/eject.js')).cmdEject(process.cwd(), target as 'pm2' | 'caddy' | 'all');
   });
 
 // ── Help ──────────────────────────────────────────────────────────
@@ -421,4 +390,4 @@ if (process.argv.length <= 2) {
   process.exit(0);
 }
 
-program.parse();
+await program.parseAsync();
