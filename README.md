@@ -10,6 +10,16 @@ npm install -g @devalade/shipnode
 
 ## Quick start
 
+For a new project with a detected framework and a fresh Ubuntu or Debian VPS, run this from the project root with your server address.
+
+```bash
+shipnode up 203.0.113.10 --domain app.example.com
+```
+
+The domain is optional. You need root SSH access and a default local SSH key pair. Review the detected app, server and key before confirming. Shipnode writes the config, provisions the server, grants the deploy user passwordless sudo and deploys the app. The first backend deploy can upload your local `.env`. Subsequent releases use `shipnode deploy`.
+
+To choose the app type yourself or review the config before provisioning, run each step separately.
+
 ```bash
 shipnode init     # asks for your server's IP (and a domain, if you have one)
 shipnode setup    # once per server: installs Node, PM2, Caddy, creates a 'deploy' user

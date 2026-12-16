@@ -22,6 +22,14 @@ program
 // ── Core ──────────────────────────────────────────────────────────
 
 program
+  .command('up <host>')
+  .description('Create config, provision a fresh server and deploy after confirmation')
+  .option('--domain <domain>', 'Domain to serve the app on')
+  .action(async (host: string, opts) => (await import('./commands/init.js')).cmdInit(process.cwd(), {
+    host, domain: opts.domain, nonInteractive: true, firstDeploy: true,
+  }));
+
+program
   .command('init')
   .description('Initialize a new shipnode.config.ts')
   .option('--host <ip>', "Your server's IP address or hostname")
