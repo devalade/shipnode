@@ -2,7 +2,7 @@ import { Box, Text } from 'ink';
 import type { ReactNode } from 'react';
 import type { FleetView, ServerSnapshot } from '../../../domain/observe/snapshot.js';
 import { systemCpuPercent } from '../../../domain/observe/types.js';
-import { describeFleet, replicaProblem, type FleetRow } from '../fleet-model.js';
+import { replicaProblem, type FleetRow } from '../fleet-model.js';
 import { formatBytes, formatUptime } from '../charts.js';
 import { Meter } from '../components/charts.js';
 import { Panel, PANEL_INSET } from '../components/Panel.js';
@@ -13,16 +13,30 @@ import { color, glyph, toneColor } from '../theme.js';
 const LEAD = 4;
 
 const APP_COLUMNS: Column[] = [
-  { key: 'server', header: 'SERVER', width: 16 },
-  { key: 'release', header: 'RELEASE', width: 24 },
-  { key: 'procs', header: 'PROCS', width: 8, align: 'right' },
-  { key: 'cpu', header: 'CPU', width: 7, align: 'right', drop: 2 },
-  { key: 'mem', header: 'MEM', width: 10, align: 'right', drop: 3 },
-  { key: 'health', header: 'HEALTH', width: 16 },
-  { key: 'restarts', header: '↻', width: 5, align: 'right', drop: 4 },
+  { key: 'app', header: 'APP', width: 16 },
+  { key: 'server', header: 'SERVER', width: 15 },
+  { key: 'status', header: 'STATUS', width: 13 },
+  { key: 'health', header: 'HTTP', width: 15, drop: 1 },
+  { key: 'procs', header: 'PROCS', width: 9, align: 'right', drop: 2 },
+  { key: 'release', header: 'RELEASE', width: 24, drop: 3 },
+  { key: 'cpu', header: 'CPU', width: 8, align: 'right', drop: 4 },
+  { key: 'mem', header: 'MEM', width: 11, align: 'right', drop: 5 },
+  { key: 'restarts', header: '↻', width: 5, align: 'right', drop: 6 },
 ];
 
-type Item = { kind: 'app'; fleet: FleetView } | { kind: 'row'; row: FleetRow };
+function replicaStatus(row: FleetRow): { label: string; tone: 'bad' | 'warn' | 'ok'; reason?: string } {
+  if (!row.reachable) {
+    return { label: 'Unreachable', tone: 'bad', reason: 'Poll failed' };
+  }
+  const problem = row.snapshot && replicaProblem(row.snapshot);
+  if (problem !== undefined) {
+    return { label: 'Degraded', tone: 'bad', reason: problem };
+  }
+  if (row.releaseState === 'behind' || row.release === null) {
+    return { label: row.release === null ? 'No release' : 'Behind', tone: 'warn', reason: undefined };
+  }
+  return { label: 'Running', tone: 'ok', reason: undefined };
+}
 
 function ReleaseCell({ row }: { row: FleetRow }) {
   if (row.release === null) return <Text color={color.warn}>no release</Text>;
@@ -34,11 +48,19 @@ function ReleaseCell({ row }: { row: FleetRow }) {
   );
 }
 
-function rowCells(row: FleetRow, selected: boolean): Record<string, ReactNode> {
+function rowCells(row: FleetRow, selected: boolean, status: ReturnType<typeof replicaStatus>): Record<string, ReactNode> {
   const server = <Text bold={selected} color={selected ? color.accent : undefined}>{row.server}</Text>;
   const backend = row.appType === 'backend';
-  return {
+  const identity = {
+    app: <Text bold={selected} color={selected ? color.accent : undefined}>{row.app}</Text>,
     server,
+    status: <Text color={toneColor(status.tone)}>{status.label}</Text>,
+  };
+  if (!row.reachable || row.error !== undefined) {
+    return identity;
+  }
+  return {
+    ...identity,
     release: <ReleaseCell row={row} />,
     procs: backend ? (
       <Text color={row.total > 0 && row.online === row.total ? undefined : color.bad}>{row.online}/{row.total}</Text>
@@ -60,39 +82,15 @@ function rowCells(row: FleetRow, selected: boolean): Record<string, ReactNode> {
 }
 
 function ReplicaRow({ row, selected, columns }: { row: FleetRow; selected: boolean; columns: readonly Column[] }) {
-  const degraded = row.snapshot !== undefined && replicaProblem(row.snapshot) !== undefined;
-  const dot = !row.reachable ? glyph.down : degraded ? glyph.degraded : glyph.ok;
-  const dotColor = !row.reachable || row.error !== undefined ? color.bad : degraded ? color.warn : color.ok;
+  const status = replicaStatus(row);
+  const dot = !row.reachable ? glyph.down : status.tone === 'ok' ? glyph.ok : glyph.degraded;
   const lead = (
     <Box width={LEAD} flexShrink={0}>
       <Text color={color.accent}>{selected ? glyph.select : ' '} </Text>
-      <Text color={dotColor}>{dot}</Text>
+      <Text color={toneColor(status.tone)}>{dot}</Text>
     </Box>
   );
-  const problem = !row.reachable ? `unreachable${row.error !== undefined ? ` ${glyph.sep} ${row.error}` : ''}` : row.error;
-  if (problem !== undefined) {
-    return (
-      <Box height={1}>
-        {lead}
-        <Cell width={columns[0].width}>{rowCells(row, selected).server}</Cell>
-        <Text color={color.bad} wrap="truncate-end">{problem}</Text>
-      </Box>
-    );
-  }
-  return <TableRow columns={columns} cells={rowCells(row, selected)} lead={lead} />;
-}
-
-function AppHeading({ fleet }: { fleet: FleetView }) {
-  const verdict = describeFleet(fleet);
-  return (
-    <Box height={1}>
-      <Text wrap="truncate-end">
-        <Text bold>{fleet.app}</Text>
-        <Text dimColor> {fleet.appType}  </Text>
-        <Text color={toneColor(verdict.tone)}>{verdict.tone === 'ok' ? '✓' : glyph.alert} {verdict.text}</Text>
-      </Text>
-    </Box>
-  );
+  return <TableRow columns={columns} cells={rowCells(row, selected, status)} lead={lead} />;
 }
 
 interface AppsPanelProps {
@@ -106,25 +104,37 @@ interface AppsPanelProps {
   serverCount: number;
 }
 
-/** Every app, and under it every server it runs on. The view's focus. */
+/** Repeat the app name so scrolling never separates a replica from its identity. */
 export function AppsPanel({ width, fleets, rows, selectedKey, height, serverCount }: AppsPanelProps) {
-  const columns = fitColumns(APP_COLUMNS, width - PANEL_INSET, LEAD);
-  const items: Item[] = fleets.flatMap((fleet) => [
-    { kind: 'app' as const, fleet },
-    ...rows.filter((row) => row.app === fleet.app).map((row) => ({ kind: 'row' as const, row })),
-  ]);
+  const layout = width < 52
+    ? APP_COLUMNS.slice(0, 3).map((column) => column.key === 'server' ? { ...column, width: 10 } : column)
+    : APP_COLUMNS;
+  const columns = fitColumns(layout, width - PANEL_INSET, LEAD);
+  const down = rows.filter((row) => !row.reachable).length;
+  const issues = rows.filter((row) => row.reachable && replicaStatus(row).tone !== 'ok').length;
+  const selected = rows.find((row) => row.key === selectedKey);
+  const reason = selected && replicaStatus(selected).reason;
+  const split = fleets.filter((fleet) => fleet.convergence.releases.length > 1).length;
   const room = Math.max(1, height);
-  const at = items.findIndex((item) => item.kind === 'row' && item.row.key === selectedKey);
-  const start = at < 0 ? 0 : Math.min(Math.max(0, at - Math.floor(room / 2)), Math.max(0, items.length - room));
-  const visible = items.slice(start, start + room);
+  const at = rows.findIndex((row) => row.key === selectedKey);
+  const start = at < 0 ? 0 : Math.min(Math.max(0, at - Math.floor(room / 2)), Math.max(0, rows.length - room));
+  const visible = rows.slice(start, start + room);
   const hiddenAbove = start;
-  const hiddenBelow = Math.max(0, items.length - start - room);
+  const hiddenBelow = Math.max(0, rows.length - start - room);
 
   return (
     <Panel
       focused
       title="Apps"
-      subtitle={`${fleets.length} app${fleets.length === 1 ? '' : 's'} ${glyph.sep} ${rows.length} replica${rows.length === 1 ? '' : 's'}`}
+      subtitle={rows.length === 0 ? undefined : (
+        <Text>
+          <Text color={color.ok}>{rows.length - issues - down} up</Text>
+          {issues > 0 && <Text color={color.warn}>  {issues} flagged</Text>}
+          {down > 0 && <Text color={color.bad}>  {down} down</Text>}
+          {split > 0 && <Text color={color.bad}>  {split} split</Text>}
+          {reason && <Text>  {glyph.sep} {reason}</Text>}
+        </Text>
+      )}
       right={hiddenAbove + hiddenBelow > 0 ? <Text dimColor>{hiddenAbove > 0 ? `↑${hiddenAbove} ` : ''}{hiddenBelow > 0 ? `↓${hiddenBelow}` : ''}</Text> : undefined}
     >
       {fleets.length === 0 ? (
@@ -132,13 +142,9 @@ export function AppsPanel({ width, fleets, rows, selectedKey, height, serverCoun
       ) : (
         <>
           <TableHeader columns={columns} lead={LEAD} />
-          {visible.map((item) =>
-            item.kind === 'app' ? (
-              <AppHeading key={`app:${item.fleet.app}`} fleet={item.fleet} />
-            ) : (
-              <ReplicaRow key={item.row.key} row={item.row} selected={item.row.key === selectedKey} columns={columns} />
-            ),
-          )}
+          {visible.map((row) => (
+            <ReplicaRow key={row.key} row={row} selected={row.key === selectedKey} columns={columns} />
+          ))}
         </>
       )}
     </Panel>
@@ -155,20 +161,22 @@ const SERVER_COLUMNS: Column[] = [
 ];
 
 /** Host-level facts, once per server rather than once per app on it. */
-export function ServersPanel({ width, servers, expected }: { width: number; servers: readonly ServerSnapshot[]; expected: number }) {
+export function ServersPanel({ width, servers, expected, offset, limit }: { width: number; servers: readonly ServerSnapshot[]; expected: number; offset: number; limit: number }) {
   const columns = fitColumns(SERVER_COLUMNS, width - PANEL_INSET, 2);
   const down = servers.filter((server) => server.error !== undefined).length;
   return (
-    <Panel title="Servers" subtitle={`${expected}${down > 0 ? ` ${glyph.sep} ${down} down` : ''}`}>
+    <Panel title="Servers" subtitle={`${expected}${down > 0 ? ` ${glyph.sep} ${down} down` : ''}`}
+      right={expected > limit ? <Text dimColor>← →  {offset + 1}–{Math.min(offset + limit, expected)} of {expected}</Text> : undefined}
+    >
       <TableHeader columns={columns} lead={2} />
       {servers.length === 0 && <Text dimColor>Waiting for the first poll…</Text>}
-      {servers.map((server) => {
+      {servers.slice(offset, offset + limit).map((server) => {
         const name = <Text bold>{server.server}</Text>;
         if (server.error !== undefined) {
           return (
             <Box key={server.server} height={1}>
               <Box width={2} flexShrink={0}><Text color={color.bad}>{glyph.down}</Text></Box>
-              <Cell width={16}>{name}</Cell>
+              <Cell width={columns[0].width}>{name}</Cell>
               <Text color={color.bad} wrap="truncate-end">{server.error}</Text>
             </Box>
           );

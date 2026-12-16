@@ -1,3 +1,6 @@
+import { renderToString } from 'ink';
+import { createElement } from 'react';
+import { AppsPanel, ServersPanel } from '../../src/cli/monitor/panels/FleetPanel.js';
 import { describe, it, expect } from 'vitest';
 import { buildFleetRows, describeEvent, describeFleet, toMetricsSnapshot } from '../../src/cli/monitor/fleet-model.js';
 import { INITIAL_LOG_VIEW, logViewReducer, type LogViewState } from '../../src/cli/monitor/log-view-state.js';
@@ -236,5 +239,32 @@ describe('fitColumns', () => {
   it('narrows the first column when even the essentials do not fit, down to a floor', () => {
     expect(fitColumns(columns, 24)[0].width).toBe(14);
     expect(fitColumns(columns, 5)[0].width).toBe(8);
+  });
+});
+
+describe('fleet presentation', () => {
+  it('keeps identity and condition visible when columns and rows are limited', () => {
+    const fleets = pivotByApp([server('east', [app('r1')]), server('west', [app('r2', { processes: [] })])]);
+    const rows = buildFleetRows(fleets);
+    for (const width of [40, 80, 125]) {
+      const output = renderToString(createElement(AppsPanel, {
+        width, fleets, rows, selectedKey: rows[1].key, height: 1, serverCount: 2,
+      }), { columns: width });
+      expect(output).toMatch(/api\s+west\s+Degraded/);
+      expect(output).not.toContain('east');
+      expect(output.split('\n')).toHaveLength(4);
+      if (width >= 80) {
+        expect(output).toContain('1 split');
+      }
+    }
+  });
+
+  it('shows the final server page with its range and the overall outage count', () => {
+    const servers = [server('east', [], { error: 'timeout' }), server('west', []), server('north', [])];
+    const output = renderToString(createElement(ServersPanel, { width: 80, servers, expected: 3, offset: 2, limit: 2 }));
+    expect(output).toContain('3–3 of 3');
+    expect(output).toContain('1 down');
+    expect(output).toContain('north');
+    expect(output).not.toContain('west');
   });
 });
