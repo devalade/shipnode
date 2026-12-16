@@ -56,7 +56,7 @@ async function runLiveDashboard(
     return;
   }
 
-  const fleet = await connectFleet(config, plan.value);
+  const fleet = await connectFleet(config, plan.value, { reconnect: true });
   try {
     await runMonitor({ fleet, interval: options.interval, focusApp: options.app });
   } finally {

@@ -126,6 +126,7 @@ export class SshConnection extends RemoteExecutor {
 
       this.client.on('close', () => {
         this.connected = false;
+        reject(new SshError('SSH connection closed before ready'));
       });
 
       this.client.connect(sshConfig);
