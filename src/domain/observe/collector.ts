@@ -5,13 +5,13 @@ import {
   parseCaddyInfo,
   parseDeployLock,
   parseHealthProbe,
-  parsePm2Jlist,
+  pm2Processes,
   parseSystemdUnits,
   parseReleaseRecords,
   parseSystemStats,
   splitSections,
 } from './parse.js';
-import { appSectionName, buildObserveScript, PM2_FAILED } from './script.js';
+import { appSectionName, buildObserveScript, HEALTH_BATCH_SIZE, PM2_FAILED } from './script.js';
 import { isWatt, wattUnitName } from '../runtime/watt.js';
 import type { AppSnapshot, ServerSnapshot } from './snapshot.js';
 
@@ -53,7 +53,9 @@ export class MetricsCollector {
 
     let stdout: string;
     try {
-      const result = await this.executor.exec(command, { timeout: intervalSeconds * 3000 });
+      const batches = Math.ceil(request.apps.filter((app) => app.healthCheck.enabled).length / HEALTH_BATCH_SIZE);
+      const timeout = intervalSeconds * 1000 * Math.max(3, batches + 1);
+      const result = await this.executor.exec(command, { timeout });
       stdout = result.stdout;
     } catch (cause: unknown) {
       // An unreachable host is a state the fleet view has to render, not an
@@ -67,6 +69,14 @@ export class MetricsCollector {
       return unreachableServer(this.server, timestamp, 'Observe poll returned no data', request.apps);
     }
 
+    const processes = pm2Processes(sections.get('pm2') ?? '[]');
+    for (const line of (sections.get('probes') ?? '').split('\n')) {
+      const match = /^(\d+) (\d{3}) (\d+(?:\.\d+)?)$/.exec(line.trim());
+      if (match) {
+        const ms = Math.round(Number(match[3]) * 1000);
+        sections.set(appSectionName(Number(match[1]), 'health'), `${match[2]} ${ms}`);
+      }
+    }
     const accessoriesSection = sections.get('accessories');
     return {
       server: this.server,
@@ -74,7 +84,7 @@ export class MetricsCollector {
       system: parseSystemStats(sections.get('sys') ?? ''),
       accessories: accessoriesSection === undefined ? undefined : parseAccessoryStatus(accessoriesSection),
       deployLock: parseDeployLock(sections.get('lock') ?? ''),
-      apps: request.apps.map((app, index) => readApp(app, index, sections)),
+      apps: request.apps.map((app, index) => readApp(app, index, sections, processes)),
     };
   }
 }
@@ -91,9 +101,9 @@ export function unreachableServer(server: string, timestamp: string, error: stri
   };
 }
 
-function readApp(app: ShipnodeApp, index: number, sections: Map<string, string>): AppSnapshot {
+function readApp(app: ShipnodeApp, index: number, sections: Map<string, string>, processes: ReturnType<typeof pm2Processes>): AppSnapshot {
   const at = (section: string): string | undefined => sections.get(appSectionName(index, section));
-  const pm2Section = at('pm2') ?? '';
+  const pm2Section = sections.get('pm2') ?? '';
   const currentRaw = (at('current') ?? 'none').trim();
   const healthSection = at('health');
   const namespace = app.pm2?.apps[0]?.name ?? '';
@@ -103,7 +113,7 @@ function readApp(app: ShipnodeApp, index: number, sections: Map<string, string>)
     appType: app.appType,
     processes: isWatt(app)
       ? parseSystemdUnits(at('units') ?? '', namespace, wattWeb(app, namespace))
-      : parsePm2Jlist(pm2Section, namespace),
+      : app.appType === 'backend' && app.pm2 ? processes(namespace) : [],
     currentRelease: currentRaw === 'none' || currentRaw === '' ? null : currentRaw,
     releases: parseReleaseRecords(at('releases') ?? ''),
     health: healthSection === undefined ? undefined : parseHealthProbe(healthSection) ?? undefined,

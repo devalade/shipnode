@@ -38,8 +38,9 @@ describe('buildObserveScript', () => {
     const two = { ...config, apps: [config.apps[0], { ...config.apps[0], name: 'has spaces & pipes' }] };
     const command = buildObserveScript(two, { apps: two.apps });
 
-    expect(command).toContain('@@SHIPNODE:a0-pm2@@');
-    expect(command).toContain('@@SHIPNODE:a1-pm2@@');
+    expect(command).toContain('@@SHIPNODE:pm2@@');
+    expect(command.match(/pm2 jlist/g)).toHaveLength(1);
+    expect(command).toContain('@@SHIPNODE:a1-current@@');
   });
 
   it('joins sections with ; so one failure cannot blank the rest', () => {
@@ -90,12 +91,12 @@ describe('MetricsCollector', () => {
         stdout: sectioned({
           sys: SYSTEM,
           lock: 'none',
-          [appSectionName(0, 'pm2')]: JSON.stringify([
+          pm2: JSON.stringify([
             { name: 'api', pid: 42, pm2_env: { status: 'online' }, monit: { cpu: 5, memory: 104857600 } },
           ]),
           [appSectionName(0, 'current')]: '/var/www/app/backend/releases/20260830010101',
           [appSectionName(0, 'releases')]: '[]',
-          [appSectionName(0, 'health')]: '200 12',
+          probes: '0 200 0.012345',
         }),
         stderr: '',
         exitCode: 0,
@@ -120,7 +121,7 @@ describe('MetricsCollector', () => {
       stdout: sectioned({
         sys: SYSTEM,
         lock: 'none',
-        [appSectionName(0, 'pm2')]: '##SHIPNODE_PM2_FAILED##',
+        pm2: '##SHIPNODE_PM2_FAILED##',
         [appSectionName(0, 'current')]: '/var/www/app/backend/releases/20260830010101',
         [appSectionName(0, 'releases')]: '[]',
       }),
@@ -174,15 +175,15 @@ describe('MetricsCollector', () => {
   });
 
   it('keeps apps addressable independently when several share a server', async () => {
-    const two = { ...config, apps: [config.apps[0], { ...config.apps[0], name: 'worker' }] };
+    const two = { ...config, apps: [config.apps[0], { ...config.apps[0], name: 'worker', pm2: { apps: [{ name: 'worker', port: 4000 }] } }] };
     const executor = new FakeRemoteExecutor().when(() => true, {
       stdout: sectioned({
         sys: SYSTEM,
         lock: 'none',
-        [appSectionName(0, 'pm2')]: '[]',
+        pm2: JSON.stringify([{ name: 'worker', pid: 2 }, { name: 'api', pid: 1 }]),
+        probes: '1 503 0.021\n0 200 0.003',
         [appSectionName(0, 'current')]: '/var/www/app/backend/releases/1',
         [appSectionName(0, 'releases')]: '[]',
-        [appSectionName(1, 'pm2')]: '[]',
         [appSectionName(1, 'current')]: 'none',
         [appSectionName(1, 'releases')]: '[]',
       }),
@@ -195,13 +196,18 @@ describe('MetricsCollector', () => {
     expect(snapshot.apps.map((a) => a.app)).toEqual(['api', 'worker']);
     expect(snapshot.apps[0].currentRelease).toBe('/var/www/app/backend/releases/1');
     expect(snapshot.apps[1].currentRelease).toBeNull();
+    expect(snapshot.apps.map((app) => app.processes.map((proc) => proc.pid))).toEqual([[1], [2]]);
+    expect(snapshot.apps.map((app) => app.health)).toEqual([
+      { status: 'ok', httpCode: 200, responseMs: 3 },
+      { status: 'fail', httpCode: 503, responseMs: 21 },
+    ]);
   });
 
   it('carries the accessories section only when it was requested', async () => {
     const stdout = sectioned({
       sys: SYSTEM,
       lock: 'none',
-      [appSectionName(0, 'pm2')]: '[]',
+      pm2: '[]',
       [appSectionName(0, 'current')]: 'none',
       [appSectionName(0, 'releases')]: '[]',
     });
