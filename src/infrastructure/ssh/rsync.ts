@@ -9,3 +9,9 @@ export function rsyncRemoteShell(ssh: Pick<SshConfig, 'port' | 'identityFile'>):
   const identity = ssh.identityFile ? ` -i '${ssh.identityFile.replace(/'/g, `'\\''`)}' -o IdentitiesOnly=yes` : '';
   return `ssh -p ${ssh.port ?? 22}${identity}`;
 }
+
+// From releases/<id>, reuse matching files without hard-linking mutable
+// build inputs to the live release. Check content even for equal mtimes.
+export function releaseCopyArgs(hasPreviousRelease = false): string[] {
+  return hasPreviousRelease ? ['--checksum', '--copy-dest=../../current'] : [];
+}

@@ -19,7 +19,7 @@ import {
   renderRuntimeConfig, renderUnit, restartUnitCommand, runScriptName, stopUnitCommand, wattEnsureInstalledCommand, wattInstalledGuard, wattUnitName,
 } from '../runtime/watt.js';
 import type { DeployColor } from './blue-green.js';
-import { rsyncRemoteShell } from '../../infrastructure/ssh/rsync.js';
+import { releaseCopyArgs, rsyncRemoteShell } from '../../infrastructure/ssh/rsync.js';
 
 function escapeSingleQuotes(s: string): string {
   return s.replace(/'/g, "\\'");
@@ -63,6 +63,7 @@ export class BackendStrategy implements DeploymentStrategy {
     const args = [
       '-avz',
       '--progress',
+      ...releaseCopyArgs(ctx.hasPreviousRelease),
       '-e', rsyncRemoteShell(this.workspace.ssh),
       ...excludes.flatMap((e) => ['--exclude', e]),
       ...(hasIgnoreFile ? ['--exclude-from', ignoreFile] : []),

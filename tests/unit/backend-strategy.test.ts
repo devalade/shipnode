@@ -69,6 +69,16 @@ beforeEach(() => {
 // ── stage ─────────────────────────────────────────────────────────
 
 describe('BackendStrategy.stage', () => {
+  it('only copies verified files from current on subsequent releases', async () => {
+    const strategy = makeStrategy(makeConfig(), '/local/project');
+    for (const hasPreviousRelease of [false, true]) {
+      await strategy.stage(makeCtx(new FakeRemoteExecutor(), { hasPreviousRelease }));
+    }
+    const flags = ['--checksum', '--copy-dest=../../current'];
+    expect(mockedExeca.mock.calls[0][1]).not.toContain(flags[1]);
+    expect(mockedExeca.mock.calls[1][1]).toEqual(expect.arrayContaining(flags));
+  });
+
   it('passes SSH port to rsync -e flag', async () => {
     const strategy = makeStrategy(makeConfig({ ssh: { host: '1.2.3.4', user: 'deploy', port: 2222 } }), '/local/project');
     await strategy.stage(makeCtx(new FakeRemoteExecutor()));

@@ -8,6 +8,7 @@ export interface StrategyContext {
   app: import('../../shared/types.js').ShipnodeApp;
   executor: RemoteExecutor;
   workDir: string;
+  hasPreviousRelease?: boolean;
   cwd: string;
   skipBuild: boolean;
   /**

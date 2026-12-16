@@ -128,6 +128,7 @@ export class DeployOrchestrator {
         app,
         executor: this.executor,
         workDir: releasePath,
+        hasPreviousRelease: previousReleasePath !== null,
         cwd: options.cwd,
         skipBuild: options.skipBuild,
         primaryReplica: fleetRole.primary,
