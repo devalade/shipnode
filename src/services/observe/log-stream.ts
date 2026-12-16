@@ -104,6 +104,15 @@ export class LogStream {
     }));
   }
 
+  /** Carry the bounded history across a change of SSH executors. */
+  rebind(bindings: LogBinding[]): LogStream {
+    const next = new LogStream({ ...this.options, bindings });
+    next.buffer = this.buffer.slice();
+    next.snapshot = next.buffer.slice();
+    next.nextId = this.nextId;
+    return next;
+  }
+
   get isRunning(): boolean {
     return this.controller !== null;
   }
@@ -155,6 +164,12 @@ export class LogStream {
     const { executor, source } = binding;
     let assembler = new LineAssembler();
     const guard = new ReplayGuard();
+    for (const line of this.snapshot) {
+      if (line.server === source.server && line.app === source.app) {
+        guard.accept(line.text);
+      }
+    }
+    guard.arm();
     let lastLevel: LogLevel | undefined;
     let attempt = 0;
     let firstConnect = true;

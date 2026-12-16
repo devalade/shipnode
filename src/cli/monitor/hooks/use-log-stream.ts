@@ -24,12 +24,16 @@ export interface LogStreamData {
 export function useLogStream(hosts: readonly FleetHost[], wanted: boolean): LogStreamData {
   const streamRef = useRef<LogStream | null>(null);
   const startedRef = useRef(false);
+  const generation = hosts.map((host) => host.generation ?? 0).join(',');
+  const enabled = wanted || startedRef.current;
   const [lines, setLines] = useState<readonly LogLine[]>([]);
   const [health, setHealth] = useState<readonly SourceHealth[]>([]);
   const [skipped, setSkipped] = useState<string[]>([]);
 
   useEffect(() => {
-    if (!wanted || startedRef.current) return;
+    if (!enabled) {
+      return;
+    }
     startedRef.current = true;
     let cancelled = false;
 
@@ -38,14 +42,15 @@ export function useLogStream(hosts: readonly FleetHost[], wanted: boolean): LogS
       const failed: string[] = [];
       await Promise.all(
         hosts.map(async (host) => {
-          if (host.executor === null) {
+          const executor = host.executor;
+          if (executor === null) {
             failed.push(host.name);
             return;
           }
           for (const app of host.apps) {
             try {
-              const sources = await planLogSources(host.executor, host.name, host.config.remotePath, app);
-              for (const source of sources) bindings.push({ executor: host.executor, source });
+              const sources = await planLogSources(executor, host.name, host.config.remotePath, app);
+              for (const source of sources) bindings.push({ executor, source });
             } catch {
               failed.push(host.name);
             }
@@ -56,9 +61,13 @@ export function useLogStream(hosts: readonly FleetHost[], wanted: boolean): LogS
 
       // Promise.all finished in completion order; sort so colours and cycling are stable.
       bindings.sort((a, b) => a.source.server.localeCompare(b.source.server) || a.source.app.localeCompare(b.source.app));
-      const stream = new LogStream({ bindings });
+      const stream = streamRef.current?.rebind(bindings) ?? new LogStream({ bindings });
       streamRef.current = stream;
+      setLines(stream.lines());
       stream.subscribe(() => {
+        if (cancelled) {
+          return;
+        }
         setLines(stream.lines());
         setHealth(stream.health());
       });
@@ -69,18 +78,14 @@ export function useLogStream(hosts: readonly FleetHost[], wanted: boolean): LogS
 
     return () => {
       cancelled = true;
-      // Cancelled while still planning: let a later run plan again rather than never stream.
-      if (streamRef.current === null) startedRef.current = false;
+      const stream = streamRef.current;
+      if (stream) {
+        void stream.stop().catch(() => {
+          // The underlying SSH connection may already be gone.
+        });
+      }
     };
-  }, [wanted, hosts]);
-
-  // Stop only when the dashboard itself goes away.
-  useEffect(
-    () => () => {
-      void streamRef.current?.stop();
-    },
-    [],
-  );
+  }, [enabled, hosts, generation]);
 
   return {
     lines,

@@ -413,6 +413,23 @@ function makeStream(executors: Record<string, StreamingExecutor>, extra: Partial
 }
 
 describe('LogStream', () => {
+  it('keeps buffered lines and suppresses replay after replacing an SSH connection', async () => {
+    const a = new StreamingExecutor();
+    const stream = makeStream({ a });
+    stream.start();
+    a.session(0).emit('0|web | first\n');
+    await stream.stop();
+    const b = new StreamingExecutor();
+    const next = stream.rebind([{ executor: b, source: {
+      server: 'a', app: 'api', kind: 'pm2', command: () => 'follow', parse: parsePm2Line,
+    } }]);
+    next.start();
+    b.session(0).emit('0|web | first\n0|web | second\n');
+    await tick();
+    expect(next.lines().map((line) => [line.id, line.text])).toEqual([[1, 'first'], [2, 'second']]);
+    await next.stop();
+  });
+
   it('merges servers into one buffer, tagging each line with its server', async () => {
     const a = new StreamingExecutor();
     const b = new StreamingExecutor();

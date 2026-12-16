@@ -1,7 +1,6 @@
 import { Result, type Result as ResultType } from 'better-result';
 import { describeConvergence } from '../domain/deploy/convergence.js';
-import { MetricsCollector } from '../domain/observe/collector.js';
-import { parseSystemStats } from '../domain/observe/parse.js';
+import { MetricsCollector, unreachableServer } from '../domain/observe/collector.js';
 import { releaseNameOf, type FleetView, type ServerSnapshot } from '../domain/observe/snapshot.js';
 import { configForAppResult, configForServer, getServerTargets, type ServerTarget } from '../domain/servers.js';
 import { SshConnection } from '../infrastructure/ssh/connection.js';
@@ -60,6 +59,7 @@ export interface FleetHost extends ObserveHostPlan {
   config: ShipnodeConfig;
   /** Null when the connection failed; `error` says why. */
   executor: RemoteExecutor | null;
+  generation?: number;
   error?: string;
 }
 
@@ -69,20 +69,20 @@ export interface FleetConnection {
   close(): void;
 }
 
-/**
- * Connect every host once, in parallel, and keep the connections.
- *
- * A host that cannot be reached is not an error here: it becomes an observer
- * that reports the failure every tick, so the fleet view can show it as down
- * instead of the whole command refusing to start.
- */
-export async function connectFleet(config: ShipnodeConfig, plans: ObserveHostPlan[]): Promise<FleetConnection> {
-  const connected = await Promise.all(plans.map((plan) => connectHost(config, plan)));
+/** Snapshots connect once. The live monitor retries lost connections between polls. */
+export async function connectFleet(
+  config: ShipnodeConfig,
+  plans: ObserveHostPlan[],
+  options: { reconnect?: boolean } = {},
+): Promise<FleetConnection> {
+  const connected = await Promise.all(plans.map((plan) => connectHost(config, plan, options.reconnect === true)));
   return {
     hosts: connected.map((entry) => entry.host),
     targets: connected.map((entry) => entry.target),
     close() {
-      for (const entry of connected) entry.ssh?.disconnect();
+      for (const entry of connected) {
+        entry.close();
+      }
     },
   };
 }
@@ -129,56 +129,77 @@ function selectServers(
   return Result.ok(match);
 }
 
-async function connectHost(
-  config: ShipnodeConfig,
-  plan: ObserveHostPlan,
-): Promise<{ host: FleetHost; target: ObserveTarget; ssh: SshConnection | null }> {
-  const serverConfig = configForServer(config, plan.name);
-  const base = {
+async function connectHost(config: ShipnodeConfig, plan: ObserveHostPlan, reconnect: boolean) {
+  const host: FleetHost = {
     ...plan,
     address: `${plan.ssh.user}@${plan.ssh.host}:${plan.ssh.port}`,
-    config: serverConfig,
+    config: configForServer(config, plan.name),
+    executor: null,
   };
-  const ssh = new SshConnection();
-  try {
-    await ssh.connect(plan.ssh);
-    return {
-      host: { ...base, executor: ssh },
-      target: {
-        observer: new MetricsCollector(ssh, plan.name, serverConfig),
-        apps: plan.apps,
-        accessoryNames: plan.accessoryNames,
-      },
-      ssh,
-    };
-  } catch (cause: unknown) {
-    ssh.disconnect();
-    const message = `Failed to connect: ${cause instanceof Error ? cause.message : String(cause)}`;
-    return {
-      host: { ...base, executor: null, error: message },
-      target: {
-        observer: unreachableObserver(plan.name, message, plan.apps),
-        apps: plan.apps,
-        accessoryNames: plan.accessoryNames,
-      },
-      ssh: null,
-    };
-  }
-}
+  let active: SshConnection | undefined;
+  let pending: SshConnection | undefined;
+  let closed = false;
+  let retryAt = 0;
+  let delay = 1000;
 
-function unreachableObserver(serverName: string, message: string, planned: ShipnodeApp[]): ObserveTarget['observer'] {
+  async function connect(): Promise<void> {
+    const ssh = new SshConnection();
+    pending = ssh;
+    try {
+      await ssh.connect(plan.ssh);
+      if (closed) {
+        ssh.disconnect();
+        return;
+      }
+      active = ssh;
+      host.executor = ssh;
+      host.generation = (host.generation ?? 0) + 1;
+      delete host.error;
+      delay = 1000;
+    } catch (cause: unknown) {
+      ssh.disconnect();
+      host.error = `Failed to connect: ${cause instanceof Error ? cause.message : String(cause)}`;
+      retryAt = Date.now() + delay;
+      delay = Math.min(delay * 2, 30000);
+    } finally {
+      pending = undefined;
+    }
+  }
+
+  await connect();
+  const target: ObserveTarget = {
+    apps: plan.apps,
+    accessoryNames: plan.accessoryNames,
+    observer: {
+      serverName: plan.name,
+      async collect(request) {
+        if (reconnect && active && !active.isConnected()) {
+          active.disconnect();
+          active = undefined;
+          host.executor = null;
+          host.error = 'SSH connection lost';
+        }
+        if (active && !closed) {
+          return new MetricsCollector(active, plan.name, host.config).collect(request);
+        }
+        // Keep a slow handshake off the polling path for healthy hosts.
+        if (reconnect && !closed && !pending && Date.now() >= retryAt) {
+          void connect().catch((cause: unknown) => {
+            host.error = String(cause);
+          });
+        }
+        return unreachableServer(plan.name, new Date().toISOString(), host.error ?? 'Disconnected', plan.apps);
+      },
+    },
+  };
   return {
-    serverName,
-    async collect(): Promise<ServerSnapshot> {
-      return {
-        server: serverName,
-        timestamp: new Date().toISOString(),
-        system: parseSystemStats(''),
-        deployLock: null,
-        apps: [],
-        error: message,
-        plannedApps: planned.map((app) => ({ app: app.name, appType: app.appType })),
-      };
+    host,
+    target,
+    close() {
+      closed = true;
+      pending?.disconnect();
+      active?.disconnect();
+      host.executor = null;
     },
   };
 }
