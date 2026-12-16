@@ -1,4 +1,5 @@
 import type { ShipnodeApp } from '../../shared/types.js';
+import { unreachableServer } from '../../domain/observe/collector.js';
 import type { CollectRequest } from '../../domain/observe/collector.js';
 import { pivotByApp } from '../../domain/observe/pivot.js';
 import type { FleetView, ServerSnapshot } from '../../domain/observe/snapshot.js';
@@ -65,6 +66,7 @@ export class ObserveSession {
 
   private readonly histories = new Map<string, MetricsHistory>();
   private readonly healthStreaks = new Map<string, number>();
+  private readonly appErrors = new Map<string, string>();
   private readonly unreachable = new Set<string>();
   private readonly subscribers = new Set<Subscriber>();
 
@@ -78,7 +80,7 @@ export class ObserveSession {
   constructor(options: ObserveSessionOptions) {
     this.targets = options.targets;
     this.intervalSeconds = Math.max(1, options.intervalSeconds);
-    this.maxEvents = options.maxEvents ?? 100;
+    this.maxEvents = Math.max(1, options.maxEvents ?? 100);
     this.now = options.now ?? (() => new Date());
   }
 
@@ -150,12 +152,19 @@ export class ObserveSession {
 
     try {
       await this.forEachTarget(async (target) => {
-        const snapshot = await target.observer.collect({
-          apps: target.apps,
-          intervalSeconds: this.intervalSeconds,
-          accessoryNames:
-            sampleAccessories && target.accessoryNames.length > 0 ? target.accessoryNames : undefined,
-        });
+        const server = target.observer.serverName;
+        const sample = sampleAccessories || this.unreachable.has(server);
+        let snapshot: ServerSnapshot;
+        try {
+          snapshot = await target.observer.collect({
+            apps: target.apps,
+            intervalSeconds: this.intervalSeconds,
+            accessoryNames: sample && target.accessoryNames.length > 0 ? target.accessoryNames : undefined,
+          });
+        } catch (cause: unknown) {
+          const message = cause instanceof Error ? cause.message : String(cause);
+          snapshot = unreachableServer(server, this.now().toISOString(), message, target.apps);
+        }
         this.absorb(snapshot);
       });
       this.lastUpdate = this.now().toISOString();
@@ -189,7 +198,7 @@ export class ObserveSession {
     // left" - carrying the previous value forward keeps the panel from blinking.
     const previous = this.snapshots.get(server);
     const merged =
-      snapshot.accessories === undefined && previous?.accessories !== undefined
+      snapshot.error === undefined && snapshot.accessories === undefined && previous?.accessories !== undefined
         ? { ...snapshot, accessories: previous.accessories }
         : snapshot;
     this.snapshots.set(server, merged);
@@ -208,7 +217,13 @@ export class ObserveSession {
 
     for (const app of merged.apps) {
       this.history(server, app.app).push(app);
-      if (app.error !== undefined) {
+      const key = historyKey(server, app.app);
+      if (app.error === undefined) {
+        if (this.appErrors.delete(key)) {
+          this.append({ kind: 'app-recovered', at, server, app: app.app });
+        }
+      } else if (this.appErrors.get(key) !== app.error) {
+        this.appErrors.set(key, app.error);
         this.append({ kind: 'app-error', at, server, app: app.app, message: app.error });
       }
       this.trackHealth(at, server, app.app, app.health);
@@ -235,7 +250,7 @@ export class ObserveSession {
   }
 
   private append(event: ObserveEvent): void {
-    this.events = [...this.events.slice(-(this.maxEvents - 1)), event];
+    this.events = [...this.events.slice(Math.max(0, this.events.length + 1 - this.maxEvents)), event];
   }
 
   private publish(): void {

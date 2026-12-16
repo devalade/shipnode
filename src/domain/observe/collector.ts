@@ -59,12 +59,12 @@ export class MetricsCollector {
       // An unreachable host is a state the fleet view has to render, not an
       // exception to unwind — the same stance `rollFleet` takes on a replica
       // that fails mid-roll.
-      return this.unreachable(timestamp, cause instanceof Error ? cause.message : String(cause), request.apps);
+      return unreachableServer(this.server, timestamp, cause instanceof Error ? cause.message : String(cause), request.apps);
     }
 
     const sections = splitSections(stdout);
     if (sections.size === 0) {
-      return this.unreachable(timestamp, 'Observe poll returned no data', request.apps);
+      return unreachableServer(this.server, timestamp, 'Observe poll returned no data', request.apps);
     }
 
     const accessoriesSection = sections.get('accessories');
@@ -77,18 +77,18 @@ export class MetricsCollector {
       apps: request.apps.map((app, index) => readApp(app, index, sections)),
     };
   }
+}
 
-  private unreachable(timestamp: string, error: string, planned: ShipnodeApp[]): ServerSnapshot {
-    return {
-      server: this.server,
-      timestamp,
-      system: parseSystemStats(''),
-      deployLock: null,
-      apps: [],
-      error,
-      plannedApps: planned.map((app) => ({ app: app.name, appType: app.appType })),
-    };
-  }
+export function unreachableServer(server: string, timestamp: string, error: string, planned: ShipnodeApp[]): ServerSnapshot {
+  return {
+    server,
+    timestamp,
+    system: parseSystemStats(''),
+    deployLock: null,
+    apps: [],
+    error,
+    plannedApps: planned.map((app) => ({ app: app.name, appType: app.appType })),
+  };
 }
 
 function readApp(app: ShipnodeApp, index: number, sections: Map<string, string>): AppSnapshot {

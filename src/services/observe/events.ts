@@ -10,5 +10,6 @@ export type ObserveEvent =
   | { kind: 'health-recovered'; at: string; server: string; app: string }
   | { kind: 'server-unreachable'; at: string; server: string; message: string }
   | { kind: 'server-recovered'; at: string; server: string }
+  | { kind: 'app-recovered'; at: string; server: string; app: string }
   | { kind: 'app-error'; at: string; server: string; app: string; message: string }
   | { kind: 'notice'; at: string; message: string };
