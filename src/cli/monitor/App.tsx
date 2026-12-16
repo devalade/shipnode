@@ -19,7 +19,7 @@ import { MonitorFrame, type Flash, type HeaderAlert } from './layout/MonitorFram
 import { Panel } from './components/Panel.js';
 import type { Hint } from './components/KeyHints.js';
 import type { Tone } from './theme.js';
-import { buildFleetRows, toMetricsSnapshot } from './fleet-model.js';
+import { buildFleetRows, replicaProblem, toMetricsSnapshot } from './fleet-model.js';
 import { INITIAL_LOG_VIEW, logViewReducer } from './log-view-state.js';
 import { useFleet } from './hooks/use-fleet.js';
 import { useLogStream } from './hooks/use-log-stream.js';
@@ -129,9 +129,17 @@ export function App({ fleet: connection, interval, focusApp }: AppProps) {
     if (server.error !== undefined) alerts.push({ text: `${server.server} unreachable` });
     else if (server.deployLock != null) alerts.push({ text: `${server.server} deploy lock ${server.deployLock.ageSeconds}s` });
   }
-  for (const row of state.fleets.flatMap((f) => f.replicas.map((r) => ({ app: f.app, server: r.server })))) {
+  for (const row of rows) {
+    if (row.snapshot === undefined) {
+      continue;
+    }
     const streak = session.healthFailStreak(row.server, row.app);
-    if (streak >= HEALTH_ALERT_THRESHOLD) alerts.push({ text: `${row.app} on ${row.server} health failing ×${streak}` });
+    const problem = replicaProblem(row.snapshot);
+    if (streak >= HEALTH_ALERT_THRESHOLD && row.health?.status === 'fail') {
+      alerts.push({ text: `${row.app} on ${row.server} health failing ×${streak}` });
+    } else if (problem !== undefined) {
+      alerts.push({ text: `${row.app} on ${row.server} ${problem}` });
+    }
   }
   const shownAlerts = alerts.slice(0, MAX_ALERTS);
   if (alerts.length > MAX_ALERTS) shownAlerts.push({ text: `+${alerts.length - MAX_ALERTS} more` });

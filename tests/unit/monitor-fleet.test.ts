@@ -71,6 +71,27 @@ describe('buildFleetRows', () => {
 });
 
 describe('describeFleet', () => {
+  it('flags unhealthy replicas even when every release matches', () => {
+    const failures: Partial<AppSnapshot>[] = [
+      { health: { status: 'fail', httpCode: 503, responseMs: 30 } },
+      { error: 'PM2 unavailable' },
+      { processes: [] },
+      { processes: [proc(), proc({ status: 'errored' })] },
+    ];
+    for (const failure of failures) {
+      const [fleet] = pivotByApp([server('a', [app('r1')]), server('b', [app('r1', failure)])]);
+      expect(describeFleet(fleet).tone).toBe('bad');
+      expect(describeFleet(fleet).text).toContain('b:');
+    }
+  });
+
+  it('checks Caddy instead of expecting processes for a static site', () => {
+    const site = app('r1', { appType: 'frontend', processes: [] });
+    expect(describeFleet(pivotByApp([server('a', [site])])[0]).tone).toBe('ok');
+    site.caddy = { serviceActive: false, total: 0, ok2xx: 0, err4xx: 0, err5xx: 0, recent: [] };
+    expect(describeFleet(pivotByApp([server('a', [site])])[0]).text).toContain('Caddy inactive');
+  });
+
   it('names unreachable replicas first, then a split roll, then a converged fleet', () => {
     const down = server('b', [], { error: 'x', plannedApps: [{ app: 'api', appType: 'backend' }] });
     expect(describeFleet(pivotByApp([server('a', [app('r1')]), down])[0]).tone).toBe('bad');

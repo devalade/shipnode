@@ -33,6 +33,27 @@ export interface FleetRow {
   system?: SystemInfo;
 }
 
+/** A shared release alone cannot establish that a replica is serving traffic. */
+export function replicaProblem(snapshot: AppSnapshot): string | undefined {
+  if (snapshot.error !== undefined) {
+    return snapshot.error;
+  }
+  if (snapshot.health?.status === 'fail') {
+    return `health check failed (${snapshot.health.httpCode || 'no response'})`;
+  }
+  if (snapshot.appType === 'frontend') {
+    return snapshot.caddy?.serviceActive === false ? 'Caddy inactive' : undefined;
+  }
+  const online = snapshot.processes.filter((process) => process.status === 'online').length;
+  if (online === 0) {
+    return 'no processes online';
+  }
+  if (online < snapshot.processes.length) {
+    return `${online}/${snapshot.processes.length} processes online`;
+  }
+  return undefined;
+}
+
 export function buildFleetRows(fleets: readonly FleetView[]): FleetRow[] {
   const rows: FleetRow[] = [];
   for (const fleet of fleets) {
@@ -108,6 +129,12 @@ export function describeFleet(fleet: FleetView): FleetHeadline {
   const warn: string[] = [];
   if (unreachable.length > 0) bad.push(`${unreachable.length}/${total} unreachable: ${unreachable.join(', ')}`);
   if (convergence.releases.length > 1) bad.push(`split across ${convergence.releases.length} releases - a roll stopped partway`);
+  for (const replica of replicas) {
+    const problem = replicaProblem(replica.snapshot);
+    if (problem !== undefined) {
+      bad.push(`${replica.server}: ${problem}`);
+    }
+  }
   if (convergence.undeployed.length > 0) warn.push(`no release on ${convergence.undeployed.join(', ')}`);
 
   if (bad.length + warn.length > 0) {
