@@ -9,6 +9,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'ShipNode',
+      favicon: '/shipnode-mark.svg',
       description: 'Deploy Node.js apps and Cloudflare Workers to your own servers with PM2, wattpm or OpenOrange.',
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/devalade/shipnode' },
