@@ -48,7 +48,7 @@ body:has(.landing) { background: #fcfcfc; color: #242424; }
 .landing footer a:first-child { margin-right:auto }
 @media(max-width:800px){
   .landing header { flex-direction:column; justify-content:center; gap:4px; padding-top:12px }
-  .landing header nav { font-size:12px; gap:clamp(14px,5vw,32px) }
+  .landing header nav { font-size:12px; gap:clamp(9px,3vw,24px) }
   .landing h1 { line-height:1.08; padding:10px 0 }
   .landing .intro { padding-bottom:48px }
   .landing .intro p { font-size:16px }
