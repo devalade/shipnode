@@ -1,0 +1,158 @@
+---
+interface Props { label: string; command: string }
+const { label, command } = Astro.props;
+---
+
+<div class="install-command" data-install-command data-state="idle">
+  <span class="label">{label}</span>
+  <code class="install-command__text" data-install-command-text>{command}</code>
+  <button
+    type="button"
+    class="install-command__copy"
+    data-copy-button
+    aria-label={`Copy ${label.toLowerCase()} command`}
+    title={`Copy ${label.toLowerCase()} command`}
+  >
+    <svg class="icon icon-copy" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="9" y="9" width="12" height="12" rx="2"></rect>
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+    </svg>
+    <svg class="icon icon-check" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M20 6 9 17l-5-5"></path>
+    </svg>
+    <svg class="icon icon-error" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 8v5"></path>
+      <path d="M12 16h.01"></path>
+      <circle cx="12" cy="12" r="9"></circle>
+    </svg>
+  </button>
+  <span class="sr-only" role="status" aria-live="polite" data-copy-status></span>
+</div>
+
+<style>
+  .install-command {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    height: 64px;
+    padding: 0 14px 0 24px;
+    font: 14px var(--font-mono);
+  }
+  .install-command + .install-command { border-top: 1px dashed #444; }
+  .label { width: 104px; color: #aaa; }
+  .install-command__text { flex: 1; }
+  .install-command__text::before { content: "$ "; color: #ff722e; }
+  @media(max-width: 580px) {
+    .label { display:none; }
+    .install-command { font-size:clamp(11px,3.35vw,14px); padding:0 4px 0 10px; }
+  }
+
+  .install-command__copy {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 2.375rem;
+    height: 100%;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    transition: background 150ms ease, color 150ms ease;
+  }
+
+  .install-command__copy:hover {
+    background: color-mix(in srgb, currentColor 10%, transparent);
+  }
+
+  .install-command__copy:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+  }
+
+  .install-command__copy:active {
+    background: color-mix(in srgb, currentColor 16%, transparent);
+  }
+
+  .install-command__copy .icon {
+    grid-area: 1 / 1;
+    display: none;
+  }
+
+  .install-command[data-state="idle"] .icon-copy,
+  .install-command[data-state="success"] .icon-check,
+  .install-command[data-state="error"] .icon-error {
+    display: block;
+  }
+
+  .install-command[data-state="success"] .install-command__copy {
+    color: var(--green, #7bc38a);
+  }
+
+  .install-command[data-state="error"] .install-command__copy {
+    color: var(--red, #df766f);
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .install-command__copy {
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  const SUCCESS_RESET_MS = 2000;
+  const ERROR_RESET_MS = 3000;
+
+  async function copyText(text: string): Promise<boolean> {
+    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+      return false;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  document.querySelectorAll<HTMLElement>("[data-install-command]").forEach((root) => {
+    const button = root.querySelector<HTMLButtonElement>("[data-copy-button]");
+    const code = root.querySelector<HTMLElement>("[data-install-command-text]");
+    const status = root.querySelector<HTMLElement>("[data-copy-status]");
+    if (!button || !code) {
+      return;
+    }
+
+    let resetTimer: number | undefined;
+
+    button.addEventListener("click", async () => {
+      const copied = await copyText(code.textContent ?? "");
+      window.clearTimeout(resetTimer);
+      root.dataset.state = copied ? "success" : "error";
+      if (status) {
+        status.textContent = copied
+          ? "Command copied"
+          : "Could not copy. Copy the command manually.";
+      }
+      resetTimer = window.setTimeout(() => {
+        root.dataset.state = "idle";
+        if (status) {
+          status.textContent = "";
+        }
+      }, copied ? SUCCESS_RESET_MS : ERROR_RESET_MS);
+    });
+  });
+</script>

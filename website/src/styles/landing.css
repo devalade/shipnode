@@ -1,0 +1,60 @@
+body:has(.landing) { background: #fcfcfc; color: #242424; }
+.landing + .grain { display:none }
+.landing {
+  --paper: #fcfcfc;
+  --line: #ebebeb;
+  --orange: #fa5b19;
+  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-family: "Geist", "Helvetica Neue", Arial, sans-serif;
+  background:
+    url("/deploy-grid.svg") center top repeat,
+    linear-gradient(var(--line) 1px,transparent 1px) center top / 32px 32px,
+    linear-gradient(90deg,var(--line) 1px,transparent 1px) calc(50% + 16px) top / 32px 32px;
+}
+.landing :is(header,nav,.wordmark,footer,.action,.address,.pipeline,.pipeline div) { display:flex; align-items:center }
+.landing header { height:96px; padding:0 4%; justify-content:space-between }
+.landing .wordmark { gap:7px; font-size:23px; font-weight:600; letter-spacing:-1px }
+.landing nav,.landing footer { gap:clamp(16px,3vw,48px); font:14px var(--font-mono); color:#626262 }
+.landing a:not(.action):hover { color:#bc4000 }
+.landing main,.landing footer { width:min(1280px, 92%); margin:auto }
+.landing .intro { display:flex; flex-direction:column; align-items:center; text-align:center; padding:32px 0 128px }
+.landing .tag { background:#def5ff; color:#006abe; font:14px/30px var(--font-mono); width:128px; border:1px dashed #009eff; position:relative }
+.landing .tag::before,.landing .tag::after { content:"+"; position:absolute; color:#009eff; top:-16px; text-shadow:0 32px }
+.landing .tag::before { left:-5px }
+.landing .tag::after { right:-5px }
+.landing :is(h1,.intro p,h2,nav, .wordmark,article,footer) { background:var(--paper) }
+.landing h1 { margin-top:32px; padding:0 16px; font-size:clamp(36px,4vw,52px); font-weight:500; line-height:64px; letter-spacing:-.055em; text-wrap:balance }
+.landing p { color:#626262; letter-spacing:-.025em; line-height:1.5 }
+.landing .intro p { max-width:640px; font-size:18px; line-height:24px; padding:8px 12px; text-wrap:balance }
+.landing .commands { margin:32px 0; width:min(640px,100%); background:#202020; color:#fff; text-align:left }
+.landing .action { background:var(--orange); color:white; justify-content:space-between; padding:0 28px; width:min(340px,100%); height:64px; font-size:18px; font-weight:500; letter-spacing:-.03em }
+.landing .action span { border-left:1px solid #ffffff66; padding-left:24px; font:26px/24px Arial; transition:transform .18s }
+.landing .action:hover { background:#de4606 }
+.landing .action:hover span { transform:translateX(5px) }
+.landing h2 { width:fit-content; font:13px/32px var(--font-mono); text-transform:uppercase; letter-spacing:.035em; color:#686868; padding:0 24px }
+.landing .panels { display:grid; grid-template-columns: 1.65fr 1fr }
+.landing article { padding:32px; border:1px solid var(--line); min-width:0 }
+.landing h3 { font-size:21px; font-weight:500; letter-spacing:-.04em; margin-bottom:6px }
+.landing .pipeline,.landing .address { margin-top:32px; font:14px var(--font-mono) }
+.landing .pipeline { border:1px dashed #ccc; justify-content:space-around; padding:24px 0; background:linear-gradient(#ff733d,#ff733d) center/68% 1px no-repeat }
+.landing .pipeline div { flex-direction:column; background:white; gap:8px; padding:14px; border:1px solid #ddd; border-radius:12px; box-shadow:0 3px 6px #0001 }
+.landing .pipeline div:last-child { color:#bc4000; border-color:var(--orange) }
+.landing .address { padding:14px; gap:10px; border-radius:10px; background:white; box-shadow:0 0 0 5px #eee,0 4px 12px #0002; border:1px solid #ccc }
+.landing b { margin-left:auto; color:#137348; font-size:12px }
+.landing section:not(.intro) { margin-bottom:64px }
+.landing article a { display:inline-block; margin-top:16px; color:#bc4000; text-decoration:underline; text-underline-offset:4px }
+.landing .step { display:grid; grid-template-columns:220px auto; padding:20px 0; border-bottom:1px dashed #ddd }
+.landing footer { padding:32px 16px; flex-wrap:wrap }
+.landing footer a:first-child { margin-right:auto }
+@media(max-width:800px){
+  .landing header { flex-direction:column; justify-content:center; gap:14px }
+  .landing nav { font-size:12px; gap:12px }
+  .landing nav a:nth-child(2) { display:none }
+  .landing h1 { line-height:1.08; padding:10px 0 }
+  .landing .intro { padding-bottom:80px }
+  .landing .intro p { font-size:16px }
+  .landing .panels,.landing .step { grid-template-columns:1fr; gap:10px }
+  .landing article { padding:20px }
+  .landing .pipeline div,.landing .address { padding:10px; font-size:12px }
+  .landing h2 { padding:0 8px; font-size:12px }
+}
