@@ -1,0 +1,23 @@
+---
+import Search from '@astrojs/starlight/components/Search.astro';
+import ThemeSelect from '@astrojs/starlight/components/ThemeSelect.astro';
+import SocialIcons from '@astrojs/starlight/components/SocialIcons.astro';
+---
+<div class="docs-header">
+  <a class="brand" href="/docs/" aria-label="ShipNode docs">
+    <svg viewBox="0 0 36 32" width="36" height="32" aria-hidden="true">
+      <path fill="#ff5a16" d="M0 8 18 0l18 8-18 9zM0 12l16 8v12L0 24zm36 0L20 20v12l16-8z"/>
+    </svg>
+    <span>SHIPNODE</span><small>DOCS</small>
+  </a>
+  <nav aria-label="Resources">
+    <a href="/docs/">Overview</a>
+    <a href="/docs/configuration/">Configuration</a>
+    <a href="/docs/commands/deploy/">Commands</a>
+    <a href="https://github.com/devalade/shipnode/releases">Changelog</a>
+  </nav>
+  <Search />
+  <div class="social"><SocialIcons /></div>
+  <ThemeSelect />
+  <a class="start" href="/docs/quick-start/">Get started</a>
+</div>
