@@ -2,15 +2,21 @@
 import { Code } from "astro:components";
 import ReleasePreview from "./ReleasePreview.astro";
 
-const source = `import { shipnode } from '@devalade/shipnode';
+const examples = [
+  { name: "PM2", mode: ".backend()", options: "" },
+  { name: "wattpm", mode: ".backend()", options: "\n  .runtime('watt', { main: 'dist/server.js' })" },
+  { name: "OpenOrange", mode: ".orange({ config: 'wrangler.jsonc' })", options: "" },
+];
+
+const config = (mode: string, options: string) => `import { shipnode } from '@devalade/shipnode';
 
 export default shipnode
-  .backend()
+  ${mode}
   .ssh({ host: '203.0.113.10', user: 'deploy' })
   .deployTo('/var/www/api')
   .pm2('api', { instances: 2 })
   .port(3000)
-  .domain('api.example.com')
+  .domain('api.example.com')${options}
   .healthCheck('/health')
   .nodeVersion('22')
   .pkgManager('pnpm')
@@ -18,115 +24,129 @@ export default shipnode
 ---
 <section class="starter" id="get-started">
   <div id="try"></div>
-  <h2 class="starter-title">Get started</h2>
-  <p class="caption">Save <code>shipnode.config.ts</code> in your project root.<br/>Set your server IP, domain and app settings before deploying.</p>
-  <div class="stage">
-    <svg class="architecture" aria-hidden="true" viewBox="0 0 1280 430" fill="none" stroke="#343434" stroke-width="1.4" stroke-linejoin="round">
-      <defs>
-        <g id="server">
-          <path d="M0 0l80 40 80-40v34l-80 40-80-40Z" fill="#fff"/>
-          <path d="M80 40l80-40v34L80 74Z" fill="currentColor"/>
-          <path d="M0 0l80-40 80 40-80 40Z" fill="#fff"/>
-          <path d="M34 0l46-23 46 23-46 23Z" fill="currentColor"/>
-          <path d="M49 0l31-15 31 15-31 15Z" fill="#fff"/>
-          <path d="M10 15l40 20m-40-14 40 20" stroke-width="3"/>
-          <circle cx="65" cy="49" r="4" fill="#68f599"/>
-          {Array.from({length:10},(_,i)=><path d={`M${93+i*6} ${44-i*3}v16`} />)}
-        </g>
-        <g id="packet">
-          <path d="M0 0l24-12 24 12-24 12Z" fill="white"/>
-          <path d="M0 0l24 12v26L0 26Z" fill="currentColor"/>
-          <path d="M48 0L24 12v26l24-12Z" fill="currentColor"/>
-          <path d="M48 0L24 12v26l24-12Z" fill="#0002"/>
-        </g>
-      </defs>
-      <path d="M320 350L80 230v-95l240-120M960 75l240 120v97l-240 120" stroke="#aaa" stroke-dasharray="5 4"/>
-      <path d="M260 374L80 284v-74M1020 46l180 90v74" stroke="#ff6015" stroke-width="2"/>
-      <g color="#ff762b">
-        {[242,202,162].map(y=><use href="#server" x="16" y={y} />)}
-        <use href="#packet" x="56" y="68"/>
-        <use href="#packet" x="1170" y="323"/>
-      </g>
-      <g color="#71baff">
-        {[228,188].map(y=><use href="#server" x="1104" y={y}/>)}
-        <use href="#packet" x="1176" y="104"/>
-        <use href="#packet" x="56" y="337"/>
-      </g>
-    </svg>
-    <div class="workspace">
-      <nav aria-label="Example views">
-        <a href="#try">↖ Live demo</a>
-        <a href="#get-started">&lt;/&gt; Get started</a>
-      </nav>
-      <div class="editor">
-        <div class="file">
-          <div class="toolbar">
-            <span>TS</span> shipnode.config.ts
-            <button type="button" data-copy-source aria-live="polite">Copy code</button>
-          </div>
-          <Code code={source} lang="ts" theme="dark-plus" />
+  <h2 class="starter-title">Get started with ShipNode</h2>
+  <p class="caption">Choose your runtime and save the config in your project root. <br/>Set your server IP, domain and health check before deploying.</p>
+  <div class="workspace">
+    <nav aria-label="Example views">
+      <a href="#try">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="m6 5 8 3-3.5 1.5L9 14zM3 2l1 1m3-2v2M1 6h2m-1 4 2-2m6-4 2-2"/>
+        </svg>Live preview
+      </a>
+      <a href="#get-started">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 5-3 3 3 3m8-6 3 3-3 3M10 2 6 14"/></svg>Get started
+      </a>
+    </nav>
+    <div class="editor">
+      <div class="file">
+        <div class="toolbar">
+          <span class="ts">TS</span>shipnode.config.ts
+          <select aria-label="Configuration runtime">
+            {examples.map(({ name }) => <option>{name}</option>)}
+          </select>
+          <button type="button" data-copy-source aria-label="Copy configuration" title="Copy configuration">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="5" width="9" height="9" rx="1"/><path d="M5 5V2h9v9h-3"/></svg>
+          </button>
+          <span class="notice" role="status"></span>
         </div>
+        {examples.map(({name, mode, options}, i) => (
+          <div data-runtime={name} hidden={i !== 0}>
+            <Code code={config(mode, options)} lang="ts" theme={{
+              name: 'shipnode',
+              type: 'dark',
+              colors: { 'editor.background': '#252525', 'editor.foreground': '#efefef' },
+              tokenColors: [
+                { scope: ['keyword', 'storage', 'punctuation'], settings: { foreground: '#a5a5a5' } },
+                { scope: ['entity.name.function', 'constant.numeric'], settings: { foreground: '#ffc18c' } },
+                { scope: 'string', settings: { foreground: '#83f9df' } },
+              ],
+            }} />
+          </div>
+        ))}
       </div>
-      <div class="demo"><ReleasePreview /></div>
     </div>
+    <div class="demo"><ReleasePreview /></div>
   </div>
 </section>
 <script>
-  const button = document.querySelector<HTMLButtonElement>('[data-copy-source]');
-  const source = document.querySelector('.file pre code');
-  if (button && source) {
+  const file = document.querySelector('.starter .file');
+  const button = file?.querySelector<HTMLButtonElement>('[data-copy-source]');
+  const selector = file?.querySelector('select');
+  const notice = file?.querySelector('.notice');
+  if (file && button && selector && notice) {
+    const update = () => {
+      for (const example of file.querySelectorAll<HTMLElement>('[data-runtime]')) {
+        example.hidden = example.dataset.runtime !== selector.value;
+      }
+      notice.textContent = '';
+    };
+    update();
+    selector.addEventListener('change', update);
     let timer: number | undefined;
     button.addEventListener('click', async () => {
+      const source = file.querySelector('[data-runtime]:not([hidden]) code');
+      if (!source) { return; }
       try {
         await navigator.clipboard.writeText(source.textContent);
-        button.textContent = 'Copied';
+        notice.textContent = 'Copied';
       } catch {
-        button.textContent = 'Select code to copy';
+        notice.textContent = 'Select the code to copy it';
       }
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => { button.textContent = 'Copy code'; }, 2000);
+      timer = window.setTimeout(() => { notice.textContent = ''; }, 2000);
     });
   }
 </script>
 <style>
-  .starter { position:relative; padding-top:32px; }
+  .starter { position:relative; padding-top:32px; --blue:#1f72ff; --dark:#1f1f1f; --padding:32px; }
   #try { position:absolute; top:0; }
-  .starter > h2 {
-    width:fit-content; margin:auto; font:600 clamp(44px,8vw,110px)/1.25 var(--font-sans);
-    letter-spacing:-.065em; text-transform:none; color:#fcfcfc;
-    -webkit-text-stroke:1.4px #262626;
-    text-shadow:1px 1px #ff731e,2px 2px #ff731e,3px 3px #ff731e,4px 4px #ff731e,5px 5px #262626;
+  .starter .starter-title,.starter .caption {
+    margin:auto; display:flex; align-items:center; justify-content:center; min-height:64px;
+    text-align:center; color:#292929; background:#fdfdfd;
   }
-  .caption { text-align:center; margin:18px auto 32px; max-width:540px; background:var(--paper); padding:6px; }
-  .caption code { white-space:nowrap; font-size:.9em; color:#242424; }
-  .stage { position:relative; }
-  .architecture { position:absolute; width:100%; top:50%; transform:translateY(-50%); pointer-events:none; }
-  .workspace { position:relative; width:70%; margin:auto; }
-  .workspace nav { display:flex; justify-content:center; gap:0; background:transparent; font:15px var(--font-sans); }
-  .workspace a { width:min(192px,50%); text-align:center; color:white; line-height:36px; }
-  .workspace a:first-child { background:#216bfa; clip-path:polygon(32px 0,100% 0,100% 100%,0 100%); padding-left:16px; }
-  .workspace a:last-child { background:#202020; clip-path:polygon(0 0,calc(100% - 32px) 0,100% 100%,0 100%); padding-right:16px; }
-  .workspace nav a:hover { color:white; text-decoration:underline; }
-  .editor,.demo { padding:clamp(12px,2vw,32px); background:#202020; }
-  .file { border:1px solid #454545; background:#262626; border-radius:10px; overflow:hidden; }
-  .toolbar { display:flex; align-items:center; gap:10px; border-bottom:1px solid #404040; padding:0 16px; color:#eee; font-size:14px; }
-  .toolbar span { color:#74bcff; font:700 12px var(--font-mono); }
-  button { margin-left:auto; padding:10px 0; font:inherit; cursor:pointer; color:#ccc; border:0; background:none; }
-  button:hover { color:white; }
-  .file :global(pre) { background:transparent !important; padding:16px 20px; overflow:auto; font:14px/1.65 var(--font-mono); }
+  .starter .starter-title { max-width:768px; font-size:36px; font-weight:500; letter-spacing:-.03em; line-height:1.15; }
+  .starter .caption { display:block; padding:8px; max-width:640px; font-size:17px; line-height:24px; letter-spacing:-.02em; color:#707070; }
+  .workspace { margin-top:32px; }
+  .workspace nav { justify-content:center; background:transparent; }
+  .workspace nav a {
+    width:min(192px,50%); display:flex; align-items:center; justify-content:center; gap:8px;
+    color:white; height:32px; font-size:17px; letter-spacing:-.02em;
+  }
+  .workspace svg { width:16px; height:16px; stroke:currentColor; stroke-linejoin:round; stroke-linecap:round; fill:none; }
+  .workspace nav a:first-child { background:var(--blue); clip-path:polygon(32px 0,100% 0,100% 100%,0 100%); padding-left:32px; }
+  .workspace nav a:last-child { background:var(--dark); clip-path:polygon(0 0,calc(100% - 32px) 0,100% 100%,0 100%); padding-right:32px; }
+  .workspace nav a:is(:hover,:focus-visible) { color:white; text-decoration:underline; text-underline-offset:3px; }
+  .editor,.demo { padding:var(--padding); background:var(--dark); height:800px; }
+  .file { height:100%; border:1px solid #484848; background:#252525; border-radius:10px; overflow:hidden; }
+  .toolbar {
+    display:flex; position:relative; align-items:center; gap:8px; height:32px;
+    border-bottom:1px solid #393939; padding-left:10px; color:#eee; font-size:14px;
+  }
+  .ts { color:#18305a; background:#84c3ff; font:700 10px/14px Arial; width:14px; text-align:center; }
+  select,button { color:#ccc; background:none; border:none; cursor:pointer; }
+  select { font:13px var(--font-sans); margin-left:auto; color-scheme:dark; }
+  button { width:36px; height:100%; display:grid; place-items:center; }
+  button:hover,select:hover { color:white; }
+  .notice:not(:empty) { position:absolute; right:6px; top:36px; padding:4px 10px; background:#444; color:white; border-radius:4px; z-index:1; }
+  [data-runtime] { overflow:auto; height:calc(100% - 32px); }
+  .file :global(pre) { padding:16px 12px; font:14px/24px "JetBrains Mono",var(--font-mono); }
+  .file :global(code) { font:inherit; }
   .file :global(.line) { counter-increment:line; }
-  .file :global(.line)::before { content:counter(line); display:inline-block; margin-right:18px; color:#999; width:2ch; text-align:right; }
-  .demo { display:none; background:#216bfa; }
+  .file :global(.line)::before { content:counter(line); display:inline-block; margin-right:16px; color:#aaa; width:2ch; text-align:right; }
+  .demo { display:none; background:var(--blue); }
   .starter:has(#try:target) .demo { display:block; }
   .starter:has(#try:target) .editor { display:none; }
-  @media(max-width:900px){
-    .workspace { width:100%; }
-    .stage { position:static; }
-    .caption { margin-top:32px; font-size:14px; }
-    .architecture { top:65px; max-height:130px; }
-    .starter > h2 { font-size:clamp(34px,10vw,60px); }
-    .workspace nav { font-size:13px; }
-    .file :global(pre) { font-size:12px; padding:12px 8px; }
-    .file :global(.line)::before { margin-right:9px; }
+  @media(max-width:800px){
+    .starter { --padding:16px; padding-top:16px; }
+    .starter .starter-title { font-size:28px; line-height:32px; }
+    .starter .caption { font-size:16px; padding:16px 6px; min-height:128px; display:flex; flex-wrap:wrap; align-content:center; }
+    .caption br { display:none; }
+    .workspace nav a { width:min(160px,50%); font-size:clamp(14px,4.2vw,17px); }
+    .editor,.demo { margin-inline:calc(50% - 50vw); height:608px; }
+    .toolbar { font-size:13px; gap:5px; }
+    select { font-size:12px; max-width:105px; }
+    .file :global(pre) { white-space:pre-wrap; overflow-wrap:anywhere; }
+    .file :global(.line) { display:inline-block; vertical-align:top; width:100%; padding-left:34px; text-indent:-34px; }
+    .file :global(.line)::before { margin-right:16px; width:18px; text-indent:0; }
   }
 </style>

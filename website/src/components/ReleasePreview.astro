@@ -1,32 +1,62 @@
-<div>
-  <h2>Try a deployment</h2>
-  <article>
-    <h3>Which release gets traffic?</h3>
-    <p>Simulate a health check on the new release. Caddy keeps the previous version live if the check fails.</p>
-    <fieldset>
-      <legend>New release response</legend>
-      <label><input type="radio" name="response" checked /> 200 OK</label>
-      <label><input type="radio" name="response" /> 500 Server error</label>
-      <div class="routes">
-        <div>v1 · :3000 <strong>Live</strong></div>
-        <div>v2 · :3001 <strong>Live</strong></div>
-      </div>
-    </fieldset>
-    <a href="/docs/configuration/">Configure health checks →</a>
-  </article>
+<div class="browser">
+  <div class="location">
+    <span class="lights" aria-hidden="true"></span>
+    <span class="url">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M3 7h10v8H3zM5 7V5a3 3 0 0 1 6 0v2"/></svg>
+      api.example.com
+    </span>
+    <span class="sample">Example app</span>
+  </div>
+  <div class="app">
+    <img src="/shipnode-mark.svg" width="84" height="84" alt=""/>
+    <h3>Your app is live.</h3>
+    <p>This sample shows a successful deployment.<br/>Send a request to the demo endpoint.</p>
+    <div class="request">
+      <code>GET /health</code>
+      <button type="button" data-health>Send request →</button>
+    </div>
+    <output aria-live="polite">Example response will appear here</output>
+  </div>
 </div>
-<style>
-  fieldset { border: 0; margin: 24px 0; font: 14px var(--font-mono); }
-  legend { margin-bottom: 12px; }
-  label { display: inline-flex; align-items: center; gap: 8px; margin-right: 16px; cursor: pointer; min-height: 40px; }
-  input { accent-color: #dc4900; }
-  .routes { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit,minmax(min(100%,230px),1fr)); margin-top: 18px; }
-  .routes div { display: flex; justify-content: space-between; padding: 22px; border: 1px dashed #ccc; color: #666; }
-  strong { visibility: hidden; }
-  fieldset:has(label:first-of-type input:checked) .routes div:last-child,
-  fieldset:has(label:last-of-type input:checked) .routes div:first-child {
-    background: #eef8ff; border-color: #008bef; color: #006bb6;
+<script>
+  const send = document.querySelector<HTMLButtonElement>('[data-health]');
+  const response = document.querySelector('.browser output');
+  if (send && response) {
+    send.addEventListener('click', async () => {
+      send.disabled = true;
+      response.textContent = 'Checking…';
+      try {
+        const result = await fetch('/example/health.json', { cache: 'no-store' });
+        if (!result.ok || !result.headers.get('content-type')?.includes('application/json')) {
+          throw new Error('Example endpoint unavailable');
+        }
+        response.textContent = `${result.status} OK  ${(await result.text()).trim()}`;
+      } catch {
+        response.textContent = 'Request failed. Try again.';
+      } finally {
+        send.disabled = false;
+      }
+    });
   }
-  fieldset:has(label:first-of-type input:checked) div:last-child > strong,
-  fieldset:has(label:last-of-type input:checked) div:first-child > strong { visibility: visible; }
+</script>
+<style>
+  .browser { height:100%; background:white; border-radius:9px; overflow:hidden; display:flex; flex-direction:column; box-shadow:0 18px 36px #14327144; }
+  .location { min-height:52px; padding:0 20px; display:grid; grid-template-columns:1fr 2fr 1fr; align-items:center; gap:12px; border-bottom:1px solid #eee; font-size:13px; color:#666; }
+  .lights { width:10px; height:10px; border-radius:50%; background:#ddd; box-shadow:16px 0 #ddd,32px 0 #ddd; }
+  .sample { text-align:right; }
+  .url { background:#f6f6f6; border-radius:6px; display:flex; align-items:center; justify-content:center; gap:6px; padding:4px; }
+  .app { flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; padding:16px; background:radial-gradient(ellipse closest-side,white 72%,transparent 125%),radial-gradient(#e4e4e4 1px,transparent 1px) center / 18px 18px; }
+  .browser .app h3 { font-size:clamp(32px,4vw,54px); letter-spacing:-.055em; margin-top:20px; }
+  .app p { font-size:16px; }
+  .request,output { width:min(390px,100%); font:14px var(--font-mono); }
+  .request { background:#202020; color:white; padding:6px 6px 6px 16px; display:flex; align-items:center; justify-content:space-between; margin-top:32px; }
+  button { color:white; background:#175edb; border:0; cursor:pointer; font:500 14px var(--font-sans); padding:10px 14px; }
+  button:hover { background:#104ebd; }
+  output { background:white; padding:14px 6px; color:#4b5555; border:1px solid #ddd; font-size:13px; }
+  @media(max-width:550px){
+    .lights { display:none; }
+    .location { grid-template-columns:1fr auto; padding:0 12px; font-size:12px; }
+    .request,button,output { font-size:12px; }
+    button { padding:10px 8px; }
+  }
 </style>
