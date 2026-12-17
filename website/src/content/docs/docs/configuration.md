@@ -5,6 +5,10 @@ description: The typed fluent-builder config that drives every deploy.
 
 Every ShipNode project has a `shipnode.config.ts` at the root. `shipnode init` generates it interactively; you can also write it by hand.
 
+## Choose a runtime
+
+Start with [PM2](/docs/pm2/) for a Node.js service, [wattpm](/docs/watt/) for worker threads, or [OpenOrange](/docs/orange/) to run a Cloudflare Worker on your own infrastructure.
+
 ## Minimal backend
 
 ```ts
@@ -118,7 +122,7 @@ Registry passwords are read from environment variables on the remote host. If `R
 
 | Method | Purpose |
 |---|---|
-| `.backend()` / `.frontend()` | App type. Backend uses PM2; frontend is served as static files by Caddy. |
+| `.backend()` / `.frontend()` | App type. Backends default to PM2. Caddy serves static frontends. |
 | `.ssh({ host, user, port? })` | SSH target. Port defaults to 22. |
 | `.servers({ user, hosts, ... })` | All servers: the list of hosts, plus the connection settings they share. |
 | `.deployTo(path)` | Absolute path on the server (e.g. `/var/www/api`). |
@@ -127,6 +131,7 @@ Registry passwords are read from environment variables on the remote host. If `R
 | `.accessories({ name: config })` | Workspace-level Docker containers shared by apps. |
 | `.caddy({ append })` | Append raw Caddy directives inside the generated site block. |
 | `.pm2(name, opts?)` | PM2 app name + options (`{ instances, exec_mode }`). Backend only. |
+| `.orange({ config })` | Run a Cloudflare Worker with [OpenOrange](/docs/orange/). Equivalent to `.backend().runtime('orange', { config })`. |
 | `.runtime('watt', { main })` | Opt in to the [wattpm runtime](/docs/watt/): the web app runs as worker threads sharing one port. PM2 is the default. |
 | `.port(n)` | App's listening port. Caddy reverse-proxies to it. |
 | `.domain(host)` | Public hostname. Caddy issues + renews certs. |
