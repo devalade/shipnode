@@ -1,0 +1,922 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShipNode // Zero-Downtime VPS Isometric Architecture</title>
+  <style>
+    :root {
+      --bg: #0d0e0b;
+      --surface: #141510;
+      --surface-elevated: #1a1b14;
+      --surface-muted: #22231b;
+      --border: rgba(237, 237, 223, 0.12);
+      --border-strong: rgba(237, 237, 223, 0.24);
+      --border-highlight: rgba(214, 168, 93, 0.4);
+      --text: #f3f1e7;
+      --text-muted: #807c70;
+      --text-faint: #524f46;
+      --accent: #d6a85d;
+      --accent-bright: #f0c87a;
+      --accent-soft: rgba(214, 168, 93, 0.12);
+      --success: #10b981;
+      --success-bright: #34d399;
+      --success-soft: rgba(16, 185, 129, 0.15);
+      --caddy-blue: #38bdf8;
+      --caddy-soft: rgba(56, 189, 248, 0.15);
+      --docker-purple: #c084fc;
+      --docker-soft: rgba(192, 132, 252, 0.15);
+      --font-mono: "JetBrains Mono", "Fira Code", Menlo, Monaco, Consolas, monospace;
+      --font-sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 2.5rem 1rem;
+      background-image: 
+        radial-gradient(ellipse at 50% 0%, rgba(214, 168, 93, 0.08) 0%, transparent 60%),
+        linear-gradient(90deg, rgba(237, 237, 223, 0.02) 1px, transparent 1px),
+        linear-gradient(0deg, rgba(237, 237, 223, 0.02) 1px, transparent 1px);
+      background-size: 100% 100%, 48px 48px, 48px 48px;
+    }
+
+    .container {
+      max-width: 1060px;
+      width: 100%;
+    }
+
+    /* Header */
+    .header {
+      margin-bottom: 2rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      flex-wrap: wrap;
+      gap: 1.5rem;
+    }
+
+    .brand-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+
+    .kicker {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .kicker-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+    }
+
+    h1 {
+      font-size: clamp(1.8rem, 3.5vw, 2.5rem);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      color: var(--text);
+      line-height: 1.1;
+    }
+
+    .subtitle {
+      color: var(--text-muted);
+      font-size: 0.95rem;
+      max-width: 620px;
+      line-height: 1.5;
+    }
+
+    .badge-bar {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .badge.active {
+      border-color: var(--border-highlight);
+      color: var(--accent-bright);
+      background: var(--accent-soft);
+    }
+
+    /* Main Card */
+    .arch-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6), 0 1px 1px rgba(255, 255, 255, 0.05) inset;
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      padding: 0.85rem 1.4rem;
+      background: var(--surface-elevated);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .server-status {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .led {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+      box-shadow: 0 0 8px currentColor;
+    }
+
+    /* SVG viewport */
+    .viewport {
+      position: relative;
+      background: radial-gradient(ellipse at 50% 40%, #161812 0%, #0d0e0b 85%);
+      padding: 1.5rem 1rem;
+      overflow: hidden;
+    }
+
+    svg.iso-stage {
+      width: 100%;
+      height: auto;
+      max-height: 560px;
+      display: block;
+      filter: drop-shadow(0 14px 30px rgba(0, 0, 0, 0.5));
+      user-select: none;
+    }
+
+    /* Controls & Terminal */
+    .dashboard-lower {
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      border-top: 1px solid var(--border);
+      background: var(--surface-elevated);
+    }
+
+    @media (max-width: 840px) {
+      .dashboard-lower {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .terminal-panel {
+      padding: 1.25rem 1.5rem;
+      border-right: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.6;
+      background: #090a07;
+      min-height: 180px;
+      overflow-y: auto;
+      max-height: 220px;
+    }
+
+    .terminal-title {
+      font-size: 10px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--text-faint);
+      margin-bottom: 0.5rem;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .log-line {
+      display: flex;
+      gap: 0.75rem;
+      color: var(--text-muted);
+    }
+    .log-line .prompt { color: var(--accent); user-select: none; }
+    .log-line .cmd { color: var(--text); font-weight: 600; }
+    .log-line .tag { color: var(--accent); min-width: 60px; }
+    .log-line .ok { color: var(--success-bright); font-weight: 600; }
+    .log-line .blue { color: var(--caddy-blue); }
+    .log-line .time { color: var(--text-faint); margin-left: auto; }
+
+    .control-panel {
+      padding: 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      justify-content: center;
+      background: var(--surface-elevated);
+    }
+
+    .action-btn {
+      width: 100%;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 9px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      transition: all 0.15s ease;
+    }
+
+    .action-btn:hover {
+      background: var(--surface);
+      border-color: var(--border-highlight);
+      color: var(--accent-bright);
+      transform: translateY(-1px);
+    }
+
+    .action-btn.primary {
+      background: var(--accent);
+      border-color: var(--accent-bright);
+      color: #10110f;
+      font-weight: 600;
+    }
+
+    .action-btn.primary:hover {
+      background: var(--accent-bright);
+      box-shadow: 0 0 16px rgba(214, 168, 93, 0.4);
+    }
+
+    .action-btn:disabled {
+      opacity: 0.4;
+      pointer-events: none;
+    }
+
+    /* === TENKAI HARDWARE HARDWARE LED KEYFRAMES === */
+    @keyframes led-blink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.15; }
+    }
+
+    @keyframes led-breathe {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+
+    @keyframes led-flicker {
+      0%, 40%, 70%, 100% { opacity: 1; }
+      20%, 55%, 85% { opacity: 0.2; }
+    }
+
+    /* Conduit packet traveling keyframes */
+    @keyframes packet-forward {
+      0% { stroke-dashoffset: 40; }
+      100% { stroke-dashoffset: 0; }
+    }
+
+    @keyframes packet-reverse {
+      0% { stroke-dashoffset: 0; }
+      100% { stroke-dashoffset: 55; }
+    }
+
+    @keyframes pulse-ring {
+      0% { r: 2px; opacity: 1; }
+      100% { r: 10px; opacity: 0; }
+    }
+
+    .animate-breathe { animation: led-breathe 2.4s ease-in-out infinite; }
+    .animate-blink { animation: led-blink 1.1s infinite; }
+    .animate-flicker { animation: led-flicker 0.8s steps(2, start) infinite; }
+    .animate-packet { animation: packet-forward 0.85s linear infinite; }
+    .animate-packet-fast { animation: packet-forward 0.38s linear infinite; }
+    .animate-packet-rev { animation: packet-reverse 1.2s linear infinite; }
+
+    /* Interactive state transitions */
+    .pod-transition {
+      transition: opacity 0.4s ease, transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <div class="header">
+      <div class="brand-group">
+        <div class="kicker">
+          <span class="kicker-dot"></span>
+          shipnode v3 // runtime topology
+        </div>
+        <h1>Zero-Downtime VPS Architecture</h1>
+        <p class="subtitle">
+          Timestamped releases, Caddy TLS reverse proxy with atomic upstream flip, PM2 cluster, and Docker accessories on a single server.
+        </p>
+      </div>
+
+      <div class="badge-bar">
+        <div class="badge active">
+          <span class="led animate-breathe" style="color:var(--accent-bright)"></span>
+          BLUE: LIVE (:3000)
+        </div>
+        <div class="badge" id="green-status-badge">
+          <span class="led" style="color:var(--text-muted)"></span>
+          GREEN: IDLE (:13000)
+        </div>
+        <div class="badge">
+          <span class="led animate-flicker" style="color:var(--success)"></span>
+          CADDY 2.8 HTTPS
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Architecture Card -->
+    <div class="arch-card">
+      <div class="toolbar">
+        <div class="server-status">
+          <span class="led animate-flicker" style="color:var(--accent)"></span>
+          <span>deploy@vps-ams-04</span>
+          <span style="color:var(--text-faint)">·</span>
+          <span>Ubuntu 24.04 LTS (x86_64)</span>
+          <span style="color:var(--text-faint)">·</span>
+          <span>/var/www/myapp</span>
+        </div>
+        <div style="font-size:11px;">
+          MODE: <span style="color:var(--accent-bright)" id="mode-text">BLUE-GREEN AUTOMATIC</span>
+        </div>
+      </div>
+
+      <!-- Isometric Stage (ViewBox calibrated for 2:1 dimetric projection) -->
+      <div class="viewport">
+        <svg class="iso-stage" viewBox="0 10 760 480" stroke-width="1" stroke-linejoin="round">
+          <defs>
+            <!-- Drop shadows -->
+            <filter id="vps-shadow" x="-10%" y="-10%" width="130%" height="130%">
+              <feDropShadow dx="0" dy="16" stdDeviation="12" flood-color="#000" flood-opacity="0.7"/>
+            </filter>
+            <filter id="block-glow" x="-20%" y="-20%" width="140%" height="140%">
+              <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#d6a85d" flood-opacity="0.3"/>
+            </filter>
+            <!-- Pulse ring gradient -->
+            <radialGradient id="ring-grad">
+              <stop offset="0%" stop-color="#d6a85d" stop-opacity="0.8"/>
+              <stop offset="100%" stop-color="#d6a85d" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+
+          <!-- ========================================== -->
+          <!-- 1. BASE RACK VPS CHASSIS (Bottom 3D Base) -->
+          <!-- ========================================== -->
+          <g filter="url(#vps-shadow)">
+            <!-- Chassis Bottom Thickness -->
+            <!-- Front-Left Edge: (0, 320) to (380, 320) with height 24 -->
+            <path d="M 60 252 L 440 442 L 440 462 L 60 272 Z" fill="#10110d" stroke="#2a2b22" />
+            <!-- Front-Right Edge: (380, 320) to (380, 0) with height 24 -->
+            <path d="M 440 442 L 740 292 L 740 312 L 440 462 Z" fill="#0b0c09" stroke="#1f2019" />
+            <!-- Top Server Surface: (0,0) to (380,320) in 2:1 projection -->
+            <path d="M 360 102 L 740 292 L 440 442 L 60 252 Z" fill="#141510" stroke="#2e3025" />
+
+            <!-- Server Faceplate Bezel Details (Front Left face) -->
+            <!-- Using affine transform matrix(1, 0.5, 0, 1, 60, 252) -->
+            <g transform="matrix(1 0.5 0 1 60 252)">
+              <!-- Server chassis front vent slots -->
+              <rect x="15" y="5" width="40" height="3" fill="#090a07" />
+              <rect x="15" y="11" width="40" height="3" fill="#090a07" />
+              <!-- Drive bays -->
+              <rect x="70" y="4" width="30" height="12" rx="1" fill="#181a13" stroke="#2e3025" />
+              <rect x="105" y="4" width="30" height="12" rx="1" fill="#181a13" stroke="#2e3025" />
+              <rect x="140" y="4" width="30" height="12" rx="1" fill="#181a13" stroke="#2e3025" />
+              <text x="73" y="12" font-size="5" font-family="monospace" fill="#524f46">NVME0</text>
+              <text x="108" y="12" font-size="5" font-family="monospace" fill="#524f46">NVME1</text>
+              <text x="143" y="12" font-size="5" font-family="monospace" fill="#524f46">NVME2</text>
+              <!-- Front LED bank -->
+              <circle cx="190" cy="8" r="1.5" fill="#d6a85d" class="animate-breathe" />
+              <circle cx="196" cy="8" r="1.5" fill="#10b981" class="animate-flicker" />
+              <circle cx="202" cy="8" r="1.5" fill="#38bdf8" class="animate-blink" />
+            </g>
+
+            <!-- Server Base Grid Floor Lines -->
+            <g stroke="#1e2018" stroke-width="1" stroke-dasharray="2 3">
+              <line x1="160" y1="152" x2="540" y2="342" />
+              <line x1="260" y1="202" x2="640" y2="392" />
+              <line x1="260" y1="202" x2="460" y2="102" />
+              <line x1="460" y1="302" x2="660" y2="202" />
+            </g>
+
+            <!-- Base Host Label Projected on Floor -->
+            <text transform="matrix(1 0.5 -1 0.5 130 260)" 
+                  font-size="11" letter-spacing="2" font-weight="700" font-style="italic" 
+                  font-family="monospace" fill="#3a3a30">
+              VPS-AMS-04 // /var/www/myapp
+            </text>
+          </g>
+
+          <!-- ========================================== -->
+          <!-- 2. ISOMETRIC CONDUITS & CIRCUIT TRACES     -->
+          <!-- ========================================== -->
+          <!-- Passive circuit traces -->
+          <g fill="none" stroke="#23261c" stroke-width="1.5" stroke-dasharray="3 4">
+            <!-- SSH Ingress Line (From Local Terminal -> Server) -->
+            <path id="wire-ssh" d="M 80 80 L 150 115 L 150 160 L 220 195" />
+            <!-- Caddy -> Blue Release (:3000) -->
+            <path id="wire-caddy-blue" d="M 330 170 L 400 135 L 480 175" />
+            <!-- Caddy -> Green Release (:13000) -->
+            <path id="wire-caddy-green" d="M 330 170 L 370 190 L 410 210" />
+            <!-- Blue Release -> PostgreSQL (:5432) -->
+            <path id="wire-db" d="M 540 240 L 540 300 L 480 330" />
+            <!-- Shared -> Backup S3 bucket -->
+            <path id="wire-backup" d="M 270 320 L 270 380 L 330 410" />
+          </g>
+
+          <!-- ACTIVE DATA PULSES (Glow beads via stroke-dasharray 0.1 40) -->
+          <!-- SSH Command Packet Stream -->
+          <path id="pulse-ssh" d="M 80 80 L 150 115 L 150 160 L 220 195" 
+                fill="none" stroke="#d6a85d" stroke-width="3" stroke-linecap="round"
+                stroke-dasharray="0.1 35" class="animate-packet" />
+
+          <!-- Caddy Live Ingress to Blue Pod (Active by default) -->
+          <path id="pulse-traffic-blue" d="M 330 170 L 400 135 L 480 175" 
+                fill="none" stroke="#10b981" stroke-width="3.5" stroke-linecap="round"
+                stroke-dasharray="0.1 40" class="animate-packet" />
+
+          <!-- Caddy Ingress to Green Pod (Disabled initially) -->
+          <path id="pulse-traffic-green" d="M 330 170 L 370 190 L 410 210" 
+                fill="none" stroke="#10b981" stroke-width="3.5" stroke-linecap="round"
+                stroke-dasharray="0.1 40" style="display:none;" />
+
+          <!-- DB Query Traffic Pulse -->
+          <path d="M 540 240 L 540 300 L 480 330" 
+                fill="none" stroke="#c084fc" stroke-width="2.5" stroke-linecap="round"
+                stroke-dasharray="0.1 45" class="animate-packet-rev" />
+
+          <!-- ========================================== -->
+          <!-- 3. LOCAL WORKSTATION / SSH ORIGIN (Top Left) -->
+          <!-- ========================================== -->
+          <g id="local-client" transform="translate(10, 20)">
+            <!-- Developer Laptop (Isometric 2:1 box) -->
+            <!-- Screen back & top -->
+            <path d="M 40 45 L 75 27 L 75 50 L 40 68 Z" fill="#1b1d16" stroke="#3a3c2e" />
+            <path d="M 75 27 L 95 37 L 95 60 L 75 50 Z" fill="#24261d" stroke="#3a3c2e" />
+            <!-- Screen face (Projected text) -->
+            <g transform="matrix(1 -0.5 0 1 75 50)">
+              <rect x="1" y="-21" width="18" height="19" fill="#090a07" stroke="#2e3025" />
+              <text x="3" y="-12" font-size="3" font-family="monospace" fill="#d6a85d">shipnode</text>
+              <text x="3" y="-7" font-size="2.5" font-family="monospace" fill="#f3f1e7">deploy</text>
+            </g>
+            <!-- Laptop keyboard base -->
+            <path d="M 40 68 L 75 50 L 105 65 L 70 83 Z" fill="#1e2019" stroke="#3a3c2e" />
+            <!-- Client Label -->
+            <text transform="matrix(1 0.5 -1 0.5 45 78)" 
+                  font-size="7" font-weight="700" font-family="monospace" fill="#d6a85d">
+              LOCAL CLI · SSH
+            </text>
+          </g>
+
+          <!-- ========================================== -->
+          <!-- 4. CADDY EDGE ROUTER (Reverse Proxy & TLS) -->
+          <!-- ========================================== -->
+          <!-- Caddy Position: ox=360, oy=80; Box x=30, y=30, w=110, d=45, h=16 -->
+          <g id="box-caddy">
+            <!-- Front face -->
+            <path d="M 315 133 L 425 188 L 425 172 L 315 117 Z" fill="#161811" stroke="#383b2c" />
+            <!-- Right face -->
+            <path d="M 425 188 L 470 165 L 470 149 L 425 172 Z" fill="#10110c" stroke="#2e3023" />
+            <!-- Top face -->
+            <path d="M 360 92 L 470 147 L 425 170 L 315 115 Z" fill="#1f2218" stroke="#3e4231" />
+
+            <!-- Projected Labels on Caddy Top Plane -->
+            <!-- Matrix: matrix(1 0.5 -1 0.5 350 110) -->
+            <text transform="matrix(1 0.5 -1 0.5 350 112)" 
+                  font-size="10" letter-spacing="1.5" font-weight="700" font-style="italic" 
+                  font-family="monospace" fill="#38bdf8">
+              CADDY ROUTER
+            </text>
+            <text transform="matrix(1 0.5 -1 0.5 342 118)" 
+                  font-size="6" letter-spacing="1" font-family="monospace" fill="#807c70">
+              HTTPS AUTOMATIC TLS
+            </text>
+            <text transform="matrix(1 0.5 -1 0.5 334 125)" 
+                  font-size="6" font-weight="700" font-family="monospace" fill="#d6a85d">
+              api.example.com
+            </text>
+
+            <!-- SSL Padlock Badge & Router LED -->
+            <g transform="matrix(1 0.5 -1 0.5 440 148)">
+              <rect x="0" y="0" width="12" height="7" rx="1.5" fill="#38bdf8" />
+              <text x="2.5" y="5.2" font-size="4.5" font-family="monospace" font-weight="bold" fill="#090a07">TLS</text>
+            </g>
+            <circle cx="330" cy="116" r="2.2" fill="#38bdf8" class="animate-breathe" />
+          </g>
+
+          <!-- ========================================== -->
+          <!-- 5. BLUE RELEASE POD (Port 3000) - LIVE    -->
+          <!-- ========================================== -->
+          <g id="pod-blue" class="pod-transition">
+            <!-- Front face -->
+            <path d="M 455 202 L 575 262 L 575 242 L 455 182 Z" fill="#181d14" stroke="#2e3825" />
+            <!-- Right face -->
+            <path d="M 575 262 L 630 235 L 630 215 L 575 242 Z" fill="#10140d" stroke="#232b1c" />
+            <!-- Top face (Active Glow) -->
+            <path id="blue-top-face" d="M 510 152 L 630 212 L 575 240 L 455 180 Z" 
+                  fill="#222b1a" stroke="#4ade80" stroke-width="1.5" />
+
+            <!-- Projected Label on Blue Top Face -->
+            <text transform="matrix(1 0.5 -1 0.5 500 174)" 
+                  font-size="10.5" letter-spacing="1.5" font-weight="700" font-style="italic" 
+                  font-family="monospace" fill="#f3f1e7">
+              BLUE RELEASE
+            </text>
+            <text transform="matrix(1 0.5 -1 0.5 490 181)" 
+                  font-size="6.5" font-weight="700" font-family="monospace" fill="#4ade80">
+              PORT 3000 · LIVE RELEASE
+            </text>
+            <text transform="matrix(1 0.5 -1 0.5 480 188)" 
+                  font-size="6" font-family="monospace" fill="#807c70">
+              releases/202610061800 · PM2 (x2)
+            </text>
+
+            <!-- Active Status Chip -->
+            <g id="blue-chip" transform="matrix(1 0.5 -1 0.5 588 202)">
+              <rect x="0" y="0" width="22" height="7" rx="1.5" fill="#10b981" />
+              <text x="3" y="5.2" font-size="4.5" font-family="monospace" font-weight="bold" fill="#090a07">ACTIVE</text>
+            </g>
+
+            <!-- Blue Pod Status LED -->
+            <circle id="blue-led" cx="475" cy="180" r="2.2" fill="#10b981" class="animate-breathe" />
+          </g>
+
+          <!-- ========================================== -->
+          <!-- 6. GREEN RELEASE POD (Port 13000) - IDLE   -->
+          <!-- ========================================== -->
+          <g id="pod-green" class="pod-transition" style="opacity: 0.65;">
+            <!-- Front face -->
+            <path d="M 380 240 L 500 300 L 500 280 L 380 220 Z" fill="#151711" stroke="#2a2e22" />
+            <!-- Right face -->
+            <path d="M 500 300 L 555 272 L 555 252 L 500 280 Z" fill="#0e100c" stroke="#1f2219" />
+            <!-- Top face -->
+            <path id="green-top-face" d="M 435 190 L 555 250 L 500 278 L 380 218 Z" 
+                  fill="#1b1e15" stroke="#3a3e2e" stroke-dasharray="3 3" />
+
+            <!-- Projected Label on Green Top Face -->
+            <text transform="matrix(1 0.5 -1 0.5 425 212)" 
+                  font-size="10.5" letter-spacing="1.5" font-weight="700" font-style="italic" 
+                  font-family="monospace" fill="#d6d3c4">
+              GREEN RELEASE
+            </text>
+            <text id="green-status-text" transform="matrix(1 0.5 -1 0.5 415 219)" 
+                  font-size="6.5" font-weight="700" font-family="monospace" fill="#807c70">
+              PORT 13000 · STANDBY
+            </text>
+            <text transform="matrix(1 0.5 -1 0.5 405 226)" 
+                  font-size="6" font-family="monospace" fill="#524f46">
+              releases/202610061945 · PM2 IDLE
+            </text>
+
+            <!-- Green Status Chip -->
+            <g id="green-chip" transform="matrix(1 0.5 -1 0.5 513 240)">
+              <rect x="0" y="0" width="22" height="7" rx="1.5" fill="#3a3a30" />
+              <text x="3" y="5.2" font-size="4.5" font-family="monospace" font-weight="bold" fill="#807c70">IDLE</text>
+            </g>
+
+            <!-- Green Pod Status LED -->
+            <circle id="green-led" cx="400" cy="218" r="2.2" fill="#807c70" />
+          </g>
+
+          <!-- ========================================== -->
+          <!-- 7. ATOMIC SYMLINK SWITCH (current -> ...)  -->
+          <!-- ========================================== -->
+          <g id="symlink-indicator">
+            <!-- Symbolic Pivot Junction Box -->
+            <path d="M 465 220 L 485 230 L 485 224 L 465 214 Z" fill="#22241b" stroke="#3e4231" />
+            <path d="M 485 230 L 495 225 L 495 219 L 485 224 Z" fill="#181a13" stroke="#3e4231" />
+            <path d="M 475 215 L 495 225 L 485 230 L 465 220 Z" fill="#2d3024" stroke="#d6a85d" />
+
+            <!-- Dynamic Symlink Pointer Arrow -->
+            <!-- Pointing toward Blue by default -->
+            <path id="symlink-arrow" d="M 485 218 L 505 195" 
+                  stroke="#d6a85d" stroke-width="2.5" stroke-linecap="round" marker-end="url(#arrow)" />
+
+            <!-- Symlink text badge projected on floor -->
+            <text transform="matrix(1 0.5 -1 0.5 440 236)" 
+                  font-size="7" font-weight="700" font-family="monospace" fill="#d6a85d">
+              current ->
+            </text>
+            <text id="symlink-target-text" transform="matrix(1 0.5 -1 0.5 425 243)" 
+                  font-size="6" font-family="monospace" fill="#f3f1e7">
+              releases/202610061800
+            </text>
+          </g>
+
+          <!-- ========================================== -->
+          <!-- 8. DOCKER ACCESSORIES SIDECARS (Right)     -->
+          <!-- ========================================== -->
+          <!-- PostgreSQL 16 (3D Database Platters) -->
+          <g id="accessory-postgres" transform="translate(480, 290)">
+            <!-- 3D Database Cylinders -->
+            <!-- Cylinder 1 (Base platter) -->
+            <path d="M 10 25 L 10 32 A 30 15 0 0 0 70 32 L 70 25 Z" fill="#1a1c24" stroke="#4c5064" />
+            <ellipse cx="40" cy="25" rx="30" ry="10" fill="#262935" stroke="#4c5064" />
+            <!-- Cylinder 2 (Top platter) -->
+            <path d="M 10 12 L 10 19 A 30 15 0 0 0 70 19 L 70 12 Z" fill="#1a1c24" stroke="#4c5064" />
+            <ellipse cx="40" cy="12" rx="30" ry="10" fill="#303544" stroke="#606680" />
+
+            <!-- PG Label -->
+            <text x="22" y="14" font-size="6.5" font-weight="700" font-family="monospace" fill="#c084fc">POSTGRES:16</text>
+            <text x="24" y="27" font-size="5" font-family="monospace" fill="#807c70">:5432 · pgdata</text>
+            <circle cx="60" cy="12" r="1.8" fill="#c084fc" class="animate-breathe" />
+          </g>
+
+          <!-- Redis 7 (Cache Block) -->
+          <g id="accessory-redis" transform="translate(580, 240)">
+            <!-- 3D Isometric Cache Cube -->
+            <path d="M 0 16 L 35 33 L 35 24 L 0 7 Z" fill="#211718" stroke="#503336" />
+            <path d="M 35 33 L 60 21 L 60 12 L 35 24 Z" fill="#171011" stroke="#3e2729" />
+            <path d="M 25 3 L 60 21 L 35 33 L 0 16 Z" fill="#2e1f21" stroke="#ef4444" />
+            <text transform="matrix(1 0.5 -1 0.5 15 14)" 
+                  font-size="6.5" font-weight="700" font-family="monospace" fill="#f87171">REDIS:7</text>
+            <text transform="matrix(1 0.5 -1 0.5 8 19)" 
+                  font-size="4.5" font-family="monospace" fill="#807c70">:6379 cache</text>
+            <circle cx="35" cy="14" r="1.5" fill="#ef4444" class="animate-flicker" />
+          </g>
+
+          <!-- ========================================== -->
+          <!-- 9. SHARED STORAGE & RESTIC/S3 BACKUPS (Left) -->
+          <!-- ========================================== -->
+          <g id="shared-storage">
+            <!-- Box: x=40, y=180, w=100, d=45, h=14 -->
+            <path d="M 185 272 L 285 322 L 285 308 L 185 258 Z" fill="#141610" stroke="#2c3022" />
+            <path d="M 285 322 L 330 299 L 330 285 L 285 308 Z" fill="#0d0e0a" stroke="#23261a" />
+            <path d="M 230 249 L 330 299 L 285 322 L 185 272 Z" fill="#1a1c14" stroke="#393e2b" />
+
+            <text transform="matrix(1 0.5 -1 0.5 220 270)" 
+                  font-size="9" font-weight="700" font-family="monospace" fill="#f3f1e7">
+              SHARED / WAL
+            </text>
+            <text transform="matrix(1 0.5 -1 0.5 210 276)" 
+                  font-size="6" font-family="monospace" fill="#807c70">
+              shared/.env · db.sqlite3
+            </text>
+
+            <!-- Restic Cloud Backup Egress Badge -->
+            <g transform="matrix(1 0.5 -1 0.5 290 300)">
+              <rect x="0" y="0" width="26" height="7" rx="1.5" fill="#2d3024" stroke="#d6a85d" />
+              <text x="3" y="5.2" font-size="4.5" font-family="monospace" fill="#d6a85d">RESTIC S3</text>
+            </g>
+          </g>
+        </svg>
+      </div>
+
+      <!-- Live Terminal & Interactive Controls -->
+      <div class="dashboard-lower">
+        <div class="terminal-panel" id="terminal">
+          <div class="terminal-title">
+            <span>Audit Trail & Process Log</span>
+            <span>shipnode-agent :: session-48</span>
+          </div>
+          <div id="log-container">
+            <div class="log-line">
+              <span class="prompt">$</span>
+              <span class="cmd">shipnode status --app api</span>
+              <span class="time">18:32:04</span>
+            </div>
+            <div class="log-line">
+              <span class="tag">status</span>
+              <span>Cluster active on vps-ams-04 (Ubuntu 24.04)</span>
+            </div>
+            <div class="log-line">
+              <span class="tag">router</span>
+              <span class="blue">Caddy upstream -> 127.0.0.1:3000 (HTTPS healthy)</span>
+            </div>
+            <div class="log-line">
+              <span class="tag">symlink</span>
+              <span>current -> releases/202610061800 [BLUE]</span>
+            </div>
+            <div class="log-line">
+              <span class="tag">sidecars</span>
+              <span>postgres:16 (5432:5432), redis:7 (6379:6379) healthy</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="control-panel">
+          <button class="action-btn primary" id="btn-deploy" onclick="runDeploySequence()">
+            <span>Trigger Blue-Green Deploy</span>
+            <span>↵</span>
+          </button>
+          <button class="action-btn" id="btn-rollback" onclick="runRollbackSequence()">
+            <span>Instant Rollback</span>
+            <span>⎌</span>
+          </button>
+          <button class="action-btn" onclick="simulateTrafficSpike()">
+            <span>Simulate Traffic Pulse</span>
+            <span>⚡</span>
+          </button>
+          <button class="action-btn" onclick="toggleSidecars()">
+            <span>Toggle Docker Sidecars</span>
+            <span>⛁</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let activeRelease = 'blue'; // 'blue' or 'green'
+    let isDeploying = false;
+    let sidecarsVisible = true;
+
+    function appendLog(tag, message, isOk = false, isBlue = false) {
+      const container = document.getElementById('log-container');
+      const line = document.createElement('div');
+      line.className = 'log-line';
+      const now = new Date().toTimeString().split(' ')[0];
+      line.innerHTML = `
+        <span class="tag">${tag}</span>
+        <span class="${isOk ? 'ok' : isBlue ? 'blue' : ''}">${message}</span>
+        <span class="time">${now}</span>
+      `;
+      container.appendChild(line);
+      const term = document.getElementById('terminal');
+      term.scrollTop = term.scrollHeight;
+    }
+
+    function runDeploySequence() {
+      if (isDeploying) return;
+      isDeploying = true;
+      const btn = document.getElementById('btn-deploy');
+      btn.disabled = true;
+      btn.innerText = 'Deploying...';
+
+      const nextRelease = activeRelease === 'blue' ? 'green' : 'blue';
+      const targetPort = nextRelease === 'green' ? '13000' : '3000';
+      const targetTs = nextRelease === 'green' ? '202610061945' : '202610062002';
+
+      appendLog('$', `shipnode deploy --app api`);
+      appendLog('rsync', `syncing workspace -> releases/${targetTs}...`);
+
+      // 1. SSH packet burst
+      const sshPulse = document.getElementById('pulse-ssh');
+      sshPulse.classList.add('animate-packet-fast');
+
+      setTimeout(() => {
+        appendLog('build', `pnpm install && pnpm build: completed in 1.2s`, true);
+        appendLog('preDeploy', `pnpm db:apply -> schema migrations synchronized with Postgres:16`);
+        
+        // Boot target pod
+        const targetPod = document.getElementById(`pod-${nextRelease}`);
+        targetPod.style.opacity = '0.9';
+        const targetText = document.getElementById(`${nextRelease}-status-text`);
+        if (targetText) targetText.textContent = `PORT ${targetPort} · HEALTH CHECKING`;
+
+        setTimeout(() => {
+          appendLog('health', `GET http://127.0.0.1:${targetPort}/health -> 200 OK (14ms)`, true);
+
+          setTimeout(() => {
+            // ATOMIC SWITCH
+            appendLog('symlink', `atomic update: current -> releases/${targetTs}`, true);
+            appendLog('caddy', `zero-downtime reload: traffic flipped to :${targetPort}`, false, true);
+
+            // Flip visual elements
+            flipActiveRelease(nextRelease, targetPort, targetTs);
+
+            sshPulse.classList.remove('animate-packet-fast');
+            btn.disabled = false;
+            btn.innerText = 'Trigger Blue-Green Deploy';
+            isDeploying = false;
+          }, 600);
+        }, 800);
+      }, 700);
+    }
+
+    function runRollbackSequence() {
+      if (isDeploying) return;
+      const targetRelease = activeRelease === 'blue' ? 'green' : 'blue';
+      const targetPort = targetRelease === 'green' ? '13000' : '3000';
+      const targetTs = targetRelease === 'green' ? '202610061945' : '202610061800';
+
+      appendLog('$', `shipnode rollback --app api --steps 1`);
+      appendLog('symlink', `reverting current -> releases/${targetTs} [${targetRelease.toUpperCase()}]`);
+      appendLog('caddy', `instant upstream rollback: :${targetPort} active (<10ms)`, true);
+
+      flipActiveRelease(targetRelease, targetPort, targetTs);
+    }
+
+    function flipActiveRelease(newRel, port, ts) {
+      activeRelease = newRel;
+      const isGreen = newRel === 'green';
+
+      // Pod stylings
+      const bluePod = document.getElementById('pod-blue');
+      const greenPod = document.getElementById('pod-green');
+      const blueTop = document.getElementById('blue-top-face');
+      const greenTop = document.getElementById('green-top-face');
+      const blueLed = document.getElementById('blue-led');
+      const greenLed = document.getElementById('green-led');
+      const pulseBlue = document.getElementById('pulse-traffic-blue');
+      const pulseGreen = document.getElementById('pulse-traffic-green');
+      const arrow = document.getElementById('symlink-arrow');
+      const targetText = document.getElementById('symlink-target-text');
+
+      if (isGreen) {
+        // Green is LIVE
+        bluePod.style.opacity = '0.55';
+        greenPod.style.opacity = '1';
+        blueTop.setAttribute('stroke', '#3a3e2e');
+        blueTop.setAttribute('stroke-width', '1');
+        blueTop.setAttribute('stroke-dasharray', '3 3');
+        greenTop.setAttribute('stroke', '#4ade80');
+        greenTop.setAttribute('stroke-width', '1.5');
+        greenTop.removeAttribute('stroke-dasharray');
+
+        blueLed.setAttribute('fill', '#807c70');
+        blueLed.classList.remove('animate-breathe');
+        greenLed.setAttribute('fill', '#10b981');
+        greenLed.classList.add('animate-breathe');
+
+        pulseBlue.style.display = 'none';
+        pulseGreen.style.display = 'block';
+
+        // Point arrow to green
+        arrow.setAttribute('d', 'M 485 224 L 460 236');
+        targetText.textContent = `releases/${ts}`;
+
+        document.getElementById('green-status-badge').classList.add('active');
+        document.getElementById('green-status-badge').innerHTML = `<span class="led animate-breathe" style="color:var(--success)"></span> GREEN: LIVE (:13000)`;
+      } else {
+        // Blue is LIVE
+        bluePod.style.opacity = '1';
+        greenPod.style.opacity = '0.55';
+        greenTop.setAttribute('stroke', '#3a3e2e');
+        greenTop.setAttribute('stroke-width', '1');
+        greenTop.setAttribute('stroke-dasharray', '3 3');
+        blueTop.setAttribute('stroke', '#4ade80');
+        blueTop.setAttribute('stroke-width', '1.5');
+        blueTop.removeAttribute('stroke-dasharray');
+
+        greenLed.setAttribute('fill', '#807c70');
+        greenLed.classList.remove('animate-breathe');
+        blueLed.setAttribute('fill', '#10b981');
+        blueLed.classList.add('animate-breathe');
+
+        pulseGreen.style.display = 'none';
+        pulseBlue.style.display = 'block';
+
+        // Point arrow to blue
+        arrow.setAttribute('d', 'M 485 218 L 505 195');
+        targetText.textContent = `releases/${ts}`;
+
+        document.getElementById('green-status-badge').classList.remove('active');
+        document.getElementById('green-status-badge').innerHTML = `<span class="led" style="color:var(--text-muted)"></span> GREEN: IDLE (:13000)`;
+      }
+    }
+
+    function simulateTrafficSpike() {
+      appendLog('telemetry', `simulating traffic surge (+400 req/s)`);
+      const activePulse = activeRelease === 'blue' 
+        ? document.getElementById('pulse-traffic-blue') 
+        : document.getElementById('pulse-traffic-green');
+
+      activePulse.classList.add('animate-packet-fast');
+      setTimeout(() => {
+        activePulse.classList.remove('animate-packet-fast');
+        appendLog('caddy', `traffic absorbed cleanly by PM2 cluster`, true);
+      }, 1600);
+    }
+
+    function toggleSidecars() {
+      sidecarsVisible = !sidecarsVisible;
+      document.getElementById('accessory-postgres').style.display = sidecarsVisible ? 'block' : 'none';
+      document.getElementById('accessory-redis').style.display = sidecarsVisible ? 'block' : 'none';
+      document.getElementById('wire-db').style.display = sidecarsVisible ? 'block' : 'none';
+      appendLog('accessories', `Docker sidecars ${sidecarsVisible ? 'enabled' : 'hidden'}`);
+    }
+  </script>
+</body>
+</html>
