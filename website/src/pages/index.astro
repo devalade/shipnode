@@ -40,7 +40,7 @@ const steps = [
           <InstallCommand label="Install" command="npm install -g @devalade/shipnode" />
           <InstallCommand label="Deploy" command="shipnode up 203.0.113.10" />
         </div>
-        <a class="action" href="/docs/quick-start/">Deploy your first app <span>→</span></a>
+        <a class="action forward" href="/docs/quick-start/">Deploy your first app</a>
       </section>
       <Fleet />
       <section id="features">
@@ -74,7 +74,7 @@ const steps = [
           <h3>From your project directory</h3>
           <p>Install the CLI above and have a fresh Ubuntu or Debian VPS ready with root SSH key access. Replace the example IP with your own. For more control, split <code>shipnode up</code> into these steps.</p>
           {steps.map(([command, detail]) => <div class="step"><code>{command}</code>{detail}</div>)}
-          <a href="/docs/quick-start/">Read the quick start →</a>
+          <a class="forward" href="/docs/quick-start/">Read the quick start</a>
         </article>
       </section>
     </main>

@@ -81,7 +81,20 @@ header.header { border-bottom:1px solid var(--line) }
 .sl-markdown-content h3 { font-size:18px }
 .sl-markdown-content :not(pre) > code { font-size:.85em; border:1px solid var(--line); border-radius:5px; padding:2px 6px }
 .sl-markdown-content a { text-underline-offset:3px; text-decoration-color:color-mix(in srgb,currentColor 40%,transparent) }
-.sl-markdown-content a[href^="https://"]::after { content:" ↗"; font-size:.85em }
+.sl-markdown-content a[href^="https://"]::after,
+.pagination-links a::before {
+  content:"";
+  display:inline-block;
+  width:1.1em;
+  height:1.1em;
+  flex-shrink:0;
+  background:currentColor;
+  mask:url("/arrow.svg") center / contain no-repeat;
+}
+.sl-markdown-content a[href^="https://"]::after { width:.9em; height:.9em; margin-left:.15em; vertical-align:-.1em; transform:rotate(-45deg) }
+.pagination-links a[rel="prev"]::before { transform:rotate(180deg) }
+.pagination-links a > svg { display:none }
+.feedback > a:not(.vote) svg,.page-actions summary svg { display:inline-block; vertical-align:-.15em; margin-right:6px }
 .sl-markdown-content > p + p { margin-top:1.5rem }
 .sl-markdown-content table { font-size:14px }
 .sl-markdown-content .starlight-aside { border-radius:6px; border-inline-start-width:3px }
