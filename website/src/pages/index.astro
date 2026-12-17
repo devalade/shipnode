@@ -1,7 +1,7 @@
 ---
 import Layout from "../layouts/Layout.astro";
 import InstallCommand from "../components/InstallCommand.astro";
-import ReleasePreview from "../components/ReleasePreview.astro";
+import Starter from "../components/Starter.astro";
 import "../styles/landing.css";
 
 const github = "https://github.com/devalade/shipnode";
@@ -61,9 +61,9 @@ const steps = [
           </article>
         </div>
       </section>
-      <ReleasePreview />
-      <section id="get-started">
-        <h2>Get started step by step</h2>
+      <Starter />
+      <section>
+        <h2>Deploy step by step</h2>
         <article>
           <h3>From your project directory</h3>
           <p>Install the CLI above and have a fresh Ubuntu or Debian VPS ready with root SSH key access. Replace the example IP with your own. For more control, split <code>shipnode up</code> into these steps.</p>
