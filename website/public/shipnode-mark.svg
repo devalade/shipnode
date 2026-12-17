@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40" fill="none">
+  <path d="M4 5.5L20 1L36 5.5L20 10Z" fill="#ff731e"/>
+  <path d="M4 5.5L20 10V12.8L4 8.3Z" fill="#d9580f"/>
+  <path d="M36 5.5L20 10V12.8L36 8.3Z" fill="#bc4000"/>
+  <circle cx="30" cy="8.59" r="1.05" fill="#181a13"/>
+  <path d="M4 18.6L20 14.1L36 18.6L20 23.1Z" fill="#ff731e"/>
+  <path d="M4 18.6L20 23.1V25.9L4 21.4Z" fill="#d9580f"/>
+  <path d="M36 18.6L20 23.1V25.9L36 21.4Z" fill="#bc4000"/>
+  <circle cx="30" cy="21.69" r="1.05" fill="#181a13"/>
+  <path d="M4 31.7L20 27.2L36 31.7L20 36.2Z" fill="#ff731e"/>
+  <path d="M4 31.7L20 36.2V39L4 34.5Z" fill="#d9580f"/>
+  <path d="M36 31.7L20 36.2V39L36 34.5Z" fill="#bc4000"/>
+  <circle cx="30" cy="34.79" r="1.05" fill="#181a13"/>
+</svg>

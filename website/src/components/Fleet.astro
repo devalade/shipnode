@@ -1,0 +1,208 @@
+---
+const replicas = [
+  { id: "api-01", y: 104, path: "M112 228 360 104" },
+  { id: "api-02", y: 352, path: "M112 228 360 352" },
+];
+---
+<section id="fleet" data-paused>
+  <h2>Fleet demo</h2>
+  <div class="board">
+    <div class="copy">
+      <h3>One deploy. <br/>Multiple servers.</h3>
+      <p>Run your API on two servers and PostgreSQL on a third. ShipNode checks each new replica before switching traffic, so the other keeps serving.</p>
+      <div class="run">
+        <code>shipnode deploy</code>
+        <button type="button" aria-label="Play deployment demo">Play</button>
+      </div>
+      <div class="progress" aria-hidden="true">
+        {Array.from({length: 6}, () => <i></i>)}
+      </div>
+      <output aria-live="off">Ready to deploy v2</output>
+      <a href="/docs/configuration/#multiple-servers-and-accessories">Configure multiple servers →</a>
+    </div>
+    <svg class="map" viewBox="0 0 720 436" role="img" aria-label="The ShipNode CLI updates api-01 and then api-02 over SSH. Both use the same PostgreSQL server.">
+      <defs>
+        <pattern id="iso-grid" width="64" height="32" patternUnits="userSpaceOnUse" x="8" y="8">
+          <path d="M0 0 64 32M0 32 64 0" stroke="#e8e8e8" fill="none"/>
+        </pattern>
+        <g id="rack" stroke="#282828" stroke-width="1.6" stroke-linejoin="round">
+          <path d="M-64 0 0 32 64 0v22L0 54l-64-32Z" fill="white"/>
+          <path d="M0 32 64 0v22L0 54Z" fill="currentColor"/>
+          <path d="M-64 0 0-32 64 0 0 32Z" fill="#fff"/>
+          <path d="M-53 15l29 14m-29-10 29 14" stroke-width="2.5"/>
+          <circle cx="-12" cy="37" r="3.4" fill="#62e795"/>
+          {Array.from({length:9},(_,i) => <path d={`M${11+i*5} ${32-i*2.5}v11`} />)}
+        </g>
+      </defs>
+      <path fill="url(#iso-grid)" d="M0 0h720v436H0z"/>
+      {replicas.map(({y,path}) => (
+        <g fill="none" stroke-linecap="round">
+          <path d={path} stroke="#fff" stroke-width="9"/>
+          <path d={path} stroke="#454545" stroke-width="2" stroke-dasharray="5 6"/>
+          <path d={`M360 ${y} 608 228`} stroke="#589de8" stroke-width="3"/>
+          <path d={`M360 ${y} 608 228`} class="data" stroke="#0c579e" stroke-width="6" stroke-dasharray="6 272"/>
+        </g>
+      ))}
+      <g transform="translate(112 228)" stroke="#252525" stroke-width="2" stroke-linejoin="round">
+        <path d="M-77 7 0-31 77 7 0 46Z" stroke="none" fill="#0001"/>
+        <path d="M-70 0 0-35 70 0v8L0 43-70 8Z" fill="#c6c6c6"/>
+        <path d="M-70 0 0-35 70 0 0 35Z" fill="white"/>
+        <path d="M-70 0V-82L0-47V35Z" fill="#242424"/>
+        <path d="M-70-82l7-4L7-51v82l-7 4v-82Z" fill="#ff7839"/>
+        <path d="M-53-48l12 16-12 5m18 10 18 9" fill="none" stroke="#fff" stroke-width="5"/>
+        <path d="M13-28 49-10M13-18 49 0M13-8 39 5" stroke-width="4"/>
+      </g>
+      <text x="112" y="302">ShipNode CLI</text>
+      <g transform="translate(608 215)" stroke="#292929" stroke-width="1.7">
+        <ellipse cy="31" rx="66" ry="29" fill="#0001" stroke="none"/>
+        {[0,-28,-56].map(y => <g transform={`translate(0 ${y})`}>
+          <path d="M-56 0v25a56 25 0 0 0 112 0V0" fill="#8dcaff"/>
+          <path d="M-43 16v22m7-18v23" stroke="#e6f6ff" stroke-width="4"/>
+          <ellipse rx="56" ry="25" fill="#e1f2ff"/>
+          <circle cx="34" cy="31" r="3" fill="#244c88"/>
+        </g>)}
+        <ellipse cy="-56" rx="36" ry="15" fill="#b4deff"/>
+      </g>
+      <text x="608" y="302">PostgreSQL</text>
+      {replicas.map(({id,y,path}) => (
+        <g class="replica">
+          <path class="packet" d={path} pathLength="100" stroke="#ff5b16" stroke-width="9" stroke-linecap="round" stroke-dasharray="3 110"/>
+          <g transform={`translate(360 ${y})`}>
+            <path d="M-80 0 0-40 80 0 0 40Z" fill="#0001"/>
+            <use href="#rack" y="-32"/>
+            <use class="release" href="#rack" y="-58"/>
+            <text class="version" transform="matrix(1 .5 -1 .5 0 -53)">v1</text>
+            <text y="59">{id}</text>
+          </g>
+        </g>
+      ))}
+    </svg>
+  </div>
+</section>
+
+<script>
+  const fleet = document.querySelector<HTMLElement>('#fleet');
+  const control = fleet?.querySelector('button');
+  const statusLine = fleet?.querySelector('output');
+  if (fleet && control && statusLine) {
+    const steps = [
+      'Sending v2 to api-01',
+      'Checking api-01 · GET /health',
+      'api-01 healthy · v2 live',
+      'Sending v2 to api-02',
+      'Checking api-02 · GET /health',
+      'Both replicas healthy · v2 live',
+    ];
+    const replicas = fleet.querySelectorAll('.replica');
+    const bars = fleet.querySelectorAll('i');
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let step = -1;
+    let timer: number | undefined;
+    let touched = false;
+
+    const pause = () => {
+      window.clearTimeout(timer);
+      fleet.toggleAttribute('data-paused', true);
+      control.textContent = step === steps.length - 1 ? 'Replay' : step < 0 ? 'Play' : 'Resume';
+      control.setAttribute('aria-label', control.textContent + ' deployment demo');
+    };
+
+    const advance = () => {
+      step = (step + 1) % steps.length;
+      statusLine.textContent = steps[step] ?? '';
+      bars.forEach((bar, index) => bar.classList.toggle('done', index <= step));
+      replicas.forEach((replica, index) => {
+        const phase = step - index * 3;
+        replica.classList.toggle('sending', phase === 0);
+        replica.classList.toggle('checking', phase === 1);
+        replica.classList.toggle('live', phase >= 2);
+        const version = replica.querySelector('.version');
+        if (version) {
+          version.textContent = phase >= 2 ? 'v2' : 'v1';
+        }
+      });
+      if (step === steps.length - 1) {
+        pause();
+      } else {
+        timer = window.setTimeout(advance, 1800);
+      }
+    };
+
+    const play = () => {
+      fleet.removeAttribute('data-paused');
+      control.textContent = 'Pause';
+      control.setAttribute('aria-label', 'Pause deployment demo');
+      if (step < 0 || step === steps.length - 1) {
+        advance();
+      } else {
+        timer = window.setTimeout(advance, 1800);
+      }
+    };
+
+    control.addEventListener('click', () => {
+      touched = true;
+      if (fleet.hasAttribute('data-paused')) { play(); } else { pause(); }
+    });
+    motion.addEventListener('change', () => {
+      if (motion.matches) { pause(); }
+    });
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) {
+        observer.disconnect();
+        if (!motion.matches && !touched) { play(); }
+      }
+    }, { threshold: 0.75 });
+    observer.observe(fleet);
+  }
+</script>
+
+<style>
+  #fleet { scroll-margin-top:32px; }
+  .board { display:grid; grid-template-columns: 2fr 3fr; align-items:center; background:var(--paper); border:1px solid var(--line); }
+  .copy { padding:clamp(24px,3vw,48px); }
+  #fleet .copy h3 { font-size:clamp(30px,3vw,44px); line-height:1.06; letter-spacing:-.055em; margin-bottom:16px; }
+  .copy p { max-width:39ch; }
+  .copy a { display:inline-block; margin-top:26px; color:#ad400c; font-size:15px; }
+  .copy a:hover { text-decoration:underline; text-underline-offset:4px; }
+  .map { width:100%; height:auto; border-left:1px solid var(--line); }
+  .map text { font:500 18px var(--font-mono); fill:#222; text-anchor:middle; paint-order:stroke; stroke:var(--paper); stroke-width:6; }
+  .map .version { font-size:23px; font-weight:700; stroke:none; }
+  .run { display:flex; align-items:center; justify-content:space-between; margin:24px 0 12px; gap:8px; }
+  .run code { font-size:14px; }
+  .run code::before { content:"$ "; color:var(--orange); }
+  button { border:1px solid #ccc; border-radius:6px; font:13px var(--font-mono); cursor:pointer; background:white; color:#252525; min-width:78px; min-height:36px; }
+  button:hover { border-color:var(--orange); }
+  .progress { display:flex; gap:4px; }
+  i { height:3px; background:#e5e5e5; flex:1; }
+  .done { background:var(--orange); }
+  output { display:block; font:13px/1.5 var(--font-mono); margin-top:12px; color:#565656; }
+  .replica { color:#dadada; }
+  .packet { display:none; }
+  .sending .packet { display:block; stroke-dashoffset:-42; }
+  .checking .release { color:#ffbc80; }
+  .live { color:#ff7839; }
+  @media(prefers-reduced-motion:no-preference) {
+    .sending .packet { animation:send .9s linear infinite; }
+    .checking .release { animation:lift .9s ease-in-out infinite; }
+    .data { animation:flow 2.4s linear infinite; }
+    #fleet[data-paused] :is(.packet,.data,.release) { animation-play-state:paused; }
+  }
+  @keyframes send { from { stroke-dashoffset:-16; } to { stroke-dashoffset:-80; } }
+  @keyframes flow { to { stroke-dashoffset:-278; } }
+  @keyframes lift { 50% { transform:translateY(-10px); } }
+  @media(max-width:850px){
+    .board { grid-template-columns:1fr; }
+    .copy { display:contents; }
+    .copy h3,.copy p,.run,.progress,output,.copy a { margin-inline:20px; }
+    #fleet .copy h3 { margin-top:24px; font-size:clamp(23px,6vw,30px); }
+    .copy h3 br { display:none; }
+    .copy p { max-width:none; }
+    .map { order:1; border:0; margin-top:16px; }
+    .map text { font-size:23px; }
+    .map .version { font-size:30px; }
+    .run,.progress,output,.copy a { order:2; }
+    .run { margin-top:12px; }
+    .run code,output { font-size:12px; }
+    .copy a { margin-block:16px 24px; }
+  }
+</style>
