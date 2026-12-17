@@ -1,21 +1,31 @@
 ---
 title: ShipNode
-description: Deploy Node.js apps to a single VPS — zero-downtime releases, PM2, Caddy, SSH, no Docker.
+description: Run Node.js apps or Cloudflare Workers on your servers with PM2, wattpm or OpenOrange.
 ---
 
-ShipNode is a CLI that deploys Node.js apps to a single VPS over SSH. No Docker, no Kubernetes, no platform lock-in.
+ShipNode deploys applications over SSH to one or more Ubuntu or Debian servers. Define your apps, hosts and services in `shipnode.config.ts`.
+
+## Choose a runtime
+
+| Workload | Runtime | How it runs |
+| --- | --- | --- |
+| Node.js API, queue consumer or scheduled job | [PM2](/docs/pm2/) (default) | PM2 supervises Node.js processes. |
+| Node.js server using multiple CPU cores | [wattpm](/docs/watt/) | Worker threads share one port under systemd. |
+| Cloudflare Worker moving to your own VPS | [OpenOrange](/docs/orange/) | PM2 runs the Worker on Node.js. A local Rivet engine stores Durable Objects, D1 and KV. |
+
+PM2 and wattpm can run without Docker. OpenOrange requires Docker for Rivet. For a [static frontend](/docs/configuration/#static-frontend), Caddy serves the built files directly.
 
 ## What it does
 
 - **Zero-downtime releases.** Timestamped directories + atomic `current` symlink flip.
-- **Process supervision.** PM2 reloads with `--update-env`, supervises workers.
+- **Process supervision.** PM2 or systemd keeps processes running.
 - **HTTPS edge.** Caddy reverse proxy with automatic certificates.
 - **Health checks + rollback.** Verifies the new release; reverts if it fails.
 - **One config file.** A typed `shipnode.config.ts` per project.
 
 ## Who it's for
 
-You have a VPS (Ubuntu or Debian), a Node.js app, and you want a real deploy workflow without rebuilding a platform from shell history.
+You have a VPS (Ubuntu or Debian), a Node.js app or a compatible Cloudflare Worker, and you want a real deploy workflow without rebuilding a platform from shell history.
 
 ## Next steps
 

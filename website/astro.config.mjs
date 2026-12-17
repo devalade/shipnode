@@ -9,7 +9,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'ShipNode',
-      description: 'Deploy Node.js apps to a single VPS — zero-downtime, PM2, Caddy, SSH.',
+      description: 'Deploy Node.js apps and Cloudflare Workers to your own servers with PM2, wattpm or OpenOrange.',
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/devalade/shipnode' },
       ],
@@ -38,7 +38,14 @@ export default defineConfig({
             { label: 'shipnode.config.ts', slug: 'docs/configuration' },
             { label: 'Multi-environment', slug: 'docs/environments' },
             { label: 'Workers', slug: 'docs/workers' },
-            { label: 'wattpm runtime', slug: 'docs/watt' },
+          ],
+        },
+        {
+          label: 'Runtimes',
+          items: [
+            { label: 'PM2', slug: 'docs/pm2' },
+            { label: 'wattpm', slug: 'docs/watt' },
+            { label: 'OpenOrange', slug: 'docs/orange' },
           ],
         },
         {
