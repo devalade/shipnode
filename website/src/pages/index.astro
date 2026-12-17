@@ -2,6 +2,7 @@
 import Layout from "../layouts/Layout.astro";
 import InstallCommand from "../components/InstallCommand.astro";
 import Fleet from "../components/Fleet.astro";
+import Frameworks from "../components/Frameworks.astro";
 import Runtimes from "../components/Runtimes.astro";
 import Starter from "../components/Starter.astro";
 import "../styles/landing.css";
@@ -42,6 +43,7 @@ const steps = [
         </div>
         <a class="action forward" href="/docs/quick-start/">Deploy your first app</a>
       </section>
+      <Frameworks />
       <Fleet />
       <section id="features">
         <h2>What happens when you deploy</h2>
