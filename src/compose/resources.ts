@@ -1,6 +1,6 @@
 import type { HookFn } from '../shared/types.js';
 
-export const RESOURCE_BRAND: unique symbol = Symbol('shipnode.resource');
+export const RESOURCE_BRAND: unique symbol = Symbol.for('shipnode.resource');
 
 export type ResourceKind = 'server' | 'fleet' | 'app' | 'accessory';
 export type AppKind = 'backend' | 'frontend' | 'worker';

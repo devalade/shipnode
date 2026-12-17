@@ -19,6 +19,8 @@ import type {
   OrangeConfig,
 } from '../shared/types.js';
 import { assembleConfig } from './assembly.js';
+import { composition, type Composition, type CompositionOptions } from '../compose/compile.js';
+import type { ResourceInput } from '../compose/graph.js';
 
 type BuilderState = {
   ssh?: SshConfig;
@@ -580,6 +582,14 @@ export function app(): ShipnodeAppBuilder {
   return new ShipnodeAppBuilder();
 }
 
-export function defineConfig(builder: ShipnodeBuilder): ShipnodeBuilder {
-  return builder;
+export function defineConfig(builder: ShipnodeBuilder): ShipnodeBuilder;
+export function defineConfig(resources: ResourceInput, options?: CompositionOptions): Composition;
+export function defineConfig(
+  input: ShipnodeBuilder | ResourceInput,
+  options?: CompositionOptions,
+): ShipnodeBuilder | Composition {
+  if (input instanceof ShipnodeBuilder) {
+    return input;
+  }
+  return composition(input, options);
 }

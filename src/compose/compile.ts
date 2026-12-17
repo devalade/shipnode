@@ -11,10 +11,15 @@ import type {
   SshConfig,
 } from '../shared/types.js';
 import { CompositionInvalid, describeCompositionIssues, type CompositionIssue } from './errors.js';
-import { buildGraph, type ResourceInput } from './graph.js';
-import type { AccessoryResource, AppResource, ServerResource } from './resources.js';
+import { analyzeGraph, type ResourceInput } from './graph.js';
+import {
+  isResource,
+  type AccessoryResource,
+  type AppResource,
+  type ServerResource,
+} from './resources.js';
 
-export const COMPOSITION_BRAND: unique symbol = Symbol('shipnode.composition');
+export const COMPOSITION_BRAND: unique symbol = Symbol.for('shipnode.composition');
 
 export interface CompositionOptions {
   readonly remotePath?: string;
@@ -56,8 +61,14 @@ function resolveAppOn(
     });
     return undefined;
   }
+  if (!isResource(target)) {
+    return undefined;
+  }
   if (target.kind === 'server') {
     return target.name;
+  }
+  if (target.kind !== 'fleet') {
+    return undefined;
   }
   const members = target.definition.servers;
   if (members.length === 0) {
@@ -89,6 +100,9 @@ function resolveAccessoryOn(
       message: 'does not say where it runs',
       hint: 'call .on(server)',
     });
+    return undefined;
+  }
+  if (!isResource(target) || target.kind !== 'server') {
     return undefined;
   }
   return target.name;
@@ -280,8 +294,8 @@ export function compileComposition(
   compositionValue: Composition,
 ): Effect.Effect<ShipnodeConfig, CompositionInvalid> {
   return Effect.gen(function* () {
-    const graph = yield* buildGraph(compositionValue.resources);
-    const issues: CompositionIssue[] = [];
+    const { graph, issues: graphIssues } = analyzeGraph(compositionValue.resources);
+    const issues: CompositionIssue[] = [...graphIssues];
 
     const serverResources = graph.resources.filter(
       (resource): resource is ServerResource => resource.kind === 'server',
@@ -318,7 +332,7 @@ export function compileComposition(
       const on = resolveAppOn(resource, serverResources, issues);
       const dependsOn: string[] = [];
       for (const target of resource.definition.connect) {
-        if (target.kind === 'accessory') {
+        if (isResource(target) && target.kind === 'accessory') {
           dependsOn.push(target.name);
         }
       }

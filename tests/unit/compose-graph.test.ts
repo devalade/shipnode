@@ -320,8 +320,22 @@ describe('composition failure collection', () => {
     ]);
 
     expect(text.split('\n')).toEqual([
-      'app:dup: is defined twice with different settings first difference at "port"',
-      'app:api: cannot connect to server:production connect() takes apps and databases; use .on() for servers',
+      'app:dup: is defined twice with different settings. First difference at "port".',
+      'app:api: cannot connect to server:production. Connect() takes apps and databases; use .on() for servers.',
+    ]);
+  });
+
+  it('formats hints as sentences', () => {
+    const text = describeCompositionIssues([
+      { resource: 'server:a', message: 'has no address', hint: 'call .ssh(host)' },
+      { resource: 'server:b', message: 'has no address', hint: '' },
+      { resource: 'server:c', message: 'has no address', hint: 'already a sentence.' },
+    ]);
+
+    expect(text.split('\n')).toEqual([
+      'server:a: has no address. Call .ssh(host).',
+      'server:b: has no address.',
+      'server:c: has no address. Already a sentence.',
     ]);
   });
 });

@@ -363,11 +363,10 @@ function orderResources(resources: ReadonlyArray<Resource>, edges: ReadonlyArray
   return ordered;
 }
 
-type BuildOutcome =
-  | { readonly ok: true; readonly graph: CompositionGraph }
-  | { readonly ok: false; readonly issues: ReadonlyArray<CompositionIssue> };
-
-function build(input: ResourceInput): BuildOutcome {
+export function analyzeGraph(input: ResourceInput): {
+  readonly graph: CompositionGraph;
+  readonly issues: CompositionIssue[];
+} {
   const issues: CompositionIssue[] = [];
   const resourcesById = new Map<string, Resource>();
   const visited = new Set<Resource>();
@@ -387,7 +386,7 @@ function build(input: ResourceInput): BuildOutcome {
         issues.push({
           resource: resource.id,
           message: 'is defined twice with different settings',
-          hint: `first difference at "${difference}"`,
+          hint: `make both definitions match or rename one; they differ at "${difference}"`,
         });
       }
     }
@@ -423,27 +422,30 @@ function build(input: ResourceInput): BuildOutcome {
 
   const sortedEdges = [...edges.values()].sort(compareEdges);
   const sortedIds = [...resourcesById.keys()].sort(compareStrings);
-  issues.push(...findCycles(sortedEdges, sortedIds));
-  if (issues.length > 0) {
-    return { ok: false, issues };
-  }
-  const resources = orderResources([...resourcesById.values()], sortedEdges);
+  const cycleIssues = findCycles(sortedEdges, sortedIds);
+  issues.push(...cycleIssues);
+  const ordered = sortedIds
+    .map((id) => resourcesById.get(id))
+    .filter((resource): resource is Resource => resource !== undefined);
+  const resources = cycleIssues.length > 0
+    ? ordered
+    : orderResources(ordered, sortedEdges);
   return {
-    ok: true,
     graph: {
       resources,
       edges: sortedEdges,
       byId: (id: string) => resourcesById.get(id),
     },
+    issues,
   };
 }
 
 export function buildGraph(input: ResourceInput): Effect.Effect<CompositionGraph, CompositionInvalid> {
   return Effect.gen(function* () {
-    const outcome = build(input);
-    if (!outcome.ok) {
-      return yield* Effect.fail(new CompositionInvalid({ issues: outcome.issues }));
+    const { graph, issues } = analyzeGraph(input);
+    if (issues.length > 0) {
+      return yield* Effect.fail(new CompositionInvalid({ issues }));
     }
-    return outcome.graph;
+    return graph;
   });
 }

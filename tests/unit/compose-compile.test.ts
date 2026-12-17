@@ -359,9 +359,53 @@ describe('compile checks and schema mapping', () => {
     expect(thrown).toBeInstanceOf(ConfigError);
     const message = (thrown as Error).message;
     expect(message.startsWith('Invalid shipnode composition:\n')).toBe(true);
-    expect(message).toContain('server:broken: has no address call .ssh("203.0.113.10")');
-    expect(message).toContain('accessory:database: needs a password call .password(process.env.DB_PASSWORD)');
-    expect(message).toContain('app:orphan: does not say where it runs call .on(server) or .on(fleet)');
+    expect(message).toContain('server:broken: has no address. Call .ssh("203.0.113.10").');
+    expect(message).toContain(
+      'accessory:database: needs a password. Call .password(process.env.DB_PASSWORD).',
+    );
+    expect(message).toContain(
+      'app:orphan: does not say where it runs. Call .on(server) or .on(fleet).',
+    );
+  });
+
+  it('reports graph and compile issues together in one failure', async () => {
+    const a = server('a').ssh('10.0.0.1');
+    const b = server('b');
+    const db = postgres('database').on(a);
+    const x = backend('x').on(a).connect(db);
+    const y = backend('y').connect(x);
+    const x2 = backend('x').on(a).port(4000);
+    const web = frontend('web').on(fleet('edge')).domain('https://bad.com');
+
+    const issues = await compileIssues(composition([[x, y, x2], web, b]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'app:x',
+        message: 'is defined twice with different settings',
+        hint: 'make both definitions match or rename one; they differ at "connect"',
+      },
+      {
+        resource: 'server:b',
+        message: 'has no address',
+        hint: 'call .ssh("203.0.113.10")',
+      },
+      {
+        resource: 'fleet:edge',
+        message: 'has no servers',
+        hint: 'call .add(server(...))',
+      },
+      {
+        resource: 'app:y',
+        message: 'does not say where it runs',
+        hint: 'call .on(server) or .on(fleet)',
+      },
+      {
+        resource: 'accessory:database',
+        message: 'needs a password',
+        hint: 'call .password(process.env.DB_PASSWORD)',
+      },
+    ]);
   });
 
   it('passes workspace options through', () => {

@@ -76,6 +76,13 @@ program
   .option('--on <server>', 'Target a specific server')
   .action(async (opts) => (await import('./commands/status.js')).cmdStatus(process.cwd(), opts));
 
+program
+  .command('graph')
+  .description('Print resources, placement, edges and deploy order without connecting to servers')
+  .option('--json', 'Print the graph as JSON')
+  .option('--config <path>', 'Use a specific config file')
+  .action(async (opts) => (await import('./commands/graph.js')).cmdGraph(process.cwd(), opts));
+
 // ── Release management ────────────────────────────────────────────
 
 program
