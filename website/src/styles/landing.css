@@ -45,7 +45,10 @@ body:has(.landing) { background: #fcfcfc; color: #242424; }
 }
 .landing .action:hover { background:#de4606 }
 .landing h2:not(.starter-title) { width:fit-content; font:13px/32px var(--font-mono); text-transform:uppercase; letter-spacing:.035em; color:#686868; padding:0 24px }
-.landing .panels { display:grid; grid-template-columns: 1.65fr 1fr }
+#features { --card-gap:clamp(20px,2.5vw,32px); padding-top:32px }
+#features h2 { margin-bottom:16px }
+#features h3 { margin-bottom:12px; line-height:1.25 }
+#features .panels { display:grid; grid-template-columns:1.5fr 1fr; gap:var(--card-gap); margin-bottom:var(--card-gap) }
 .landing article { padding:32px; border:1px solid var(--line); min-width:0 }
 .landing h3 { font-size:21px; font-weight:500; letter-spacing:-.04em; margin-bottom:6px }
 .landing .pipeline,.landing .address { margin-top:32px; font:14px var(--font-mono) }
@@ -65,7 +68,8 @@ body:has(.landing) { background: #fcfcfc; color: #242424; }
   .landing h1 { line-height:1.08; padding:10px 0 }
   .landing .intro { padding-bottom:48px }
   .landing .intro p { font-size:16px }
-  .landing .panels,.landing .step { grid-template-columns:1fr; gap:10px }
+  #features .panels { grid-template-columns:1fr }
+  .landing .step { grid-template-columns:1fr; gap:10px }
   .landing article { padding:20px }
   .landing .pipeline { font-size:12px }
   .landing .address { padding:10px; font-size:12px }
