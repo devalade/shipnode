@@ -10,14 +10,14 @@ const servers = [
   <div class="board">
     <div class="copy">
       <h3>One CLI. <br/>Three servers.</h3>
-      <p>Deploy your API, update background workers and manage PostgreSQL on separate servers, all from one terminal.</p>
+      <p>Check PostgreSQL, then deploy your API and background workers to separate servers from one terminal.</p>
       <div class="run">
-        <code>shipnode deploy --app api</code>
+        <code>shipnode accessory health postgres</code>
       </div>
       <div class="progress" aria-hidden="true">
-        {Array.from({length: 8}, () => <i></i>)}
+        {Array.from({length: 7}, () => <i></i>)}
       </div>
-      <output aria-live="off">Ready to deploy the API</output>
+      <output aria-live="off">Ready to check PostgreSQL</output>
       <a href="/docs/configuration/#multiple-servers-and-accessories">Configure multiple servers →</a>
     </div>
     <svg class="map" viewBox="0 0 720 480" role="img" aria-label="ShipNode connects over SSH to three separate servers for the API, background workers and PostgreSQL.">
@@ -95,14 +95,13 @@ const servers = [
   const command = fleet?.querySelector('code');
   if (fleet && statusLine && command) {
     const steps = [
+      { target: 'db', line: 'shipnode accessory health postgres', message: 'Checking PostgreSQL connections', state: 'Checking' },
+      { target: 'db', line: 'shipnode accessory health postgres', message: 'PostgreSQL is accepting connections', state: 'Healthy' },
       { target: 'api', line: 'shipnode deploy --app api', message: 'Sending v2 to the API server', state: 'Deploying' },
       { target: 'api', line: 'shipnode deploy --app api', message: 'Checking the API · GET /health', state: 'Checking' },
       { target: 'api', line: 'shipnode deploy --app api', message: 'API healthy · v2 live', state: 'v2 live' },
       { target: 'workers', line: 'shipnode deploy --app workers', message: 'Updating the queue workers', state: 'Deploying' },
       { target: 'workers', line: 'shipnode deploy --app workers', message: 'Workers running · v2 live', state: 'v2 live' },
-      { target: 'db', line: 'shipnode accessory restart postgres', message: 'Restarting the PostgreSQL container', state: 'Restarting' },
-      { target: 'db', line: 'shipnode accessory health postgres', message: 'Checking PostgreSQL connections', state: 'Checking' },
-      { target: 'db', line: 'shipnode accessory health postgres', message: 'PostgreSQL is accepting connections', state: 'Healthy' },
     ];
     const servers = fleet.querySelectorAll<SVGGElement>('[data-server]');
     const routes = fleet.querySelectorAll<SVGGElement>('[data-route]');
