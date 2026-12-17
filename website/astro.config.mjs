@@ -14,12 +14,17 @@ export default defineConfig({
         { icon: 'github', label: 'GitHub', href: 'https://github.com/devalade/shipnode' },
       ],
       customCss: ['./src/styles/docs.css'],
+      lastUpdated: true,
       components: {
+        Header: './src/components/docs/Header.astro',
+        Sidebar: './src/components/docs/Sidebar.astro',
+        PageSidebar: './src/components/docs/PageSidebar.astro',
         PageTitle: './src/components/docs/PageTitle.astro',
       },
       sidebar: [
         {
           label: 'Getting started',
+          collapsed: true,
           items: [
             { label: 'Introduction', slug: 'docs' },
             { label: 'Install', slug: 'docs/install' },
@@ -28,6 +33,7 @@ export default defineConfig({
         },
         {
           label: 'Configuration',
+          collapsed: true,
           items: [
             { label: 'shipnode.config.ts', slug: 'docs/configuration' },
             { label: 'Multi-environment', slug: 'docs/environments' },
@@ -37,16 +43,19 @@ export default defineConfig({
         },
         {
           label: 'Commands',
+          collapsed: true,
           items: [{ autogenerate: { directory: 'docs/commands' } }],
         },
         {
           label: 'Recipes',
+          collapsed: true,
           items: [
             { label: 'Hook recipes', slug: 'docs/recipes' },
           ],
         },
         {
           label: 'Operations',
+          collapsed: true,
           items: [
             { label: 'CI/CD', slug: 'docs/ci-cd' },
             { label: 'Load balancer', slug: 'docs/load-balancer' },

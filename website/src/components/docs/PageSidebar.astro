@@ -1,0 +1,21 @@
+---
+import TableOfContents from '@astrojs/starlight/components/TableOfContents.astro';
+const {entry} = Astro.locals.starlightRoute;
+const repo = 'https://github.com/devalade/shipnode';
+const issue = repo + '/issues/new?title=' + encodeURIComponent('Docs feedback — ' + entry.data.title);
+---
+<div class="outline sl-hidden lg:sl-block">
+  <TableOfContents />
+  <div class="feedback">
+    <h3>Was this helpful?</h3>
+    {['Yes', 'No'].map(answer => (
+      <a class="vote" title="Draft feedback on GitHub" href={issue + '&body=' + encodeURIComponent('Was this helpful? ' + answer + '\n\n')}>
+        <svg class:list={{negative: answer === 'No'}} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7 10H3v11h4zm0 0 5-8q3 0 2 7h6q2 0 1 4l-2 8H7"/>
+        </svg>{answer}
+      </a>
+    ))}
+    <a href={repo + '/edit/v3/website/' + entry.filePath}>✎ &nbsp;Edit page</a>
+    <a href={issue}>⚐ &nbsp;Report issue</a>
+  </div>
+</div>
