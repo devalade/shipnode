@@ -1,6 +1,7 @@
 ---
 import Layout from "../layouts/Layout.astro";
 import InstallCommand from "../components/InstallCommand.astro";
+import DeploySteps from "../components/DeploySteps.astro";
 import Fleet from "../components/Fleet.astro";
 import Frameworks from "../components/Frameworks.astro";
 import ReleaseSafety from "../components/ReleaseSafety.astro";
@@ -9,11 +10,6 @@ import Starter from "../components/Starter.astro";
 import "../styles/landing.css";
 
 const github = "https://github.com/devalade/shipnode";
-const steps = [
-  ["shipnode init", "Detect your framework and save the server address in shipnode.config.ts."],
-  ["shipnode setup", "Provision the server for your runtime and create a deploy user with passwordless sudo."],
-  ["shipnode deploy", "Build and check the release. Run this command again each time you ship."],
-];
 ---
 <Layout description="Deploy Node.js apps and compatible Cloudflare Workers to your servers over SSH. Choose PM2, wattpm or OpenOrange with health checks, HTTPS and rollback.">
   <div class="landing">
@@ -48,6 +44,7 @@ const steps = [
       <Fleet />
       <Runtimes />
       <Starter />
+      <DeploySteps />
       <section id="features">
         <h2>What happens when you deploy</h2>
         <div class="panels">
@@ -71,15 +68,6 @@ const steps = [
           </article>
         </div>
         <ReleaseSafety />
-      </section>
-      <section>
-        <h2>Deploy step by step</h2>
-        <article>
-          <h3>From your project directory</h3>
-          <p>Install the CLI above and have a fresh Ubuntu or Debian VPS ready with root SSH key access. Replace the example IP with your own. For more control, split <code>shipnode up</code> into these steps.</p>
-          {steps.map(([command, detail]) => <div class="step"><code>{command}</code>{detail}</div>)}
-          <a class="forward" href="/docs/quick-start/">Read the quick start</a>
-        </article>
       </section>
     </main>
     <footer><a href="https://devalade.me">Built by devalade</a><a href={github}>GitHub</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer>
