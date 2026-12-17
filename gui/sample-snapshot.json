@@ -1,0 +1,258 @@
+{
+  "servers": [
+    {
+      "server": "1.2.3.4",
+      "timestamp": "2026-10-05T12:00:00.000Z",
+      "system": {
+        "load1": 0.42,
+        "load5": 0.35,
+        "load15": 0.3,
+        "cores": 2,
+        "totalMem": 4096,
+        "usedMem": 1830,
+        "totalDisk": 51200,
+        "usedDisk": 18200,
+        "uptime": 864000
+      },
+      "deployLock": null,
+      "apps": [
+        {
+          "app": "api",
+          "appType": "backend",
+          "processes": [
+            {
+              "name": "api",
+              "pm2Name": "api",
+              "pid": 1234,
+              "status": "online",
+              "cpu": 4.2,
+              "memory": 182.5,
+              "uptime": 860000,
+              "restarts": 1,
+              "execMode": "cluster",
+              "instances": 2,
+              "unstableRestarts": 0,
+              "exitCode": null
+            }
+          ],
+          "currentRelease": "/var/www/api/releases/20240102T090000",
+          "releases": [
+            { "timestamp": "20240102T090000", "status": "success", "duration": 42 },
+            { "timestamp": "20240101T120000", "status": "success", "duration": 39 }
+          ],
+          "health": { "status": "ok", "httpCode": 200, "responseMs": 18 }
+        }
+      ]
+    },
+    {
+      "server": "1.2.3.5",
+      "timestamp": "2026-10-05T12:00:00.000Z",
+      "system": {
+        "load1": 0.9,
+        "load5": 0.7,
+        "load15": 0.6,
+        "cores": 2,
+        "totalMem": 4096,
+        "usedMem": 2210,
+        "totalDisk": 51200,
+        "usedDisk": 19000,
+        "uptime": 864000
+      },
+      "deployLock": null,
+      "apps": [
+        {
+          "app": "api",
+          "appType": "backend",
+          "processes": [
+            {
+              "name": "api",
+              "pm2Name": "api",
+              "pid": 2234,
+              "status": "online",
+              "cpu": 5.1,
+              "memory": 190.0,
+              "uptime": 400000,
+              "restarts": 3,
+              "execMode": "cluster",
+              "instances": 2,
+              "unstableRestarts": 0,
+              "exitCode": null
+            }
+          ],
+          "currentRelease": "/var/www/api/releases/20240101T120000",
+          "releases": [
+            { "timestamp": "20240101T120000", "status": "success", "duration": 40 }
+          ],
+          "health": { "status": "fail", "httpCode": 502, "responseMs": 1200 }
+        },
+        {
+          "app": "web",
+          "appType": "frontend",
+          "processes": [],
+          "currentRelease": "/var/www/web/releases/20240102T090000",
+          "releases": [
+            { "timestamp": "20240102T090000", "status": "success", "duration": 25 }
+          ],
+          "caddy": {
+            "serviceActive": true,
+            "total": 1200,
+            "ok2xx": 1190,
+            "err4xx": 8,
+            "err5xx": 2,
+            "recent": []
+          }
+        }
+      ]
+    }
+  ],
+  "fleets": [
+    {
+      "app": "api",
+      "appType": "backend",
+      "replicas": [
+        {
+          "server": "1.2.3.4",
+          "snapshot": {
+            "app": "api",
+            "appType": "backend",
+            "processes": [
+              {
+                "name": "api",
+                "pm2Name": "api",
+                "pid": 1234,
+                "status": "online",
+                "cpu": 4.2,
+                "memory": 182.5,
+                "uptime": 860000,
+                "restarts": 1,
+                "execMode": "cluster",
+                "instances": 2,
+                "unstableRestarts": 0,
+                "exitCode": null
+              }
+            ],
+            "currentRelease": "/var/www/api/releases/20240102T090000",
+            "releases": [
+              { "timestamp": "20240102T090000", "status": "success", "duration": 42 },
+              { "timestamp": "20240101T120000", "status": "success", "duration": 39 }
+            ],
+            "health": { "status": "ok", "httpCode": 200, "responseMs": 18 }
+          },
+          "system": {
+            "load1": 0.42,
+            "load5": 0.35,
+            "load15": 0.3,
+            "cores": 2,
+            "totalMem": 4096,
+            "usedMem": 1830,
+            "totalDisk": 51200,
+            "usedDisk": 18200,
+            "uptime": 864000
+          },
+          "reachable": true
+        },
+        {
+          "server": "1.2.3.5",
+          "snapshot": {
+            "app": "api",
+            "appType": "backend",
+            "processes": [
+              {
+                "name": "api",
+                "pm2Name": "api",
+                "pid": 2234,
+                "status": "online",
+                "cpu": 5.1,
+                "memory": 190.0,
+                "uptime": 400000,
+                "restarts": 3,
+                "execMode": "cluster",
+                "instances": 2,
+                "unstableRestarts": 0,
+                "exitCode": null
+              }
+            ],
+            "currentRelease": "/var/www/api/releases/20240101T120000",
+            "releases": [
+              { "timestamp": "20240101T120000", "status": "success", "duration": 40 }
+            ],
+            "health": { "status": "fail", "httpCode": 502, "responseMs": 1200 }
+          },
+          "system": {
+            "load1": 0.9,
+            "load5": 0.7,
+            "load15": 0.6,
+            "cores": 2,
+            "totalMem": 4096,
+            "usedMem": 2210,
+            "totalDisk": 51200,
+            "usedDisk": 19000,
+            "uptime": 864000
+          },
+          "reachable": true
+        }
+      ],
+      "convergence": {
+        "releases": ["20240102T090000", "20240101T120000"],
+        "undeployed": [],
+        "converged": false
+      },
+      "unreachable": []
+    },
+    {
+      "app": "web",
+      "appType": "frontend",
+      "replicas": [
+        {
+          "server": "1.2.3.5",
+          "snapshot": {
+            "app": "web",
+            "appType": "frontend",
+            "processes": [],
+            "currentRelease": "/var/www/web/releases/20240102T090000",
+            "releases": [
+              { "timestamp": "20240102T090000", "status": "success", "duration": 25 }
+            ],
+            "caddy": {
+              "serviceActive": true,
+              "total": 1200,
+              "ok2xx": 1190,
+              "err4xx": 8,
+              "err5xx": 2,
+              "recent": []
+            }
+          },
+          "system": {
+            "load1": 0.9,
+            "load5": 0.7,
+            "load15": 0.6,
+            "cores": 2,
+            "totalMem": 4096,
+            "usedMem": 2210,
+            "totalDisk": 51200,
+            "usedDisk": 19000,
+            "uptime": 864000
+          },
+          "reachable": true
+        }
+      ],
+      "convergence": {
+        "releases": ["20240102T090000"],
+        "undeployed": [],
+        "converged": true
+      },
+      "unreachable": []
+    }
+  ],
+  "events": [
+    {
+      "kind": "health-failing",
+      "at": "2026-10-05T11:59:00.000Z",
+      "server": "1.2.3.5",
+      "app": "api",
+      "streak": 3
+    }
+  ],
+  "lastUpdate": "2026-10-05T12:00:00.000Z",
+  "polling": false
+}
