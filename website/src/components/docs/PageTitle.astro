@@ -24,7 +24,7 @@ const chatgptUrl = `https://chatgpt.com/?q=${encodeURIComponent(aiPrompt)}`;
 <Default><slot /></Default>
 
 <div class="page-actions" data-md-url={mdUrl}>
-  {lastUpdated && <span class="updated">⟲ Last updated <time datetime={lastUpdated.toISOString()}>{lastUpdated.toLocaleDateString('en-US', {dateStyle:'medium', timeZone:'UTC'})}</time></span>}
+  {lastUpdated && <span class="updated"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5v5h5M3 10a9 9 0 1 1 1 7M12 7v5l3 2"/></svg>Last updated <time datetime={lastUpdated.toISOString()}>{lastUpdated.toLocaleDateString('en-US', {dateStyle:'medium', timeZone:'UTC'})}</time></span>}
   <button type="button" class="copy-md" aria-label="Copy this page as Markdown">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <rect x="9" y="9" width="12" height="12"></rect>
@@ -39,7 +39,7 @@ const chatgptUrl = `https://chatgpt.com/?q=${encodeURIComponent(aiPrompt)}`;
     View as Markdown
   </a>
   <details>
-    <summary>☷ Agent setup</summary>
+    <summary><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16v12H4zM12 7V3m-3 9v2m6-2v2M2 11v4m20-4v4"/></svg>Agent setup</summary>
     <div class="agent-links">
   <a href={claudeUrl} target="_blank" rel="noopener">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

@@ -27,7 +27,7 @@ const runtimes = [
         <h3>{name}</h3>
         <small>{label}</small>
         <p>{description}</p>
-        <a href={`/docs/${slug}/`}>{index===2 ? 'Move a Worker to your VPS' : 'Configure ' + name} →</a>
+        <a class="forward" href={`/docs/${slug}/`}>{index===2 ? 'Move a Worker to your VPS' : 'Configure ' + name}</a>
       </article>
     ))}
   </div>
