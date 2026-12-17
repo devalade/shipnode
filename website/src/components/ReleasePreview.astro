@@ -1,0 +1,32 @@
+<section id="try">
+  <h2>Try a deployment</h2>
+  <article>
+    <h3>Which release gets traffic?</h3>
+    <p>Simulate a health check on the new release. Caddy keeps the previous version live if the check fails.</p>
+    <fieldset>
+      <legend>New release response</legend>
+      <label><input type="radio" name="response" checked /> 200 OK</label>
+      <label><input type="radio" name="response" /> 500 Server error</label>
+      <div class="routes">
+        <div>v1 · :3000 <strong>Live</strong></div>
+        <div>v2 · :3001 <strong>Live</strong></div>
+      </div>
+    </fieldset>
+    <a href="/docs/configuration/">Configure health checks →</a>
+  </article>
+</section>
+<style>
+  fieldset { border: 0; margin: 24px 0; font: 14px var(--font-mono); }
+  legend { margin-bottom: 12px; }
+  label { display: inline-flex; align-items: center; gap: 8px; margin-right: 16px; cursor: pointer; min-height: 40px; }
+  input { accent-color: #dc4900; }
+  .routes { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit,minmax(min(100%,230px),1fr)); margin-top: 18px; }
+  .routes div { display: flex; justify-content: space-between; padding: 22px; border: 1px dashed #ccc; color: #666; }
+  strong { visibility: hidden; }
+  fieldset:has(label:first-of-type input:checked) .routes div:last-child,
+  fieldset:has(label:last-of-type input:checked) .routes div:first-child {
+    background: #eef8ff; border-color: #008bef; color: #006bb6;
+  }
+  fieldset:has(label:first-of-type input:checked) div:last-child > strong,
+  fieldset:has(label:last-of-type input:checked) div:first-child > strong { visibility: visible; }
+</style>

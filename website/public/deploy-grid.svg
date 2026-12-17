@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="768" fill="none" stroke="#e6e6e6">
+ <defs><pattern id="h" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M0 8 8 0"/></pattern></defs>
+ <path stroke="none" fill="url(#h)" d="M208 32h32v64h-32zM176 192h64v64h-64zM80 256h32v32H80zM16 384h64v32H16zM208 320h32v64h-32zM240 448h64v32h-64zM464 544h64v32h-32v32h-32zM368 640h32v32h-32zM400 160h32v32h-32zM816 0h32v32h32v32h-64zM784 160h32v32h-32zM912 160h64v32h-64zM1072 160h64v64h-64zM1200 288h64v64h-32v-32h-32zM1328 352h64v32h-64zM1328 448h32v32h-32zM1136 544h32v64h-32zM1072 704h32v32h-32z"/>
+ <path stroke-width="2" d="M128 160q0 16 16 16M160 352q0-16 16-16M320 192v-16m-5 5 5-6 5 6M304 272h-16M160 528h16M400 80h32M560 656h32M832 96q0 16 16 16M1120 448q0-16 16-16M1216 448v-16M1312 576v16M1280 128v12l5 5-5 5-5-5 5-5M896 656q16 0 16-16"/>
+ <circle cx="1216" cy="432" r="5"/><circle cx="1312" cy="592" r="5" fill="#eee"/><path fill="#eee" d="M288 266l6 6-6 6-6-6zM156 524h8v8h-8z"/>
+</svg>
