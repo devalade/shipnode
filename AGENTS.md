@@ -19,3 +19,10 @@
 - Use the project-local skills when adopting or migrating error handling:
   - `.claude/skills/better-result-adopt`
   - `.claude/skills/better-result-migrate-v2`
+
+## Deploy
+
+- The website deploys to https://shipnode.dev via GitHub Pages from the `v3` branch only (the environment allows `v*` branches).
+- Pushes to `v3` that touch `website/**` deploy automatically.
+- Manual deploy: `pnpm deploy:website [ref]` (needs `gh` auth and the ref pushed).
+- npm releases are run locally by the maintainer, not by agents.

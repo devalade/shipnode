@@ -24,7 +24,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "lint": "tsc --noEmit",
-    "prepublishOnly": "pnpm lint && pnpm test && pnpm build"
+    "prepublishOnly": "pnpm lint && pnpm test && pnpm build",
+    "deploy:website": "bash scripts/deploy-website.sh"
   },
   "dependencies": {
     "@clack/prompts": "^1.4.0",

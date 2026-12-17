@@ -2,7 +2,7 @@ name: Deploy website
 
 on:
   push:
-    branches: [v2]
+    branches: [v3]
     paths:
       - 'website/**'
       - '.github/workflows/website.yml'
