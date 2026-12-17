@@ -3,6 +3,7 @@ import Layout from "../layouts/Layout.astro";
 import InstallCommand from "../components/InstallCommand.astro";
 import Fleet from "../components/Fleet.astro";
 import Frameworks from "../components/Frameworks.astro";
+import ReleaseSafety from "../components/ReleaseSafety.astro";
 import Runtimes from "../components/Runtimes.astro";
 import Starter from "../components/Starter.astro";
 import "../styles/landing.css";
@@ -67,6 +68,7 @@ const steps = [
             <div class="address"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 7h10v8H3zM5 7V5a3 3 0 0 1 6 0v2"/></svg>app.example.com <b>HTTPS</b></div>
           </article>
         </div>
+        <ReleaseSafety />
       </section>
       <Runtimes />
       <Starter />

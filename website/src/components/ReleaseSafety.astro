@@ -1,0 +1,48 @@
+<div class="safety">
+  <article>
+    <h3>Preview changes before you deploy</h3>
+    <p>Check the target server and deployment plan without changing anything on the server.</p>
+    <code class="command">shipnode deploy --dry-run</code>
+    <a class="forward" href="/docs/commands/deploy/">Review deployment options</a>
+  </article>
+  <article class="health">
+    <h3>What if a release fails?</h3>
+    <p>On a blue-green deploy, ShipNode checks the new version before switching traffic. If the check fails, Caddy keeps serving the previous release.</p>
+    <div class="example" aria-label="Example of a failed health check">
+      <div><span>v1</span>Current release<strong>Serving traffic</strong></div>
+      <div><span>v2</span>GET /health<strong>503 · Blocked</strong></div>
+    </div>
+    <a class="forward" href="https://github.com/devalade/shipnode/blob/v3/tests/unit/blue-green-orchestrator.test.ts">See the deployment tests on GitHub</a>
+  </article>
+  <article>
+    <h3>Roll back a live release</h3>
+    <p>If a bug slips through, switch back to a retained release without rebuilding the app.</p>
+    <code class="command">shipnode rollback</code>
+    <a class="forward" href="/docs/commands/rollback/">Read the rollback guide</a>
+  </article>
+</div>
+<style>
+  .safety { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1px; background:var(--line); border:1px solid var(--line); border-top:0; }
+  .safety article { display:flex; flex-direction:column; border:0; align-items:flex-start; }
+  .safety p { margin-bottom:24px; }
+  .safety a { margin-top:22px; font-size:15px; }
+  .command,.example { width:100%; margin-top:auto; font:13px/1.5 var(--font-mono); }
+  .command { display:flex; align-items:center; padding:16px; background:#202020; color:white; min-height:88px; }
+  .command::before { content:"$"; color:#ff753e; margin-right:10px; }
+  .example { border:1px solid #ddd; background:white; }
+  .example div { display:flex; align-items:center; gap:10px; min-height:43px; padding:6px 12px; }
+  .example div + div { border-top:1px dashed #ddd; }
+  .example span { color:#666; }
+  strong { margin-left:auto; color:#14724c; font-weight:500; }
+  div + div strong { color:#b53d19; }
+  @media(max-width:1150px){
+    .safety { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .health { grid-column:1/-1; grid-row:1; }
+  }
+  @media(max-width:800px){
+    .safety { grid-template-columns:1fr; }
+    .command { min-height:56px; }
+    .command,.example { font-size:12px; }
+    .example div { padding:6px 8px; gap:6px; }
+  }
+</style>
