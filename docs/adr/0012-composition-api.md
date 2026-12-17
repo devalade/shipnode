@@ -1,0 +1,80 @@
+# Composition API: resources compile to ShipnodeConfig
+
+## Context
+
+The 3.x builder describes a workspace through one mutable object. `export const shipnode = new ShipnodeBuilder()` is a singleton, so two configs built in one process share state. Root-level per-app methods and `.apps([...])` coexist, and the schema reconciles the two shapes. There is no way to name a server, a database or another app and pass it around as a value, so reusable pieces cannot be written as ordinary functions.
+
+The deploy engine underneath (`assembleConfig` → `ShipnodeConfig` → `DeployOrchestrator` + `DeploymentStrategy`, `rollFleet` for fleets) is sound and well tested. The problem is the front door, not the engine.
+
+## Decision
+
+A new public API of independent, immutable **resources** that **compile** to the existing `ShipnodeConfig`. There is no second deploy engine.
+
+```ts
+import { server, postgres, backend, frontend, worker, defineConfig } from '@devalade/shipnode';
+
+const production = server('production').ssh('203.0.113.10');
+
+const db = postgres('database').on(production).password(process.env.DB_PASSWORD);
+
+const api = backend('api')
+  .source('apps/api')
+  .on(production)
+  .connect(db)
+  .port(3000)
+  .domain('api.example.com');
+
+const web = frontend('web').source('apps/web').on(production).connect(api).domain('example.com');
+
+const jobs = worker('jobs').source('apps/worker').on(production).connect(db);
+
+export default defineConfig([api, web, jobs]);
+```
+
+### Resources
+
+| Function | Kind | Compiles to |
+|---|---|---|
+| `server(name).ssh(host, user = 'deploy')` | server | `servers[name]` |
+| `fleet(name).add(server, …)` | fleet | an app's `on: [server names]` (rolled by `rollFleet`) |
+| `backend(name)` | app | `apps[]`, `appType: 'backend'`, one PM2 entry named after the app |
+| `frontend(name)` | app | `apps[]`, `appType: 'frontend'` |
+| `worker(name)` | app | `apps[]`, `appType: 'backend'`, one PM2 entry without a port, health check off |
+| `postgres(name)`, `redis(name)` | accessory | `accessories[name]` (Docker, one server) |
+
+Methods are verbs with one contract each: `.on(server | fleet)`, `.source(dir)` (the app directory inside the repository, today's `appRoot`), `.connect(...resources)`, `.port(n)`, `.domain(d)`, `.healthCheck(path)`, `.zeroDowntime(on = true)`, `.start(cmd)`, `.instances(n)`, `.env(record)`, `.preDeploy(fn)`, `.postDeploy(fn)`, `.buildDir(dir)` (frontend), `.version(v)`, `.password(v)` (postgres).
+
+### Rules
+
+- **Immutable.** Every method returns a new resource. Extending one never changes another.
+- **Identity.** A resource is identified by `kind:name` (`app:api`, `server:production`, `accessory:database`, `fleet:production`). backend, frontend and worker share the `app` namespace because they all become apps.
+- **Discovery.** `defineConfig` takes resources and arrays of them, nested to any depth. Resources reached through `.on()` and `.connect()` are included without being listed.
+- **Duplicates.** The same object reached twice is one resource. Two different objects with the same identity are accepted only if their definitions are equal, so a component function called twice is harmless; otherwise it is an error naming both.
+- **Order.** The order of `defineConfig`'s list never matters. Apps compile in dependency order (`.connect()` edges, ties broken by name), so on each server an app deploys after the apps it connects to. Accessories are already ensured before apps. A cycle is an error that names the path.
+- **`.connect()`.** To an accessory: becomes `dependsOn`, which deploys it first and sets `SHIPNODE_<NAME>_HOST` for the app (existing behaviour). To an app: an ordering and documentation edge, shown in `shipnode graph`. To a server or fleet: an error.
+- **No side effects.** Evaluating the config and compiling it never connects to a server or touches the file system beyond loading the config.
+- **Validation stays central.** Composition errors (duplicates, cycles, missing placement, bad references) are reported per resource with a hint; then the compiled object goes through `assembleConfig`, the one place that owns defaults and schema rules.
+- **Workspace settings.** There is no workspace resource yet. Package manager and lockfile are detected from the repository root as today. Workspace-wide settings are a small options object: `defineConfig(resources, { remotePath, nodeVersion, pkgManager })`.
+
+### Compatibility
+
+`defineConfig(builder)` still returns the builder, and every 3.x config keeps working unchanged. `loadConfig` compiles a composition when the default export is one. Both shapes produce the same `ShipnodeConfig`, so `deploy`, `rollback`, `status` and the rest need no changes.
+
+### Agents
+
+`shipnode graph --json` prints resources, their placement and edges, and the deploy order, for compositions and 3.x configs alike. It evaluates the config only.
+
+### Code
+
+`src/compose/`, written in Effect v4 per AGENTS.md: tagged errors, one `run*` seam that turns typed failures into a `ConfigError` with one readable line per problem.
+
+## Not in this slice
+
+Each is a follow-up with its own decision:
+
+- `DATABASE_URL`/`REDIS_URL` injection from `.connect()`. It needs a secrets story first: the compiled env is written into the release's PM2 file.
+- Monorepo optimizations: one install and one transfer shared by apps on the same server, build graphs from workspace dependencies, Turborepo/Nx task integration. `.source()` maps to today's `appRoot` behaviour.
+- Runtimes (`watt`, `orange`), `prebuilt`, Cloudflare and backups as resource methods; until then they stay on the 3.x builder.
+- `plan --json`, `schema --json`, and `--json` on `validate` and `status`.
+- Engine work: a strategy registry, rsync behind the transport seam, injectable deploy services, structured lifecycle events, and fixing the hook context (`release` never set, `exec` options ignored, `env` always `'production'`).
+- Fixing the 3.x singleton itself. The new API does not use it.

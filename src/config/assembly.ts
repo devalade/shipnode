@@ -1,5 +1,6 @@
 import type {
   BlueGreenRetention,
+  HealthCheckConfig,
   ShipnodeConfig,
   Pm2App,
   Pm2Config,
@@ -17,7 +18,11 @@ type LegacyPm2Input = {
   apps?: Pm2App[];
 };
 
-type AssembleInput = {
+export type AppInput = Omit<Partial<ShipnodeApp>, 'healthCheck'> & {
+  healthCheck?: Partial<HealthCheckConfig>;
+};
+
+export type AssembleInput = {
   ssh?: ShipnodeConfig['ssh'];
   servers?: ShipnodeConfig['servers'] | ServersInput;
   remotePath?: string;
@@ -53,7 +58,7 @@ type AssembleInput = {
   appRoot?: string;
   prebuilt?: ShipnodeApp['prebuilt'];
   hooks?: unknown;
-  apps?: Partial<ShipnodeApp>[];
+  apps?: AppInput[];
 };
 
 function normalizePm2(

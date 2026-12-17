@@ -1,0 +1,396 @@
+import { Cause, Effect, Exit } from 'effect';
+import { describe, expect, it } from 'vitest';
+import {
+  COMPOSITION_BRAND,
+  compileComposition,
+  composition,
+  isComposition,
+  runCompose,
+  type Composition,
+} from '../../src/compose/compile.js';
+import {
+  CompositionInvalid,
+  type CompositionIssue,
+} from '../../src/compose/errors.js';
+import {
+  backend,
+  fleet,
+  frontend,
+  postgres,
+  redis,
+  server,
+  worker,
+} from '../../src/compose/resources.js';
+import { ConfigError } from '../../src/shared/errors.js';
+
+async function compileIssues(value: Composition): Promise<ReadonlyArray<CompositionIssue>> {
+  const exit = await Effect.runPromiseExit(compileComposition(value));
+  if (Exit.isSuccess(exit)) {
+    throw new Error('expected compileComposition to fail');
+  }
+  const error: unknown = Cause.squash(exit.cause);
+  if (!(error instanceof CompositionInvalid)) {
+    throw new Error(`unexpected error: ${String(error)}`);
+  }
+  return error.issues;
+}
+
+function cloneValue<T>(value: T): T {
+  if (typeof value === 'function') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item: unknown) => cloneValue(item)) as unknown as T;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const copy = Object.create(Object.getPrototypeOf(value)) as Record<PropertyKey, unknown>;
+    for (const key of Reflect.ownKeys(value)) {
+      copy[key] = cloneValue(Reflect.get(value, key));
+    }
+    return copy as unknown as T;
+  }
+  return value;
+}
+
+describe('composition value', () => {
+  it('brands a composition and recognizes only branded values', () => {
+    const resources = [backend('api')];
+    const value = composition(resources, { remotePath: '/srv/app' });
+
+    expect(value[COMPOSITION_BRAND]).toBe(true);
+    expect(isComposition(value)).toBe(true);
+    expect(isComposition({ resources })).toBe(false);
+    expect(isComposition(null)).toBe(false);
+  });
+});
+
+describe('compiling apps and servers', () => {
+  it('compiles a single backend with servers, app fields and the default health check', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const api = backend('api')
+      .source('apps/api')
+      .on(production)
+      .port(3000)
+      .domain('api.example.com');
+
+    const config = runCompose(composition([api]));
+
+    expect(config.servers).toEqual({
+      production: { host: '203.0.113.10', user: 'deploy', port: 22 },
+    });
+    expect(config.apps).toHaveLength(1);
+    expect(config.apps[0]).toMatchObject({
+      name: 'api',
+      appType: 'backend',
+      on: 'production',
+      appRoot: 'apps/api',
+      domain: 'api.example.com',
+      pm2: { apps: [{ name: 'api', port: 3000 }] },
+      healthCheck: { enabled: true, path: '/health' },
+    });
+  });
+
+  it('maps hooks with only the defined keys', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const preDeploy = (): void => undefined;
+    const postDeploy = (): void => undefined;
+    const api = backend('api').on(production).port(3000).preDeploy(preDeploy).postDeploy(postDeploy);
+    const jobs = worker('jobs').on(production).preDeploy(preDeploy);
+
+    const config = runCompose(composition([api, jobs]));
+
+    expect(config.apps.find((app) => app.name === 'api')?.hooks).toEqual({ preDeploy, postDeploy });
+    expect(config.apps.find((app) => app.name === 'jobs')?.hooks).toEqual({ preDeploy });
+    expect(config.apps.find((app) => app.name === 'jobs')?.hooks).not.toHaveProperty('postDeploy');
+  });
+
+  it('places unplaced apps and accessories on the only server', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const api = backend('api').source('apps/api').port(3000);
+    const db = postgres('database').password('secret');
+
+    const config = runCompose(composition([production, api, db]));
+
+    expect(config.apps[0]?.on).toBe('production');
+    expect(config.accessories?.database.on).toBe('production');
+  });
+
+  it('reports an unplaced app when there is more than one server', () => {
+    const first = server('first').ssh('203.0.113.10');
+    const second = server('second').ssh('203.0.113.11');
+    const api = backend('api');
+
+    return expect(compileIssues(composition([first, second, api]))).resolves.toEqual([
+      {
+        resource: 'app:api',
+        message: 'does not say where it runs',
+        hint: 'call .on(server) or .on(fleet)',
+      },
+    ]);
+  });
+
+  it('compiles a fleet to an on array and lets the schema default zeroDowntime', () => {
+    const first = server('first').ssh('203.0.113.10');
+    const second = server('second').ssh('203.0.113.11');
+    const live = fleet('live').add(second, first);
+    const api = backend('api')
+      .source('apps/api')
+      .on(live)
+      .port(3000)
+      .domain('api.example.com');
+
+    const config = runCompose(composition([api]));
+
+    expect(config.apps[0]?.on).toEqual(['second', 'first']);
+    expect(config.apps[0]?.zeroDowntime).toBe(true);
+  });
+
+  it('reports an empty fleet', async () => {
+    const empty = fleet('empty');
+    const api = backend('api').on(empty);
+
+    const issues = await compileIssues(composition([api]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'fleet:empty',
+        message: 'has no servers',
+        hint: 'call .add(server(...))',
+      },
+    ]);
+  });
+
+  it('compiles a worker without a port and with health checks disabled', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const jobs = worker('jobs')
+      .source('apps/jobs')
+      .on(production)
+      .start('node worker.js')
+      .instances(2)
+      .env({ QUEUE: 'default' });
+
+    const config = runCompose(composition([jobs]));
+    const app = config.apps[0];
+
+    expect(app).toMatchObject({
+      name: 'jobs',
+      appType: 'backend',
+      appRoot: 'apps/jobs',
+      pm2: {
+        apps: [
+          {
+            name: 'jobs',
+            command: 'node worker.js',
+            instances: 2,
+            env: { QUEUE: 'default' },
+          },
+        ],
+      },
+      healthCheck: { enabled: false },
+    });
+    expect(app?.pm2?.apps[0]).not.toHaveProperty('port');
+  });
+
+  it('compiles a frontend with buildDir and no pm2', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const web = frontend('web').source('apps/web').on(production).buildDir('dist').domain('example.com');
+
+    const config = runCompose(composition([web]));
+
+    expect(config.apps[0]).toMatchObject({
+      name: 'web',
+      appType: 'frontend',
+      appRoot: 'apps/web',
+      buildDir: 'dist',
+      domain: 'example.com',
+    });
+    expect(config.apps[0]?.pm2).toBeUndefined();
+  });
+
+  it('orders a monorepo by connect edges regardless of input order', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const db = postgres('database').on(production).password('secret');
+    const api = backend('api').source('apps/api').on(production).port(3000).connect(db);
+    const dashboard = frontend('dashboard').source('apps/dashboard').on(production).connect(api);
+    const admin = frontend('admin').source('apps/admin').on(production).connect(api);
+    const jobs = worker('jobs').source('apps/jobs').on(production).connect(api, db);
+
+    const first = runCompose(composition([api, dashboard, admin, jobs, db, production]));
+    const second = runCompose(composition([[jobs, [admin]], dashboard, api, db, production]));
+
+    expect(first.apps.map((app) => app.name)).toEqual(['api', 'admin', 'dashboard', 'jobs']);
+    expect(second.apps.map((app) => app.name)).toEqual(first.apps.map((app) => app.name));
+    expect(Object.fromEntries(first.apps.map((app) => [app.name, app.appRoot]))).toEqual({
+      api: 'apps/api',
+      admin: 'apps/admin',
+      dashboard: 'apps/dashboard',
+      jobs: 'apps/jobs',
+    });
+  });
+});
+
+describe('compiling accessories', () => {
+  it('maps postgres with version 18 data dir, dependsOn and injected host env', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const db = postgres('database').on(production).version('18').password('secret');
+    const api = backend('api').on(production).port(3000).connect(db);
+
+    const config = runCompose(composition([api, db]));
+
+    expect(config.accessories?.database).toEqual({
+      image: 'postgres:18',
+      on: 'production',
+      port: '127.0.0.1:5432:5432',
+      directories: ['shipnode-database-data:/var/lib/postgresql'],
+      env: { POSTGRES_PASSWORD: 'secret' },
+      healthCheck: { command: 'pg_isready -U postgres' },
+    });
+    expect(config.apps[0]?.dependsOn).toEqual(['database']);
+    expect(config.apps[0]?.pm2?.apps[0]?.env).toEqual({
+      SHIPNODE_DATABASE_HOST: '127.0.0.1',
+    });
+  });
+
+  it('uses the version 17 data directory by default', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const db = postgres('database').on(production).password('secret');
+
+    const config = runCompose(composition([db, backend('api').on(production).port(3000)]));
+
+    expect(config.accessories?.database.directories).toEqual([
+      'shipnode-database-data:/var/lib/postgresql/data',
+    ]);
+  });
+
+  it('maps redis', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const cache = redis('cache').on(production).version('7');
+    const api = backend('api').on(production).port(3000).connect(cache);
+
+    const config = runCompose(composition([api, cache]));
+
+    expect(config.accessories?.cache).toEqual({
+      image: 'redis:7',
+      on: 'production',
+      port: '127.0.0.1:6379:6379',
+      directories: ['shipnode-cache-data:/data'],
+      healthCheck: { command: 'redis-cli ping' },
+    });
+    expect(config.apps[0]?.dependsOn).toEqual(['cache']);
+  });
+
+  it('reports a missing postgres password', async () => {
+    const production = server('production').ssh('203.0.113.10');
+    const db = postgres('database').on(production);
+
+    const issues = await compileIssues(composition([db]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'accessory:database',
+        message: 'needs a password',
+        hint: 'call .password(process.env.DB_PASSWORD)',
+      },
+    ]);
+  });
+
+  it('reports two accessories using the same port on one server', async () => {
+    const production = server('production').ssh('203.0.113.10');
+    const first = postgres('database').on(production).password('secret');
+    const second = postgres('replica').on(production).password('secret');
+
+    const issues = await compileIssues(composition([first, second, backend('api').on(production).port(3000)]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'accessory:replica',
+        message: 'uses port 5432 on server:production, already taken by accessory:database',
+        hint: 'run it on another server',
+      },
+    ]);
+  });
+});
+
+describe('compile checks and schema mapping', () => {
+  it('reports a server with no ssh address', async () => {
+    const production = server('production');
+    const api = backend('api').on(production);
+
+    const issues = await compileIssues(composition([api]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'server:production',
+        message: 'has no address',
+        hint: 'call .ssh("203.0.113.10")',
+      },
+    ]);
+  });
+
+  it('maps an invalid app domain to the app id', async () => {
+    const production = server('production').ssh('203.0.113.10');
+    const api = backend('api').on(production).port(3000).domain('https://x.com');
+
+    const issues = await compileIssues(composition([api]));
+
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({
+      resource: 'app:api',
+      hint: 'check domain',
+    });
+    expect(issues[0]?.message).toContain('Must be a valid domain');
+  });
+
+  it('throws a ConfigError listing all issues', () => {
+    const broken = server('broken');
+    const second = server('second').ssh('203.0.113.11');
+    const db = postgres('database').on(broken);
+    const orphan = backend('orphan');
+
+    const value = composition([broken, second, db, orphan, backend('api').on(broken)]);
+
+    let thrown: unknown;
+    try {
+      runCompose(value);
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBeInstanceOf(ConfigError);
+    const message = (thrown as Error).message;
+    expect(message.startsWith('Invalid shipnode composition:\n')).toBe(true);
+    expect(message).toContain('server:broken: has no address call .ssh("203.0.113.10")');
+    expect(message).toContain('accessory:database: needs a password call .password(process.env.DB_PASSWORD)');
+    expect(message).toContain('app:orphan: does not say where it runs call .on(server) or .on(fleet)');
+  });
+
+  it('passes workspace options through', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const api = backend('api').on(production).port(3000);
+
+    const config = runCompose(
+      composition([api], { remotePath: '/srv/app', nodeVersion: '22', pkgManager: 'pnpm' }),
+    );
+
+    expect(config.remotePath).toBe('/srv/app');
+    expect(config.nodeVersion).toBe('22');
+    expect(config.pkgManager).toBe('pnpm');
+  });
+
+  it('never mutates resources while compiling', () => {
+    const production = server('production').ssh('203.0.113.10').port(2222);
+    const db = postgres('database').on(production).password('secret');
+    const api = backend('api')
+      .source('apps/api')
+      .on(production)
+      .port(3000)
+      .connect(db)
+      .env({ NODE_ENV: 'production' });
+    const resources = [production, db, api];
+    const before = resources.map((resource) => cloneValue(resource.definition));
+
+    runCompose(composition(resources));
+
+    expect(resources.map((resource) => resource.definition)).toEqual(before);
+  });
+});
