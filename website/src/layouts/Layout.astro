@@ -17,7 +17,7 @@ const {
   noindex = false,
   ogType = "website",
   image,
-  imageAlt = "ShipNode command-line deployment tool preview",
+  imageAlt = "ShipNode — Deploy Node.js to your own VPS. A laptop connects to two servers and a database.",
   structuredData,
 } = Astro.props;
 
@@ -26,7 +26,7 @@ const basePath = import.meta.env.BASE_URL.endsWith("/")
   : `${import.meta.env.BASE_URL}/`;
 const site = Astro.site ?? new URL("https://shipnode.dev");
 const canonicalUrl = canonical ?? new URL(Astro.url.pathname, site).toString();
-const socialImage = image ?? new URL(`${basePath}og-image.png`, site).toString();
+const socialImage = image ?? new URL(`${basePath}shipnode-og.png`, site).toString();
 const defaultStructuredData = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
