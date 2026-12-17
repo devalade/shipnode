@@ -5,20 +5,14 @@ const servers = [
   { id: 'db', name: 'PostgreSQL', y: 390, route: 'M182 240H286V374Q286 390 302 390H460' },
 ];
 ---
-<section id="fleet" data-paused>
+<section id="fleet">
   <h2>Fleet demo</h2>
   <div class="board">
     <div class="copy">
       <h3>One CLI. <br/>Three servers.</h3>
       <p>Deploy your API, update background workers and manage PostgreSQL on separate servers, all from one terminal.</p>
-      <div class="actions" role="group" aria-label="Simulated commands">
-        <button type="button" data-action="api"><span>Deploy </span>API</button>
-        <button type="button" data-action="workers"><span>Deploy </span>Workers</button>
-        <button type="button" data-action="db"><span>Restart </span>PostgreSQL</button>
-      </div>
       <div class="run">
         <code>shipnode deploy --app api</code>
-        <button type="button" aria-label="Play fleet demo">Play</button>
       </div>
       <div class="progress" aria-hidden="true">
         {Array.from({length: 8}, () => <i></i>)}
@@ -74,7 +68,7 @@ const servers = [
         <ellipse cy="-56" rx="36" ry="15" fill="#b4deff"/>
       </g>
       {servers.map(({id, name, y}) => (
-        <g transform={`translate(460 ${y})`} data-server={id} data-stable={id === 'db' ? 'Running' : 'v1 live'}>
+        <g transform={`translate(460 ${y})`} data-server={id} data-initial={id === 'db' ? 'Running' : 'v1 live'}>
           {id !== 'db' && <>
             <path d="M-76 26 0-12 76 26 0 64Z" fill="#0001"/>
             <use href="#rack" y="-4"/>
@@ -97,111 +91,51 @@ const servers = [
 
 <script>
   const fleet = document.querySelector<HTMLElement>('#fleet');
-  const control = fleet?.querySelector<HTMLButtonElement>('.run button');
   const statusLine = fleet?.querySelector('output');
   const command = fleet?.querySelector('code');
-  if (fleet && control && statusLine && command) {
-    const buttons = fleet.querySelectorAll<HTMLButtonElement>('[data-action]');
-    const actions = {
-      api: [
-        { target: 'api', line: 'shipnode deploy --app api', message: 'Sending v2 to the API server', state: 'Deploying' },
-        { target: 'api', line: 'shipnode deploy --app api', message: 'Checking the API · GET /health', state: 'Checking' },
-        { target: 'api', line: 'shipnode deploy --app api', message: 'API healthy · v2 live', state: 'v2 live' },
-      ],
-      workers: [
-        { target: 'workers', line: 'shipnode deploy --app workers', message: 'Updating the queue workers', state: 'Deploying' },
-        { target: 'workers', line: 'shipnode deploy --app workers', message: 'Workers running · v2 live', state: 'v2 live' },
-      ],
-      db: [
-        { target: 'db', line: 'shipnode accessory restart postgres', message: 'Restarting the PostgreSQL container', state: 'Restarting' },
-        { target: 'db', line: 'shipnode accessory health postgres', message: 'Checking PostgreSQL connections', state: 'Checking' },
-        { target: 'db', line: 'shipnode accessory health postgres', message: 'PostgreSQL is accepting connections', state: 'Healthy' },
-      ],
-    };
-    const walkthrough = Object.values(actions).flat();
+  if (fleet && statusLine && command) {
+    const steps = [
+      { target: 'api', line: 'shipnode deploy --app api', message: 'Sending v2 to the API server', state: 'Deploying' },
+      { target: 'api', line: 'shipnode deploy --app api', message: 'Checking the API · GET /health', state: 'Checking' },
+      { target: 'api', line: 'shipnode deploy --app api', message: 'API healthy · v2 live', state: 'v2 live' },
+      { target: 'workers', line: 'shipnode deploy --app workers', message: 'Updating the queue workers', state: 'Deploying' },
+      { target: 'workers', line: 'shipnode deploy --app workers', message: 'Workers running · v2 live', state: 'v2 live' },
+      { target: 'db', line: 'shipnode accessory restart postgres', message: 'Restarting the PostgreSQL container', state: 'Restarting' },
+      { target: 'db', line: 'shipnode accessory health postgres', message: 'Checking PostgreSQL connections', state: 'Checking' },
+      { target: 'db', line: 'shipnode accessory health postgres', message: 'PostgreSQL is accepting connections', state: 'Healthy' },
+    ];
     const servers = fleet.querySelectorAll<SVGGElement>('[data-server]');
     const routes = fleet.querySelectorAll<SVGGElement>('[data-route]');
     const bars = fleet.querySelectorAll('i');
-    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let steps = walkthrough;
     let step = -1;
-    let timer: number | undefined;
-    let touched = false;
-
-    const pause = () => {
-      window.clearTimeout(timer);
-      fleet.toggleAttribute('data-paused', true);
-      control.textContent = step === steps.length - 1 ? 'Replay' : step < 0 ? 'Play' : 'Resume';
-      control.setAttribute('aria-label', control.textContent + ' fleet demo');
-    };
 
     const advance = () => {
       step = (step + 1) % steps.length;
       const current = steps[step];
       if (!current) { return; }
       const { target, line, message, state } = current;
-      const complete = steps[step + 1]?.target !== target;
       command.textContent = line;
       statusLine.textContent = message;
-      buttons.forEach(button => button.classList.toggle('selected', button.dataset.action === target));
       routes.forEach(route => route.classList.toggle('active', route.dataset.route === target));
       servers.forEach(server => {
         const label = server.querySelector('.state');
         if (!label) { return; }
         const active = server.dataset.server === target;
         server.classList.toggle('active', active);
-        if (step === 0 && steps === walkthrough) {
-          server.dataset.stable = server.dataset.server === 'db' ? 'Running' : 'v1 live';
-        }
-        if (active && complete) { server.dataset.stable = state; }
-        label.textContent = active ? state : server.dataset.stable ?? '';
+        if (step === 0) { label.textContent = server.dataset.initial ?? ''; }
+        if (active) { label.textContent = state; }
       });
-      bars.forEach((bar, index) => {
-        bar.hidden = index >= steps.length;
-        bar.classList.toggle('done', index <= step);
-      });
-      if (step === steps.length - 1) {
-        pause();
-      } else {
-        timer = window.setTimeout(advance, 1800);
-      }
+      bars.forEach((bar, index) => bar.classList.toggle('done', index <= step));
     };
 
-    const play = () => {
-      fleet.removeAttribute('data-paused');
-      control.textContent = 'Pause';
-      control.setAttribute('aria-label', 'Pause fleet demo');
-      if (step < 0 || step === steps.length - 1) {
-        advance();
-      } else {
-        timer = window.setTimeout(advance, 1800);
-      }
-    };
-
-    for (const action of buttons) {
-      action.addEventListener('click', () => {
-        touched = true;
-        window.clearTimeout(timer);
-        const target = action.dataset.action;
-        if (target !== 'api' && target !== 'workers' && target !== 'db') { return; }
-        steps = actions[target];
-        step = -1;
-        play();
-      });
-    }
-    control.addEventListener('click', () => {
-      touched = true;
-      if (fleet.hasAttribute('data-paused')) { play(); } else { pause(); }
-    });
-    motion.addEventListener('change', () => {
-      if (motion.matches) { pause(); }
-    });
+    let timer: number | undefined;
     const observer = new IntersectionObserver(([entry]) => {
+      window.clearInterval(timer);
       if (entry?.isIntersecting) {
-        observer.disconnect();
-        if (!motion.matches && !touched) { play(); }
+        if (step === -1) { advance(); }
+        timer = window.setInterval(advance, 1800);
       }
-    }, { threshold: 0.75 });
+    });
     observer.observe(fleet);
   }
 </script>
@@ -225,15 +159,9 @@ const servers = [
   .map [data-server].active { color:#ff8a46; }
   .map .active .state { fill:#bb4000; }
   [data-route]:not(.active) { display:none; }
-  .run { display:flex; align-items:center; justify-content:space-between; margin:24px 0 12px; gap:8px; }
-  .actions { display:flex; gap:8px; margin-top:18px; flex-wrap:wrap; }
-  .actions button { padding:0 12px; font:500 14px var(--font-sans); }
-  .actions button.selected { color:white; background:#262626; border-color:#262626; }
-  .actions button.selected:hover { background:#454545; }
+  .run { margin:24px 0 12px; }
   .run code { font-size:13px; overflow-wrap:anywhere; }
   .run code::before { content:"$ "; color:var(--orange); }
-  button { border:1px solid #ccc; border-radius:6px; font:13px var(--font-mono); cursor:pointer; background:white; color:#252525; min-width:78px; min-height:36px; }
-  button:hover { border-color:var(--orange); }
   .progress { display:flex; gap:4px; }
   i { height:3px; background:#e5e5e5; flex:1; }
   .done { background:var(--orange); }
@@ -241,28 +169,22 @@ const servers = [
   .packet { stroke-dashoffset:-42; }
   @media(prefers-reduced-motion:no-preference) {
     .active .packet { animation:send 1.4s linear infinite; }
-    #fleet[data-paused] .packet { animation-play-state:paused; }
   }
   @keyframes send { from { stroke-dashoffset:0; } to { stroke-dashoffset:-88; } }
   @media(max-width:850px){
     .board { grid-template-columns:1fr; }
     .copy { display:contents; }
-    .copy h3,.copy p,.actions,.run,.progress,output,.copy a { margin-inline:20px; }
+    .copy h3,.copy p,.run,.progress,output,.copy a { margin-inline:20px; }
     #fleet .copy h3 { margin-top:24px; font-size:clamp(23px,6vw,30px); }
     .copy h3 br { display:none; }
     .copy p { max-width:none; }
     .map { order:1; border:0; margin-top:16px; }
     .map text { font-size:23px; }
     .map .name { font-size:25px; }
-    .actions,.run,.progress,output,.copy a { order:2; }
+    .run,.progress,output,.copy a { order:2; }
     .run { margin-top:12px; }
-    .actions button { font-size:13px; padding:0 8px; }
 
     .run code,output { font-size:12px; }
     .copy a { margin-block:16px 24px; }
-  }
-  @media(max-width:480px){
-    .actions button span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-    .actions button { min-width:0; flex:auto; }
   }
 </style>
