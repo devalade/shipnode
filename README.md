@@ -1,6 +1,18 @@
-# @devalade/shipnode
+<p align="center">
+  <a href="https://shipnode.dev/"><img src="website/public/shipnode-mark.svg" width="84" height="84" alt="ShipNode home"></a>
+</p>
 
-Deploy Node.js apps to a single VPS — zero-downtime releases, PM2, Caddy, SSH, no Docker required.
+<h1 align="center">ShipNode</h1>
+
+<p align="center">Deploy Node.js apps and compatible Cloudflare Workers to your own servers over SSH.</p>
+
+<p align="center">
+  <a href="https://shipnode.dev/docs/quick-start/">Quick start</a> ·
+  <a href="https://shipnode.dev/docs/">Documentation</a> ·
+  <a href="https://www.npmjs.com/package/@devalade/shipnode">@devalade/shipnode</a>
+</p>
+
+[![ShipNode homepage showing the install and deployment commands and detected frameworks](website/public/landing-page.png)](https://shipnode.dev/)
 
 ## Install
 

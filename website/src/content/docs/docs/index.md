@@ -5,6 +5,8 @@ description: Run Node.js apps or Cloudflare Workers on your servers with PM2, wa
 
 ShipNode deploys applications over SSH to one or more Ubuntu or Debian servers. Define your apps, hosts and services in `shipnode.config.ts`.
 
+[![ShipNode homepage showing the install and deployment commands and detected frameworks](/landing-page.png)](/)
+
 ## Choose a runtime
 
 | Workload | Runtime | How it runs |
