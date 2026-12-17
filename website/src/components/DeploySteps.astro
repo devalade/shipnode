@@ -1,0 +1,72 @@
+---
+import InstallCommand from "./InstallCommand.astro";
+
+const steps = [
+  {
+    title: "Configure your app",
+    when: "Once per project",
+    command: "shipnode init",
+    detail: "Detect your framework and generate shipnode.config.ts. Skip this step if you saved the config above.",
+  },
+  {
+    title: "Set up your server",
+    when: "Once per server",
+    command: "shipnode setup",
+    detail: "Install the runtime and Caddy, then create a deploy user with passwordless sudo.",
+  },
+  {
+    title: "Ship a release",
+    when: "Every release",
+    command: "shipnode deploy",
+    detail: "Build and check the release. Run this command again whenever you’re ready to ship changes.",
+  },
+];
+---
+<section id="deploy-steps" aria-labelledby="steps-title">
+  <h2 id="steps-title">Deploy step by step</h2>
+  <div class="flow">
+    <div class="overview">
+      <p>Run these commands from your project directory. You’ll need the ShipNode CLI and root SSH key access to a fresh Ubuntu or Debian server.</p>
+      <a class="forward" href="/docs/quick-start/">Read the quick start</a>
+    </div>
+    <ol>
+      {steps.map(({ title, when, detail, command }, index) => (
+        <li>
+          <div class="marker" aria-hidden="true">0{index + 1}</div>
+          <small>{when}</small>
+          <h3>{title}</h3>
+          <p>{detail}</p>
+          <div class="terminal"><InstallCommand command={command} /></div>
+        </li>
+      ))}
+    </ol>
+  </div>
+</section>
+<style>
+  #deploy-steps { --gap:clamp(24px,4vw,64px); }
+  .flow { background:var(--paper); border:1px solid var(--line); padding:clamp(20px,3vw,44px); margin-top:16px; }
+  .overview { display:flex; align-items:center; justify-content:space-between; gap:20px; margin-bottom:40px; }
+  .overview p { max-width:70ch; }
+  .overview a { color:#ad400c; white-space:nowrap; font-size:15px; }
+  .overview a:hover { text-decoration:underline; text-underline-offset:4px; }
+  ol { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--gap); list-style:none; }
+  li { position:relative; display:flex; flex-direction:column; }
+  .marker { display:grid; place-items:center; width:40px; height:40px; font:15px var(--font-mono); color:#af3800; border:1px solid var(--orange); background:#fff4ed; }
+  li:last-child .marker { background:var(--orange); color:white; }
+  li:not(:last-child)::after { content:""; position:absolute; top:20px; left:52px; right:calc(12px - var(--gap)); border-top:1px dashed #ef986e; }
+  small { margin-top:24px; color:#666; font:12px var(--font-mono); }
+  li h3 { margin:6px 0 10px; line-height:1.25; }
+  li p { margin-bottom:24px; overflow-wrap:anywhere; }
+  .terminal { margin-top:auto; background:#202020; color:white; }
+  .terminal :global(.install-command) { height:52px; padding:0 8px 0 16px; font-size:14px; }
+  @media(max-width:850px){
+    .overview { flex-direction:column; align-items:start; gap:12px; margin-bottom:28px; }
+    ol { grid-template-columns:1fr; gap:32px; }
+    li { padding-left:50px; }
+    .marker { position:absolute; left:0; width:34px; height:34px; }
+    li:not(:last-child)::after { top:44px; left:17px; right:auto; bottom:-22px; border-top:none; border-left:1px dashed #ef986e; }
+    small { margin-top:0; }
+    li p { margin-bottom:16px; }
+    .terminal :global(.install-command) { padding:0 4px 0 10px; font-size:13px; }
+  }
+</style>

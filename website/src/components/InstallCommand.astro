@@ -1,17 +1,18 @@
 ---
-interface Props { label: string; command: string }
+interface Props { label?: string; command: string }
 const { label, command } = Astro.props;
+const copyLabel = `Copy ${label?.toLowerCase() ?? command} command`;
 ---
 
 <div class="install-command" data-install-command data-state="idle">
-  <span class="label">{label}</span>
+  {label && <span class="label">{label}</span>}
   <code class="install-command__text" data-install-command-text>{command}</code>
   <button
     type="button"
     class="install-command__copy"
     data-copy-button
-    aria-label={`Copy ${label.toLowerCase()} command`}
-    title={`Copy ${label.toLowerCase()} command`}
+    aria-label={copyLabel}
+    title={copyLabel}
   >
     <svg class="icon icon-copy" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <rect x="9" y="9" width="12" height="12" rx="2"></rect>
