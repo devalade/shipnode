@@ -53,7 +53,7 @@ Methods are verbs with one contract each: `.on(server | fleet)`, `.source(dir)` 
 - **Order.** The order of `defineConfig`'s list never matters. Apps compile in dependency order (`.connect()` edges, ties broken by name), so on each server an app deploys after the apps it connects to. Accessories are already ensured before apps. A cycle is an error that names the path.
 - **`.connect()`.** To an accessory: becomes `dependsOn`, which deploys it first and sets `SHIPNODE_<NAME>_HOST` for the app (existing behaviour). To an app: an ordering and documentation edge, shown in `shipnode graph`. To a server or fleet: an error.
 - **No side effects.** Evaluating the config and compiling it never connects to a server or touches the file system beyond loading the config.
-- **Validation stays central.** Composition errors (duplicates, cycles, missing placement, bad references) are reported per resource with a hint; then the compiled object goes through `assembleConfig`, the one place that owns defaults and schema rules.
+- **Validation stays central.** Composition errors (duplicates, cycles, missing placement, bad references, missing addresses or passwords) are all reported together, one per resource with a hint; then the compiled object goes through `assembleConfig`, the one place that owns defaults and schema rules.
 - **Workspace settings.** There is no workspace resource yet. Package manager and lockfile are detected from the repository root as today. Workspace-wide settings are a small options object: `defineConfig(resources, { remotePath, nodeVersion, pkgManager })`.
 
 ### Compatibility
@@ -66,6 +66,9 @@ Methods are verbs with one contract each: `.on(server | fleet)`, `.source(dir)` 
 
 ### Code
 
+Resource and composition brands use `Symbol.for(...)`, because a config file can import a different copy of the package than the CLI that loads it (local install versus global CLI).
+
+
 `src/compose/`, written in Effect v4 per AGENTS.md: tagged errors, one `run*` seam that turns typed failures into a `ConfigError` with one readable line per problem.
 
 ## Not in this slice
@@ -73,7 +76,8 @@ Methods are verbs with one contract each: `.on(server | fleet)`, `.source(dir)` 
 Each is a follow-up with its own decision:
 
 - `DATABASE_URL`/`REDIS_URL` injection from `.connect()`. It needs a secrets story first: the compiled env is written into the release's PM2 file.
-- Monorepo optimizations: one install and one transfer shared by apps on the same server, build graphs from workspace dependencies, Turborepo/Nx task integration. `.source()` maps to today's `appRoot` behaviour.
+- Monorepo optimizations: one install and one transfer shared by apps on the same server, build graphs from workspace dependencies, Turborepo/Nx task integration. `.source()` maps to today's `appRoot` behaviour. Package manager detection for a frontend's local build looks in the app directory, not the repository root, so a pnpm monorepo builds with npm unless `pkgManager` is set; detection should walk up to the workspace root.
+- Binding a database to a reachable address (or a private network) so apps on other servers can use it. Today accessories compiled from `postgres()`/`redis()` listen on loopback and the schema rejects cross-server `.connect()`.
 - Runtimes (`watt`, `orange`), `prebuilt`, Cloudflare and backups as resource methods; until then they stay on the 3.x builder.
 - `plan --json`, `schema --json`, and `--json` on `validate` and `status`.
 - Engine work: a strategy registry, rsync behind the transport seam, injectable deploy services, structured lifecycle events, and fixing the hook context (`release` never set, `exec` options ignored, `env` always `'production'`).

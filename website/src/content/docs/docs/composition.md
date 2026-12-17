@@ -1,0 +1,133 @@
+---
+title: Composition (preview)
+description: Describe servers, apps and databases as separate values and compose them into a deployment.
+---
+
+The composition API describes infrastructure as separate values: a server, a database, a backend. You connect them, pass them to `defineConfig`, and ShipNode works out what runs where and in which order. It compiles to the same configuration the [builder](/docs/configuration/) produces, so deploys, rollbacks, fleets and health checks behave exactly as they do today.
+
+It is a preview. The builder stays supported, and features not listed on this page still need it.
+
+## A single backend
+
+```ts
+import { server, backend, defineConfig } from '@devalade/shipnode';
+
+const production = server('production').ssh('203.0.113.10');
+
+const api = backend('api')
+  .on(production)
+  .port(3000)
+  .domain('api.example.com')
+  .healthCheck('/health');
+
+export default defineConfig([api]);
+```
+
+`.ssh(host, user)` defaults the user to `deploy`, the user `shipnode setup` creates.
+
+## A monorepo with a database
+
+```ts
+import { server, postgres, backend, frontend, worker, defineConfig } from '@devalade/shipnode';
+
+const production = server('production').ssh('203.0.113.10');
+
+const db = postgres('database')
+  .on(production)
+  .password(process.env.DB_PASSWORD);
+
+const api = backend('api')
+  .source('apps/api')
+  .on(production)
+  .connect(db)
+  .port(3000)
+  .domain('api.example.com');
+
+const dashboard = frontend('dashboard')
+  .source('apps/dashboard')
+  .on(production)
+  .connect(api)
+  .domain('app.example.com');
+
+const jobs = worker('jobs')
+  .source('apps/worker')
+  .on(production)
+  .connect(db)
+  .start('node dist/worker.js');
+
+export default defineConfig([api, dashboard, jobs], { remotePath: '/var/www/platform' });
+```
+
+`db` is not in the list: resources reached through `.on()` and `.connect()` are included automatically. The order of the list does not matter either. Here the database starts first, then `api`, then `dashboard`, because `dashboard` connects to `api`.
+
+## A rolling fleet
+
+```ts
+import { server, fleet, backend, defineConfig } from '@devalade/shipnode';
+
+const web = fleet('web')
+  .add(server('web-1').ssh('10.0.0.1'))
+  .add(server('web-2').ssh('10.0.0.2'));
+
+const api = backend('api').on(web).port(3000).domain('api.example.com');
+
+export default defineConfig([api]);
+```
+
+A fleet rolls one server at a time with blue-green on each, the same as `.servers()` and `.on([...])` in the builder. See [Load balancer](/docs/load-balancer/).
+
+## Reusable components
+
+Resources are ordinary values, so a component is a function:
+
+```ts
+function provider(name: string, port: number) {
+  return backend(name)
+    .source(`apps/${name}`)
+    .on(production)
+    .connect(db)
+    .port(port)
+    .domain(`${name}.pay.example.com`);
+}
+
+const providers = [provider('mtn', 3001), provider('moov', 3002), provider('wave', 3003)];
+
+export default defineConfig([providers, gateway]);
+```
+
+Every method returns a new value and leaves the one it was called on unchanged, so a shared base can be extended in several directions safely. Nested arrays are flattened. Calling a component twice with the same arguments is fine; two different definitions with the same name are an error.
+
+## Resources
+
+| Function | What it is | Methods |
+|---|---|---|
+| `server(name)` | A machine you reach over SSH | `.ssh(host, user?)`, `.port(n)`, `.identityFile(path)` |
+| `fleet(name)` | Servers that run the same apps, rolled one at a time | `.add(...servers)` |
+| `backend(name)` | A Node.js app supervised by PM2 | `.source`, `.on`, `.connect`, `.port`, `.domain`, `.healthCheck`, `.zeroDowntime`, `.start`, `.instances`, `.env`, `.preDeploy`, `.postDeploy` |
+| `frontend(name)` | Static files served by Caddy | `.source`, `.on`, `.connect`, `.domain`, `.buildDir`, `.preDeploy`, `.postDeploy` |
+| `worker(name)` | A long-running process without a port | `.source`, `.on`, `.connect`, `.start`, `.instances`, `.env`, `.preDeploy`, `.postDeploy` |
+| `postgres(name)` | PostgreSQL in Docker on one server | `.on`, `.version` (default 17), `.password` (required) |
+| `redis(name)` | Redis in Docker on one server | `.on`, `.version` (default 7) |
+
+`.source(dir)` is the app's directory inside the repository. `defineConfig` takes workspace-wide settings as a second argument: `remotePath`, `nodeVersion` and `pkgManager`.
+
+## What `.connect()` does
+
+- **To a database:** the database is started before the app, and the app gets `SHIPNODE_<NAME>_HOST` (for `postgres('database')`, `SHIPNODE_DATABASE_HOST`): `127.0.0.1` on the same server, otherwise the database server's address. ShipNode does not build `DATABASE_URL` for you yet; build it from that variable and your own credentials.
+- **To another app:** on each server, the app deploys after the apps it connects to. Nothing else changes.
+
+Databases listen on `127.0.0.1` only. An app on another server can't reach them; ShipNode reports that when it validates the config.
+
+## Checking a config
+
+Run `shipnode graph` to see every resource, where it runs, what it depends on, and the deploy order, without connecting to any server. `shipnode graph --json` prints the same for scripts and AI agents. Problems are reported together, one per line, each naming the resource and what to change:
+
+```text
+server:b: has no address. Call .ssh("203.0.113.10").
+app:y: does not say where it runs. Call .on(server) or .on(fleet).
+accessory:database: needs a password. Call .password(process.env.DB_PASSWORD).
+```
+
+## Not covered yet
+
+Use the builder for these for now: the `watt` and `orange` runtimes, prebuilt artifacts, Cloudflare tunnels, backups, custom accessories, and extra PM2 processes inside one app. For monorepos, each app is still installed and transferred on its own, and the package manager is detected from the app's directory rather than the repository root, so set `pkgManager` in `defineConfig` options.

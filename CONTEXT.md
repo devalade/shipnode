@@ -86,9 +86,18 @@ The reverse proxy / static file server configured per-deployment. `CaddyService`
 ### CommandRunner
 Owns config-loading and SSH lifecycle for CLI commands. Each command is pure business logic that receives an already-connected executor.
 
+### Resource
+A value in the composition API (`server`, `fleet`, `backend`, `frontend`, `worker`, `postgres`, `redis`). Immutable: every method returns a new resource. Identified by `kind:name` (`app:api`, `server:production`); backend, frontend and worker share the `app` kind. See ADR-0012.
+
+### Composition
+What `defineConfig([...resources], options)` returns. Resources reached through `.on()` and `.connect()` are discovered, so the list only needs the entry points, in any order. `runCompose` compiles it to a `ShipnodeConfig` through `assembleConfig`; evaluating or compiling one never touches a server.
+
+### Connect
+`.connect()` from an app. To an accessory it becomes `dependsOn` (started first, `SHIPNODE_<NAME>_HOST` injected). To another app it only orders deploys on each server.
+
 ## Architectural Boundaries
 
-- **Config seam**: `assembleConfig` is the only entry point from raw config → trusted config.
+- **Config seam**: `assembleConfig` is the only entry point from raw config → trusted config. Compositions reach it through `runCompose` (`src/compose/`).
 - **Remote seam**: `RemoteExecutor` is the only way services talk to the remote host.
 - **Deployment seam**: `DeployOrchestrator` + `DeploymentStrategy` split invariant sequence from app-specific behaviour.
 - **Fleet seam**: `rollFleet` sits above the orchestrator; the per-replica operation is injected, so deploy and rollback share ordering and partial-failure reporting. Fleet-ness is derived from the `on` target, not declared.
