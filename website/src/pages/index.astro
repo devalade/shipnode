@@ -2,23 +2,25 @@
 import Layout from "../layouts/Layout.astro";
 import InstallCommand from "../components/InstallCommand.astro";
 import Fleet from "../components/Fleet.astro";
+import Runtimes from "../components/Runtimes.astro";
 import Starter from "../components/Starter.astro";
 import "../styles/landing.css";
 
 const github = "https://github.com/devalade/shipnode";
 const steps = [
   ["shipnode init", "Detect your framework and save the server address in shipnode.config.ts."],
-  ["shipnode setup", "Install Node.js, PM2 and Caddy and create a deploy user with passwordless sudo."],
+  ["shipnode setup", "Provision the server for your runtime and create a deploy user with passwordless sudo."],
   ["shipnode deploy", "Build and check the release. Run this command again each time you ship."],
 ];
 ---
-<Layout>
+<Layout description="Deploy Node.js apps and compatible Cloudflare Workers to your servers over SSH. Choose PM2, wattpm or OpenOrange with health checks, HTTPS and rollback.">
   <div class="landing">
     <header>
       <a href="/" class="wordmark">
         <img src="/shipnode-mark.svg" alt="" width="38" height="38" />ShipNode
       </a>
       <nav aria-label="Main">
+        <a href="#runtimes">Runtimes</a>
         <a href="#fleet">Fleet demo</a>
         <a href="#get-started">Get started</a>
         <a href="/docs/">Docs</a>
@@ -33,7 +35,7 @@ const steps = [
       <section class="intro">
         <span class="tag">ShipNode CLI</span>
         <h1>Deploy Node.js to your own VPS</h1>
-        <p>Skip the manual SSH sessions. ShipNode sets up your first server and rolls out releases across your fleet, one health check at a time.</p>
+        <p>Deploy Node.js apps and Cloudflare Workers over SSH. ShipNode sets up your servers and checks each release before switching traffic.</p>
         <div class="commands" id="commands">
           <InstallCommand label="Install" command="npm install -g @devalade/shipnode" />
           <InstallCommand label="Deploy" command="shipnode up 203.0.113.10" />
@@ -64,6 +66,7 @@ const steps = [
           </article>
         </div>
       </section>
+      <Runtimes />
       <Starter />
       <section>
         <h2>Deploy step by step</h2>

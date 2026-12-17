@@ -1,0 +1,48 @@
+---
+const runtimes = [
+  { name:'PM2', slug:'pm2', label:'Node.js processes', color:'#ff8848', description:'Run an API, queue consumer or scheduled job. PM2 supervises each process and restarts it if it exits.' },
+  { name:'wattpm', slug:'watt', label:'Worker threads', color:'#79baff', description:'Use multiple CPU cores on Linux. Threads share one port, and systemd supervises the process.' },
+  { name:'OpenOrange', slug:'orange', label:'Cloudflare Workers', color:'#ffbd43', description:'Move a compatible Worker to your VPS. Keep using Durable Objects, D1 and KV with a local Rivet engine.' },
+];
+---
+<section id="runtimes">
+  <h2>Supported runtimes</h2>
+  <div class="options">
+    {runtimes.map(({ name, slug, label, color, description },index) => (
+      <article>
+        <svg width="76" height="80" viewBox="0 0 76 80" stroke="#242424" stroke-width="1.4" stroke-linejoin="round" fill="white" aria-hidden="true">
+          {Array.from({length:3},(_,i) => (
+            <g transform={`translate(38 ${47-i*14})`}>
+              <path d="M-32 0 0 16 32 0v10L0 26-32 10Z"/>
+              <path d="M32 0 0 16v10l32-16Z" fill={color}/>
+              <path d="M-32 0 0-16 32 0 0 16Z" fill={i===2?color:'white'}/>
+              <path d="M-26 8l12 6"/>
+              <circle cx="-7" cy="17" r="1.6" fill={color}/>
+            </g>
+          ))}
+          <g transform="matrix(1 .5 -1 .5 38 19)" fill="none" stroke-width="2.4">
+            <path d={["M-10-7l7 7-7 7M1 7h10","M-10-8h20M-10 0h20M-10 8h20","M-12 6H9a5 5 0 0 0 0-10A9 9 0 0 0-8-4a5 5 0 0 0-4 10Z"][index]}/>
+          </g>
+        </svg>
+        <h3>{name}</h3>
+        <small>{label}</small>
+        <p>{description}</p>
+        <a href={`/docs/${slug}/`}>{index===2 ? 'Move a Worker to your VPS' : 'Configure ' + name} →</a>
+      </article>
+    ))}
+  </div>
+</section>
+<style>
+  .options { display:grid; grid-template-columns:repeat(3,1fr); gap:1px; background:var(--line); border:1px solid var(--line); }
+  .options article { border:none; display:flex; flex-direction:column; align-items:flex-start; }
+  .options h3 { margin:20px 0 0; font-size:26px; }
+  .options small { color:#626262; font:13px var(--font-mono); }
+  .options p { margin:20px 0 8px; flex:1; }
+  .options a { font-size:15px; }
+  @media(max-width:800px){
+    .options { grid-template-columns:1fr; }
+    .options article { display:block; }
+    .options svg { float:right; width:54px; height:56px; }
+    .options h3 { margin:0; }
+  }
+</style>
