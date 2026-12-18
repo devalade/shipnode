@@ -73,6 +73,7 @@ program
   .command('status')
   .description('Check application status')
   .option('--app <name>', 'Target a specific app')
+  .option('--json', 'Print the snapshot as JSON')
   .option('--config <path>', 'Use a specific config file')
   .option('--on <server>', 'Target a specific server')
   .action(async (opts) => (await import('./commands/status.js')).cmdStatus(process.cwd(), opts));
@@ -92,6 +93,19 @@ program
   .option('--skip-build', 'Skip the build step')
   .option('--config <path>', 'Use a specific config file')
   .action(async (opts) => (await import('./commands/plan.js')).cmdPlan(process.cwd(), opts));
+
+program
+  .command('validate')
+  .description('Validate the configuration and list its apps, servers and accessories')
+  .option('--json', 'Print the validation result as JSON')
+  .option('--config <path>', 'Use a specific config file')
+  .action(async (opts) => (await import('./commands/config.js')).cmdValidate(process.cwd(), opts));
+
+program
+  .command('schema')
+  .description('Print the configuration JSON Schema and composition resource catalog')
+  .option('--json', 'Print the schema and catalog as JSON')
+  .action(async (opts) => (await import('./commands/schema.js')).cmdSchema(opts));
 
 // ── Release management ────────────────────────────────────────────
 
@@ -243,6 +257,7 @@ config.command('show')
 
 config.command('validate')
   .description('Validate configuration file')
+  .option('--json', 'Print the validation result as JSON')
   .option('--config <path>', 'Use a specific config file')
   .action(async (opts) => (await import('./commands/config.js')).cmdConfigValidate(process.cwd(), opts));
 

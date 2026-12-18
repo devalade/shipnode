@@ -1,5 +1,7 @@
 import { Cause, Effect, Exit } from 'effect';
+import { ZodError } from 'zod';
 import { expandTarget } from '../domain/servers.js';
+import { ConfigError } from '../shared/errors.js';
 import type { ShipnodeConfig } from '../shared/types.js';
 import { compileComposition, type Composition } from './compile.js';
 import { CompositionInvalid, type CompositionIssue } from './errors.js';
@@ -105,6 +107,26 @@ function describeCompositionResource(resource: Resource, config: ShipnodeConfig)
         placement,
       };
   }
+}
+
+export function configErrorIssues(error: unknown): CompositionIssue[] {
+  if (error instanceof ConfigError) {
+    return [{ resource: 'config', message: error.message, hint: '' }];
+  }
+  if (error instanceof ZodError) {
+    return error.issues.map((issue) => {
+      const path = issue.path.map(String).join('.');
+      return {
+        resource: 'config',
+        message: issue.message,
+        hint: path === '' ? '' : `check ${path}`,
+      };
+    });
+  }
+  if (error instanceof Error) {
+    return [{ resource: 'config', message: error.message, hint: '' }];
+  }
+  return [{ resource: 'config', message: String(error), hint: '' }];
 }
 
 export function inspectComposition(c: Composition): GraphView {

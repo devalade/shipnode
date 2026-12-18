@@ -2,9 +2,52 @@ import { resolve } from 'path';
 import { pathExists } from 'fs-extra';
 import { runLocalCommand } from '../runner.js';
 import { ui } from '../ui.js';
-import { loadConfig } from '../../config/loader.js';
+import { importConfigModule, loadConfig } from '../../config/loader.js';
+import { isComposition, runCompose } from '../../compose/compile.js';
+import { describeCompositionIssues, type CompositionIssue } from '../../compose/errors.js';
+import { configErrorIssues, inspectComposition } from '../../compose/inspect.js';
 import { getActiveApp } from '../../domain/workspace.js';
-import type { ShipnodeApp } from '../../shared/types.js';
+import type { ShipnodeApp, ShipnodeConfig } from '../../shared/types.js';
+
+export type ValidateResult =
+  | { ok: true; apps: string[]; servers: string[]; accessories: string[] }
+  | { ok: false; issues: CompositionIssue[] };
+
+export async function validateWorkspace(cwd: string, configPath?: string): Promise<ValidateResult> {
+  let config: ShipnodeConfig;
+  try {
+    const raw = await importConfigModule(cwd, configPath);
+    if (isComposition(raw)) {
+      const view = inspectComposition(raw);
+      if (!view.ok) {
+        return { ok: false, issues: [...view.issues] };
+      }
+      config = runCompose(raw);
+    } else {
+      config = await loadConfig(cwd, configPath);
+    }
+  } catch (error) {
+    return { ok: false, issues: configErrorIssues(error) };
+  }
+
+  return {
+    ok: true,
+    apps: config.apps.map((app) => app.name),
+    servers: Object.keys(config.servers),
+    accessories: Object.keys(config.accessories ?? {}),
+  };
+}
+
+function printValidateIssues(issues: CompositionIssue[]): void {
+  if (issues.length === 1) {
+    const [issue] = issues;
+    if (issue !== undefined) {
+      ui.error(issue.hint.trim() === '' ? issue.message : describeCompositionIssues([issue]));
+    }
+    return;
+  }
+  ui.error(describeCompositionIssues(issues));
+}
 
 function showApp(app: ShipnodeApp, nodeVersion: string): void {
   ui.section(`App: ${app.name}`, [
@@ -114,15 +157,33 @@ export async function cmdConfigShow(
   );
 }
 
-export async function cmdConfigValidate(cwd: string, options: { config?: string }): Promise<void> {
-  try {
-    await loadConfig(cwd, options.config);
-    ui.success('Configuration is valid');
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    ui.error(message);
-    process.exit(1);
+export async function cmdValidate(
+  cwd: string,
+  options: { config?: string; json?: boolean },
+): Promise<void> {
+  const result = await validateWorkspace(cwd, options.config);
+
+  if (options.json) {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    if (!result.ok) {
+      process.exitCode = 1;
+    }
+    return;
   }
+
+  if (result.ok) {
+    ui.success('Configuration is valid');
+    return;
+  }
+  printValidateIssues(result.issues);
+  process.exitCode = 1;
+}
+
+export async function cmdConfigValidate(
+  cwd: string,
+  options: { config?: string; json?: boolean },
+): Promise<void> {
+  await cmdValidate(cwd, options);
 }
 
 export async function cmdConfigPath(cwd: string, options: { config?: string }): Promise<void> {

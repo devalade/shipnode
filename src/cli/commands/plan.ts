@@ -1,11 +1,9 @@
-import { ZodError } from 'zod';
 import { isComposition, runCompose } from '../../compose/compile.js';
 import { describeCompositionIssues, type CompositionIssue } from '../../compose/errors.js';
-import { inspectComposition } from '../../compose/inspect.js';
+import { configErrorIssues, inspectComposition } from '../../compose/inspect.js';
 import { importConfigModule, loadConfig } from '../../config/loader.js';
 import { buildDeployPlan, type DeployPlan } from '../../domain/plan.js';
 import { configForAppResult } from '../../domain/servers.js';
-import { ConfigError } from '../../shared/errors.js';
 import {
   AmbiguousServerTargetError,
   MissingServerTargetError,
@@ -21,26 +19,6 @@ import { printDryRunPlan } from './deploy.js';
 type PlanResult =
   | { ok: true; plan: DeployPlan }
   | { ok: false; issues: CompositionIssue[] };
-
-function configErrorIssues(error: unknown): CompositionIssue[] {
-  if (error instanceof ConfigError) {
-    return [{ resource: 'config', message: error.message, hint: '' }];
-  }
-  if (error instanceof ZodError) {
-    return error.issues.map((issue) => {
-      const path = issue.path.map(String).join('.');
-      return {
-        resource: 'config',
-        message: issue.message,
-        hint: path === '' ? '' : `check ${path}`,
-      };
-    });
-  }
-  if (error instanceof Error) {
-    return [{ resource: 'config', message: error.message, hint: '' }];
-  }
-  return [{ resource: 'config', message: String(error), hint: '' }];
-}
 
 function targetIssue(error: AppTargetError | ServerTargetError, appName?: string): CompositionIssue {
   if (error instanceof UnknownAppError) {

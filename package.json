@@ -42,7 +42,8 @@
     "ora": "^8.1.1",
     "react": "^19.0.0",
     "ssh2": "^1.16.0",
-    "zod": "^3.24.1"
+    "zod": "^3.24.1",
+    "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
     "@types/fs-extra": "^11.0.4",
