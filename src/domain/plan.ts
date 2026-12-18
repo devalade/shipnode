@@ -33,6 +33,8 @@ export interface PlanPm2App {
   name: string;
   port?: number;
   primaryOnly: boolean;
+  /** Names only: values can hold secrets such as a database password. */
+  env: string[];
 }
 
 export interface PlanBuild {
@@ -274,6 +276,7 @@ function buildAppPlan(
         const planned: PlanPm2App = {
           name: getPm2Name(namespace, entry.name),
           primaryOnly: entry.placement === 'primary',
+          env: Object.keys(entry.env ?? {}).sort(),
         };
         if (entry.port !== undefined) {
           planned.port = entry.port;

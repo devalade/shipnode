@@ -10,6 +10,7 @@ import type {
   ShipnodeConfig,
   SshConfig,
 } from '../shared/types.js';
+import { LOCAL_ACCESSORY_HOST } from '../domain/networking.js';
 import { CompositionInvalid, describeCompositionIssues, type CompositionIssue } from './errors.js';
 import { analyzeGraph, type ResourceInput } from './graph.js';
 import {
@@ -108,10 +109,170 @@ function resolveAccessoryOn(
   return target.name;
 }
 
+function envPrefix(name: string): string {
+  return name.toUpperCase().replace(/[^A-Z0-9]/g, '_');
+}
+
+function appServerNames(
+  app: AppResource,
+  servers: ReadonlyArray<ServerResource>,
+): string[] | undefined {
+  const target = app.definition.on;
+  if (target === undefined) {
+    if (servers.length === 1) {
+      const only = servers[0];
+      return only === undefined ? undefined : [only.name];
+    }
+    return undefined;
+  }
+  if (!isResource(target)) {
+    return undefined;
+  }
+  if (target.kind === 'server') {
+    return [target.name];
+  }
+  if (target.kind !== 'fleet') {
+    return undefined;
+  }
+  const members = target.definition.servers;
+  if (members.length === 0) {
+    return undefined;
+  }
+  return members.map((member) => member.name);
+}
+
+function accessoryServerName(
+  accessory: AccessoryResource,
+  servers: ReadonlyArray<ServerResource>,
+): string | undefined {
+  const target = accessory.definition.on;
+  if (target === undefined) {
+    if (servers.length === 1) {
+      const only = servers[0];
+      return only?.name;
+    }
+    return undefined;
+  }
+  if (!isResource(target) || target.kind !== 'server') {
+    return undefined;
+  }
+  return target.name;
+}
+
+function connectHost(
+  targetServers: ReadonlyArray<string> | undefined,
+  appServers: ReadonlyArray<string> | undefined,
+  serversByName: ReadonlyMap<string, ServerResource>,
+): string | undefined {
+  if (targetServers === undefined || targetServers.length === 0) {
+    return undefined;
+  }
+  const targetServer = targetServers[0];
+  if (targetServer === undefined) {
+    return undefined;
+  }
+  if (
+    targetServers.length === 1 &&
+    appServers !== undefined &&
+    appServers.length === 1 &&
+    appServers[0] === targetServer
+  ) {
+    return LOCAL_ACCESSORY_HOST;
+  }
+  const server = serversByName.get(targetServer);
+  const host = server?.definition.ssh.host;
+  if (host === undefined || host.length === 0) {
+    return undefined;
+  }
+  return host;
+}
+
+function connectEnv(
+  app: AppResource,
+  servers: ReadonlyArray<ServerResource>,
+  serversByName: ReadonlyMap<string, ServerResource>,
+  issues: CompositionIssue[],
+  conflicted: ReadonlySet<string>,
+  reportedUnreachable: Set<string>,
+): Record<string, string> {
+  const injected: Record<string, string> = {};
+  if (app.definition.appKind === 'frontend') {
+    return injected;
+  }
+  const appServers = appServerNames(app, servers);
+  const postgresUrls: string[] = [];
+  const redisUrls: string[] = [];
+
+  for (const target of app.definition.connect) {
+    if (!isResource(target)) {
+      continue;
+    }
+    if (target.kind === 'accessory') {
+      const accessoryServer = accessoryServerName(target, servers);
+      const host = connectHost(
+        accessoryServer === undefined ? undefined : [accessoryServer],
+        appServers,
+        serversByName,
+      );
+      if (host === undefined) {
+        continue;
+      }
+      if (target.definition.service === 'postgres') {
+        const password = target.definition.password ?? '';
+        const value = `postgres://postgres:${encodeURIComponent(password)}@${host}:5432/postgres`;
+        injected[`${envPrefix(target.name)}_URL`] = value;
+        postgresUrls.push(value);
+      } else if (target.definition.service === 'redis') {
+        const value = `redis://${host}:6379`;
+        injected[`${envPrefix(target.name)}_URL`] = value;
+        redisUrls.push(value);
+      }
+      continue;
+    }
+    if (target.kind !== 'app' || target.definition.appKind !== 'backend') {
+      continue;
+    }
+    let value: string | undefined;
+    if (target.definition.domain !== undefined) {
+      value = `https://${target.definition.domain}`;
+    } else if (target.definition.port !== undefined) {
+      const host = connectHost(appServerNames(target, servers), appServers, serversByName);
+      if (host !== undefined) {
+        value = `http://${host}:${target.definition.port}`;
+      }
+    } else if (!conflicted.has(target.id) && !reportedUnreachable.has(target.id)) {
+      reportedUnreachable.add(target.id);
+      issues.push({
+        resource: target.id,
+        message: 'is not reachable',
+        hint: 'give it a .port() or a .domain()',
+      });
+    }
+    if (value !== undefined) {
+      injected[`${envPrefix(target.name)}_URL`] = value;
+    }
+  }
+
+  if (postgresUrls.length === 1) {
+    const only = postgresUrls[0];
+    if (only !== undefined) {
+      injected.DATABASE_URL = only;
+    }
+  }
+  if (redisUrls.length === 1) {
+    const only = redisUrls[0];
+    if (only !== undefined) {
+      injected.REDIS_URL = only;
+    }
+  }
+  return injected;
+}
+
 function compileApp(
   app: AppResource,
   on: string | string[] | undefined,
   dependsOn: ReadonlyArray<string>,
+  injectedEnv: Readonly<Record<string, string>>,
 ): AppInput {
   const def = app.definition;
   const base = (appType: 'backend' | 'frontend'): AppInput => {
@@ -154,8 +315,9 @@ function compileApp(
       if (def.instances !== undefined) {
         process.instances = def.instances;
       }
-      if (def.env !== undefined && Object.keys(def.env).length > 0) {
-        process.env = { ...def.env };
+      const env = { ...injectedEnv, ...(def.env ?? {}) };
+      if (Object.keys(env).length > 0) {
+        process.env = env;
       }
       input.pm2 = { apps: [process] };
       if (def.healthCheck !== undefined) {
@@ -175,8 +337,9 @@ function compileApp(
       if (def.instances !== undefined) {
         process.instances = def.instances;
       }
-      if (def.env !== undefined && Object.keys(def.env).length > 0) {
-        process.env = { ...def.env };
+      const env = { ...injectedEnv, ...(def.env ?? {}) };
+      if (Object.keys(env).length > 0) {
+        process.env = env;
       }
       input.pm2 = { apps: [process] };
       input.healthCheck = { enabled: false };
@@ -323,8 +486,15 @@ export function compileComposition(
       servers[serverResource.name] = entry;
     }
 
+    const serversByName = new Map(serverResources.map((server) => [server.name, server]));
+    const conflicted = new Set(
+      graphIssues
+        .filter((issue) => issue.message === 'is defined twice with different settings')
+        .map((issue) => issue.resource),
+    );
     const apps: AppInput[] = [];
     const appIds: string[] = [];
+    const reportedUnreachable = new Set<string>();
     for (const resource of graph.resources) {
       if (resource.kind !== 'app') {
         continue;
@@ -336,7 +506,15 @@ export function compileComposition(
           dependsOn.push(target.name);
         }
       }
-      apps.push(compileApp(resource, on, dependsOn));
+      const injectedEnv = connectEnv(
+        resource,
+        serverResources,
+        serversByName,
+        issues,
+        conflicted,
+        reportedUnreachable,
+      );
+      apps.push(compileApp(resource, on, dependsOn, injectedEnv));
       appIds.push(resource.id);
     }
 

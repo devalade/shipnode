@@ -377,6 +377,17 @@ describe('BackendStrategy.startApp', () => {
     expect(history[2].command).toContain('pm2 save');
   });
 
+  it('creates the ecosystem file with mode 600 for the deploy user', async () => {
+    const strategy = makeStrategy(makeConfig(), '/local/project');
+    const executor = new FakeRemoteExecutor();
+    await strategy.startApp!(makeCtx(executor));
+
+    const writeCmd = executor.getHistory()[0].command;
+    expect(writeCmd).toContain('umask 077');
+    expect(writeCmd).toContain('chmod 600');
+    expect(writeCmd).toContain('/var/www/app/releases/20240101/ecosystem.config.cjs');
+  });
+
   it('ecosystem file contains app name and port', async () => {
     const strategy = makeStrategy(
       makeConfig({ pm2: { name: 'api-server' }, backend: { port: 8080 } }),

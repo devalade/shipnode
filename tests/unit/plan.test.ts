@@ -224,8 +224,8 @@ describe('buildDeployPlan', () => {
     expect(app.rolling).toBe(true);
     expect(app.appRoot).toBe('(repo root)');
     expect(app.pm2).toEqual([
-      { name: 'api', port: 3000, primaryOnly: false },
-      { name: 'api-scheduler', primaryOnly: true },
+      { name: 'api', port: 3000, primaryOnly: false, env: [] },
+      { name: 'api-scheduler', primaryOnly: true, env: [] },
     ]);
     expect(app.build).toEqual({ skipped: true, where: 'remote' });
     expect(app.steps).toContain('Roll replica 1 of 2');

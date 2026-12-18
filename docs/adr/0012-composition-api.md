@@ -51,7 +51,7 @@ Methods are verbs with one contract each: `.on(server | fleet)`, `.source(dir)` 
 - **Discovery.** `defineConfig` takes resources and arrays of them, nested to any depth. Resources reached through `.on()` and `.connect()` are included without being listed.
 - **Duplicates.** The same object reached twice is one resource. Two different objects with the same identity are accepted only if their definitions are equal, so a component function called twice is harmless; otherwise it is an error naming both.
 - **Order.** The order of `defineConfig`'s list never matters. Apps compile in dependency order (`.connect()` edges, ties broken by name), so on each server an app deploys after the apps it connects to. Accessories are already ensured before apps. A cycle is an error that names the path.
-- **`.connect()`.** To an accessory: becomes `dependsOn`, which deploys it first and sets `SHIPNODE_<NAME>_HOST` for the app (existing behaviour). To an app: an ordering and documentation edge, shown in `shipnode graph`. To a server or fleet: an error.
+- **`.connect()`.** To an accessory: becomes `dependsOn`, which deploys it first, sets `SHIPNODE_<NAME>_HOST` (existing behaviour), and injects the connection variables described under [Connection variables](#connection-variables). To an app: an ordering and documentation edge, shown in `shipnode graph`; when the target is a backend it also injects a URL variable. To a server or fleet: an error.
 - **No side effects.** Evaluating the config and compiling it never connects to a server or touches the file system beyond loading the config.
 - **Validation stays central.** Composition errors (duplicates, cycles, missing placement, bad references, missing addresses or passwords) are all reported together, one per resource with a hint; then the compiled object goes through `assembleConfig`, the one place that owns defaults and schema rules.
 - **Workspace settings.** There is no workspace resource yet. Package manager and lockfile are detected from the repository root as today. Workspace-wide settings are a small options object: `defineConfig(resources, { remotePath, nodeVersion, pkgManager })`.
@@ -71,11 +71,26 @@ Resource and composition brands use `Symbol.for(...)`, because a config file can
 
 `src/compose/`, written in Effect v4 per AGENTS.md: tagged errors, one `run*` seam that turns typed failures into a `ConfigError` with one readable line per problem.
 
+## Connection variables
+
+For each `.connect(target)` on a backend or a worker, the compiler injects env vars into the app's PM2 process env. The name prefix is the target resource name uppercased, with non-alphanumerics turned into `_`.
+
+- **Postgres:** `postgres://postgres:<urlencoded password>@<host>:5432/postgres` as `<NAME>_URL`. When the app connects to exactly one postgres, also set `DATABASE_URL` to the same value.
+- **Redis:** `redis://<host>:6379` as `<NAME>_URL`. When the app connects to exactly one redis, also set `REDIS_URL` to the same value.
+- **Backend app:** connecting to a backend injects `<NAME>_URL`:
+  - `https://<domain>` when the target has a domain.
+  - `http://<host>:<port>` when it has a port and no domain.
+  - Neither is a `CompositionIssue` saying it is not reachable, with the hint `give it a .port() or a .domain()`.
+  Connecting to a frontend or a worker adds nothing.
+- **Host:** `127.0.0.1` when the target and the app run on the same single server; otherwise the target server's SSH host. Cross-server databases are still rejected by the existing loopback check.
+- **Overrides:** values set with `.env({...})` always win over injected ones.
+- **Frontends:** `.connect()` from a frontend injects nothing, because a frontend has no runtime process; it remains an ordering edge only.
+- **Secrets:** the compiled env, including database passwords, lands in `ecosystem*.config.cjs` inside each release. `writeEcosystem` writes the file under `umask 077` and `chmod 600`, so the password reaches the server only in mode-600 files owned by the deploy user. The PM2 env is also what `shipnode plan --json` reads, so the injected variable names show up there per app.
+
 ## Not in this slice
 
 Each is a follow-up with its own decision:
 
-- `DATABASE_URL`/`REDIS_URL` injection from `.connect()`. It needs a secrets story first: the compiled env is written into the release's PM2 file.
 - Monorepo optimizations: one install and one transfer shared by apps on the same server, build graphs from workspace dependencies, Turborepo/Nx task integration. `.source()` maps to today's `appRoot` behaviour. Package manager detection for a frontend's local build looks in the app directory, not the repository root, so a pnpm monorepo builds with npm unless `pkgManager` is set; detection should walk up to the workspace root.
 - Binding a database to a reachable address (or a private network) so apps on other servers can use it. Today accessories compiled from `postgres()`/`redis()` listen on loopback and the schema rejects cross-server `.connect()`.
 - Runtimes (`watt`, `orange`), `prebuilt`, Cloudflare and backups as resource methods; until then they stay on the 3.x builder.

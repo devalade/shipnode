@@ -113,8 +113,18 @@ Every method returns a new value and leaves the one it was called on unchanged, 
 
 ## What `.connect()` does
 
-- **To a database:** the database is started before the app, and the app gets `SHIPNODE_<NAME>_HOST` (for `postgres('database')`, `SHIPNODE_DATABASE_HOST`): `127.0.0.1` on the same server, otherwise the database server's address. ShipNode does not build `DATABASE_URL` for you yet; build it from that variable and your own credentials.
-- **To another app:** on each server, the app deploys after the apps it connects to. Nothing else changes.
+For each connection on a backend or worker, ShipNode injects env vars into the app's compiled PM2 env. The variable prefix is the target resource name uppercased, with non-alphanumerics turned into `_`.
+
+- **To a database:** the database is started before the app, the app gets `SHIPNODE_<NAME>_HOST` (for `postgres('database')`, `SHIPNODE_DATABASE_HOST`), and a URL:
+  - Postgres: `<NAME>_URL=postgres://postgres:<urlencoded password>@<host>:5432/postgres`. If the app connects to exactly one postgres, `DATABASE_URL` is set to the same value too.
+  - Redis: `<NAME>_URL=redis://<host>:6379`. If the app connects to exactly one redis, `REDIS_URL` is set to the same value too.
+- **To another backend:** on each server, the app deploys after the backend it connects to, and gets `<NAME>_URL`: `https://<domain>` if that backend has a domain, otherwise `http://<host>:<port>` from its port. A connected backend with neither is reported as not reachable: give it a `.port()` or a `.domain()`.
+- **To a worker or frontend:** adds nothing to the env.
+- **From a frontend:** `.connect()` injects nothing, because a frontend has no runtime process. It remains an ordering edge only.
+
+`<host>` is `127.0.0.1` when the target and the app run on the same single server, and the target server's SSH host otherwise. Values you set with `.env({...})` always win over injected ones.
+
+The compiled env, including database passwords, is written to `ecosystem*.config.cjs` inside each release with mode 600 (`umask 077` and `chmod 600`), so the password reaches the server only in mode-600 files owned by the deploy user.
 
 Databases listen on `127.0.0.1` only. An app on another server can't reach them; ShipNode reports that when it validates the config.
 

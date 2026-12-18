@@ -544,7 +544,9 @@ export class BackendStrategy implements DeploymentStrategy {
 
   private async writeEcosystem(ctx: StrategyContext, writePath: string, content: string): Promise<void> {
     const escaped = content.replace(/'/g, "'\"'\"'");
-    await ctx.executor.execOrThrow(`echo '${escaped}' > "${writePath}"`);
+    await ctx.executor.execOrThrow(
+      `(umask 077 && echo '${escaped}' > "${writePath}" && chmod 600 "${writePath}")`,
+    );
   }
 
   /**

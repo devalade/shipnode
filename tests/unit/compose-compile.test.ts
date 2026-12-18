@@ -247,6 +247,7 @@ describe('compiling accessories', () => {
     });
     expect(config.apps[0]?.dependsOn).toEqual(['database']);
     expect(config.apps[0]?.pm2?.apps[0]?.env).toEqual({
+      DATABASE_URL: 'postgres://postgres:secret@127.0.0.1:5432/postgres',
       SHIPNODE_DATABASE_HOST: '127.0.0.1',
     });
   });
@@ -308,6 +309,112 @@ describe('compiling accessories', () => {
         hint: 'run it on another server',
       },
     ]);
+  });
+});
+
+describe('connection variables', () => {
+  it('injects connection URLs and lets .env() override them', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const db = postgres('db').on(production).password('p@ss/w?rd');
+    const cache = redis('cache').on(production);
+    const otherApi = backend('otherApi').on(production).port(4000);
+    const api = backend('api')
+      .on(production)
+      .port(3000)
+      .domain('api.example.com')
+      .connect(db, cache, otherApi)
+      .env({ DATABASE_URL: 'x' });
+
+    const config = runCompose(composition([api]));
+    const app = config.apps.find((candidate) => candidate.name === 'api');
+
+    expect(app?.pm2?.apps[0]?.env).toEqual({
+      DB_URL: 'postgres://postgres:p%40ss%2Fw%3Frd@127.0.0.1:5432/postgres',
+      DATABASE_URL: 'x',
+      CACHE_URL: 'redis://127.0.0.1:6379',
+      REDIS_URL: 'redis://127.0.0.1:6379',
+      OTHERAPI_URL: 'http://127.0.0.1:4000',
+      SHIPNODE_DB_HOST: '127.0.0.1',
+      SHIPNODE_CACHE_HOST: '127.0.0.1',
+    });
+  });
+
+  it('uses a connected backend domain for its URL', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const gateway = backend('gateway').on(production).port(4000).domain('gateway.example.com');
+    const api = backend('api').on(production).port(3000).connect(gateway);
+
+    const config = runCompose(composition([api]));
+    const env = config.apps.find((app) => app.name === 'api')?.pm2?.apps[0]?.env;
+
+    expect(env).toMatchObject({ GATEWAY_URL: 'https://gateway.example.com' });
+  });
+
+  it('uses the target server ssh host for a backend on another server', () => {
+    const first = server('first').ssh('10.0.0.1');
+    const second = server('second').ssh('10.0.0.2');
+    const other = backend('other').on(second).port(4000);
+    const api = backend('api').on(first).port(3000).connect(other);
+
+    const config = runCompose(composition([api]));
+    const env = config.apps.find((app) => app.name === 'api')?.pm2?.apps[0]?.env;
+
+    expect(env).toMatchObject({ OTHER_URL: 'http://10.0.0.2:4000' });
+  });
+
+  it('reports a connected backend with no port or domain as not reachable', async () => {
+    const production = server('production').ssh('203.0.113.10');
+    const other = backend('other').on(production);
+    const api = backend('api').on(production).port(3000).connect(other);
+
+    const issues = await compileIssues(composition([api]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'app:other',
+        message: 'is not reachable',
+        hint: 'give it a .port() or a .domain()',
+      },
+    ]);
+  });
+
+  it('injects connection variables into a worker', () => {
+    const production = server('production').ssh('10.0.0.4');
+    const db = postgres('primary').on(production).password('secret');
+    const jobs = worker('jobs').on(production).connect(db).start('node worker.js');
+
+    const config = runCompose(composition([jobs]));
+    const env = config.apps[0]?.pm2?.apps[0]?.env;
+
+    expect(env).toMatchObject({
+      PRIMARY_URL: 'postgres://postgres:secret@127.0.0.1:5432/postgres',
+      DATABASE_URL: 'postgres://postgres:secret@127.0.0.1:5432/postgres',
+      SHIPNODE_PRIMARY_HOST: '127.0.0.1',
+    });
+  });
+
+  it('adds nothing when connecting to a worker or frontend', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const jobs = worker('jobs').on(production).start('node worker.js');
+    const web = frontend('web').on(production).domain('example.com');
+    const api = backend('api').on(production).port(3000).connect(jobs, web);
+
+    const config = runCompose(composition([api, jobs, web]));
+    const env = config.apps.find((app) => app.name === 'api')?.pm2?.apps[0]?.env;
+
+    expect(env).toBeUndefined();
+  });
+
+  it('keeps frontend .connect() as ordering only and injects nothing', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const api = backend('api').on(production);
+    const web = frontend('web').on(production).connect(api).domain('example.com');
+
+    const config = runCompose(composition([web]));
+
+    expect(config.apps.map((app) => app.name)).toEqual(['api', 'web']);
+    expect(config.apps.find((app) => app.name === 'web')?.pm2).toBeUndefined();
+    expect(config.apps.find((app) => app.name === 'api')?.pm2?.apps[0]?.env).toBeUndefined();
   });
 });
 
