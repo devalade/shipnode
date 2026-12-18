@@ -11,6 +11,9 @@ import type { BuildLocation } from '../../domain/deploy/hot-sync.js';
 import { rollFleet, type FleetEvent } from '../../domain/deploy/fleet.js';
 import { newReleaseId } from '../../domain/deploy/orchestrator.js';
 import { SshConnection } from '../../infrastructure/ssh/connection.js';
+import { AccessoryService } from '../../services/accessory.service.js';
+import { fleetFirewallRules } from '../../domain/networking.js';
+import { dockerUserRules } from '../../infrastructure/provisioning/security.js';
 import {
   buildDeployPlan,
   dependencyWarnings,
@@ -127,7 +130,14 @@ export async function cmdDeploy(cwd: string, options: { dryRun?: boolean; skipBu
         }
       }
 
-      const deployer = new DeployService(new LoggingExecutor(executor), deployConfig);
+      // An accessory another server connects to is published beyond loopback.
+      // Deploy limits it to those servers itself rather than leaving it open
+      // until someone remembers to run `shipnode harden`.
+      const logged = new LoggingExecutor(executor);
+      const [firewallScript] = dockerUserRules(fleetFirewallRules(workspaceConfig, serverName));
+      const deployer = new DeployService(logged, deployConfig, {
+        accessories: new AccessoryService(logged, deployConfig, firewallScript),
+      });
       await deployer.execute(cwd, options.skipBuild ?? false);
 
       const lines: string[] = [

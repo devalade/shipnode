@@ -149,7 +149,7 @@ describe('deploy command dry run', () => {
     }, false);
 
     const output = vi.mocked(ui.note).mock.calls.at(-1)?.[0] ?? '';
-    expect(output).toContain('SHIPNODE_REDIS_HOST=2.3.4.5 is set for api');
+    expect(output).toContain('reaches it through SHIPNODE_REDIS_HOST=2.3.4.5');
   });
 
   it('describes a fleet app once, with the roll and the replica site', () => {

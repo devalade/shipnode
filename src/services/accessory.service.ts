@@ -93,6 +93,12 @@ export class AccessoryService {
   constructor(
     private executor: RemoteExecutor,
     private config: ShipnodeConfig,
+    /**
+     * DOCKER-USER rules that limit this server's published accessory ports to
+     * the servers that consume them. Applied right after the containers start,
+     * so a database another server reaches is never left open to everyone.
+     */
+    private firewallScript?: string,
   ) {}
 
   async ensureAll(): Promise<void> {
@@ -103,6 +109,9 @@ export class AccessoryService {
           `sudo docker exec ${shellQuote(getAccessoryContainerName(name))} sh -lc ${shellQuote(accessory.healthCheck.command)}`,
         );
       }
+    }
+    if (this.firewallScript !== undefined) {
+      await this.executor.execOrThrow(this.firewallScript);
     }
   }
 

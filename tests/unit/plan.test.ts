@@ -148,8 +148,8 @@ describe('buildDeployPlan', () => {
     expect(app.hints).toHaveLength(2);
     expect(app.hints[0]).toContain('SHIPNODE_POSTGRES_HOST=2.2.2.2');
     expect(app.hints[1]).toBe(
-      'postgres on data listens on 0.0.0.0:5432; run `shipnode harden --on data` so only web can reach it, ' +
-      'or give data a .privateAddress()',
+      'postgres on data listens on 0.0.0.0:5432; deploy limits it to web with DOCKER-USER rules. ' +
+      'Give data a .privateAddress() to keep it off the public interface.',
     );
     expect(app.caddy).toContain('api.example.com {');
     expect(app.caddy).toContain('reverse_proxy localhost:3000');
@@ -186,7 +186,7 @@ describe('buildDeployPlan', () => {
     ]);
   });
 
-  it('hints harden for a compiled cross-server accessory bound to 0.0.0.0', () => {
+  it('says deploy restricts a compiled cross-server accessory bound to 0.0.0.0', () => {
     const dbServer = server('db').ssh('203.0.113.5');
     const webOne = server('web-1').ssh('203.0.113.11');
     const db = postgres('postgres').on(dbServer).password('secret');
@@ -199,8 +199,8 @@ describe('buildDeployPlan', () => {
       return;
     }
     expect(result.value.apps[0]?.hints).toContain(
-      'postgres on db listens on 0.0.0.0:5432; run `shipnode harden --on db` so only web-1 can reach it, ' +
-      'or give db a .privateAddress()',
+      'postgres on db listens on 0.0.0.0:5432; deploy limits it to web-1 with DOCKER-USER rules. ' +
+      'Give db a .privateAddress() to keep it off the public interface.',
     );
   });
 

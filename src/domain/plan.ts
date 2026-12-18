@@ -46,6 +46,8 @@ export interface PlanBuild {
   where: 'local' | 'remote';
   command?: string;
   output?: string;
+  /** Names of the variables set for a local frontend build; values stay out. */
+  env?: string[];
 }
 
 export interface PlanApp {
@@ -221,22 +223,21 @@ export function dependencyWarnings(
       continue;
     }
 
-    const address = workspace.servers[accessoryServer]?.host ?? accessoryServer;
-    warnings.push(
-      `${name} runs on ${accessoryServer}; ${app.name} runs on ${strangers.join(', ')}. ` +
-      `${accessoryHostVar(name)}=${address} is set for ${app.name} — make sure your ` +
-      `connection string reads it, and that ${accessoryServer} accepts the connection.`,
-    );
     const serverEntry = workspace.servers[accessoryServer];
+    const address = serverEntry?.privateAddress ?? serverEntry?.host ?? accessoryServer;
+    warnings.push(
+      `${name} runs on ${accessoryServer}; ${app.name} on ${strangers.join(', ')} reaches it through ` +
+      `${accessoryHostVar(name)}=${address}.`,
+    );
     const hasPrivateAddress =
       serverEntry?.privateAddress !== undefined && serverEntry.privateAddress.length > 0;
     if (!hasPrivateAddress) {
       const consumers = accessoryConsumerServers(workspace, name, accessoryServer);
       for (const port of wildcardHostPorts(accessory)) {
         warnings.push(
-          `${name} on ${accessoryServer} listens on 0.0.0.0:${port}; run ` +
-          `\`shipnode harden --on ${accessoryServer}\` so only ${consumers.join(', ')} can reach it, ` +
-          `or give ${accessoryServer} a .privateAddress()`,
+          `${name} on ${accessoryServer} listens on 0.0.0.0:${port}; deploy limits it to ` +
+          `${consumers.join(', ')} with DOCKER-USER rules. Give ${accessoryServer} a .privateAddress() ` +
+          `to keep it off the public interface.`,
         );
       }
     }
@@ -252,12 +253,16 @@ function planBuild(app: ShipnodeApp, skipBuild: boolean, command?: string): Plan
     return { skipped: true, where };
   }
   if (app.appType === 'frontend') {
-    return {
+    const build: PlanBuild = {
       skipped: false,
       where: 'local',
       command: command ?? 'npm run build',
       output: app.buildDir ?? 'dist/ (auto-detected)',
     };
+    if (app.buildEnv !== undefined) {
+      build.env = Object.keys(app.buildEnv).sort();
+    }
+    return build;
   }
   if (app.runtime === 'orange') {
     return {
@@ -295,9 +300,15 @@ function planSteps(app: ShipnodeApp, replicas: string[]): string[] {
   if (app.appType === 'backend') {
     steps.push('Reload PM2');
   }
-  if (app.healthCheck.enabled) {
+  // Only backends are health-checked (see the orchestrator).
+  if (app.appType === 'backend' && app.healthCheck.enabled) {
+    // Without a port there is nothing to probe over HTTP; the check only
+    // confirms the PM2 process stays online.
+    const probesHttp = app.pm2?.apps.some((p) => p.port !== undefined) === true;
     steps.push(
-      `Health check ${app.healthCheck.path}${app.healthCheck.strict === false ? ' (any response below 500)' : ''}`,
+      probesHttp
+        ? `Health check ${app.healthCheck.path}${app.healthCheck.strict === false ? ' (any response below 500)' : ''}`
+        : 'Health check: PM2 process online',
     );
   }
   steps.push('Record release');

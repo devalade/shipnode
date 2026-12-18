@@ -79,13 +79,16 @@ For each `.connect(target)` on a backend or a worker, the compiler injects env v
 - **Redis:** `redis://<host>:6379` as `<NAME>_URL`. When the app connects to exactly one redis, also set `REDIS_URL` to the same value.
 - **Backend app:** connecting to a backend injects `<NAME>_URL`:
   - `https://<domain>` when the target has a domain.
-  - `http://<host>:<port>` when it has a port and no domain.
-  - Neither is a `CompositionIssue` saying it is not reachable, with the hint `give it a .port() or a .domain()`.
+  - `http://<host>:<port>` otherwise. Every backend has a port (see Ports and domains).
   Connecting to a frontend or a worker adds nothing.
 - **Host:** `127.0.0.1` when the target and the app run on the same single server; otherwise the target server's `privateAddress` when declared, else its SSH host.
 - **Overrides:** values set with `.env({...})` always win over injected ones.
-- **Frontends:** `.connect()` from a frontend injects nothing, because a frontend has no runtime process; it remains an ordering edge only.
+- **Frontends:** a frontend is built locally and runs in the browser, so `.connect()` fills its `buildEnv` (passed to the local build) with public addresses only: `<NAME>_URL=https://<domain>` per connected backend with a domain, and `API_URL` when there is exactly one. A backend without a domain stays an ordering edge. The frontend's `.env()` wins. Connecting a frontend to an accessory is a `CompositionIssue`.
 - **Secrets:** the compiled env, including database passwords, lands in `ecosystem*.config.cjs` inside each release. `writeEcosystem` writes the file under `umask 077` and `chmod 600`, so the password reaches the server only in mode-600 files owned by the deploy user. The PM2 env is also what `shipnode plan --json` reads, so the injected variable names show up there per app.
+
+## Ports and domains
+
+A backend without `.port()` gets one from 4000–4999, derived from a hash of its name and moved up until it is free on all of its servers. Hashing the name keeps it stable when apps are added or reordered. Declared ports that collide on a server, and two apps on one domain, are `CompositionIssue`s: on the server they would fail as "port in use" or as conflicting Caddy sites whose failed reload affects every site on the box.
 
 ## Cross-server accessories
 
@@ -93,8 +96,8 @@ Servers may declare an optional `privateAddress` (a valid IP or hostname) in the
 
 - **Port binding.** If every app that connects to an accessory runs on the accessory's own single server, or nothing connects to it, `postgres()` and `redis()` keep publishing on `127.0.0.1:<port>:<port>`. Otherwise they bind to the accessory server's `privateAddress` (`10.0.0.5:5432:5432`) when it has one, and to `0.0.0.0:5432:5432` when it does not.
 - **Addresses.** For a cross-server target, `SHIPNODE_<NAME>_HOST` and the injected connection URLs (`<NAME>_URL`, `DATABASE_URL`, `REDIS_URL`, and backend URLs) use the target server's `privateAddress ?? ssh host`. Co-located apps still get `127.0.0.1`.
-- **Firewall.** `fleetFirewallRules` opens the accessory port only to the consuming servers, using each consumer's `privateAddress ?? host` as `from`. `shipnode harden` installs the matching ufw and `DOCKER-USER` rules.
-- **Reachability warning.** A `0.0.0.0` bind is reachable from anywhere until `harden` runs. `shipnode plan` adds a dependency hint: `<accessory> on <server> listens on 0.0.0.0:<port>; run \`shipnode harden --on <server>\` so only <consumers> can reach it, or give <server> a .privateAddress()`.
+- **Firewall.** `fleetFirewallRules` opens the accessory port only to the consuming servers, using each consumer's `privateAddress ?? host` as `from`. `shipnode deploy` applies the `DOCKER-USER` rules itself, right after the accessories start: Docker's published ports skip ufw, and a passwordless Redis must not wait for someone to run `harden`. `shipnode harden` still installs the ufw rules too.
+- **Plan hint.** `shipnode plan` says the bind is limited to the consumers by deploy, and suggests a `.privateAddress()` to keep the port off the public interface.
 - **Schema check kept.** The composition compiler no longer rejects cross-server connects; it compiles a reachable bind instead. The `schema.ts` superRefine still rejects a hand-written 3.x config whose cross-server accessory publishes only on loopback.
 
 ## Monorepos

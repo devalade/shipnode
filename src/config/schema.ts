@@ -312,6 +312,7 @@ export const ShipnodeAppSchema = z.object({
   sharedDirs: z.array(z.string()).optional(),
   sharedFiles: z.array(z.string()).optional(),
   buildDir: z.string().optional(),
+  buildEnv: z.record(z.string(), z.string()).optional(),
   hooks: HooksConfigSchema,
   dependsOn: z.array(z.string().min(1)).optional(),
 }).refine(

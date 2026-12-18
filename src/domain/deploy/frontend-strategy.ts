@@ -51,6 +51,7 @@ export class FrontendStrategy implements DeploymentStrategy {
       await execa('sh', ['-c', filtered], {
         cwd: this.cwd,
         stdio: 'inherit',
+        env: this.app.buildEnv,
       });
       return;
     }
@@ -59,6 +60,7 @@ export class FrontendStrategy implements DeploymentStrategy {
     await execa(runCmd.split(' ')[0], [...runCmd.split(' ').slice(1), 'build'], {
       cwd: this.cwd,
       stdio: 'inherit',
+      env: this.app.buildEnv,
     });
   }
 

@@ -444,20 +444,45 @@ describe('connection variables', () => {
     expect(env).toMatchObject({ OTHER_URL: 'http://10.0.0.2:4000' });
   });
 
-  it('reports a connected backend with no port or domain as not reachable', async () => {
+  it('gives a backend without .port() a stable free port and connects to it', () => {
     const production = server('production').ssh('203.0.113.10');
     const other = backend('other').on(production);
     const api = backend('api').on(production).port(3000).connect(other);
 
-    const issues = await compileIssues(composition([api]));
+    const first = runCompose(composition([api]));
+    const second = runCompose(composition([backend('zzz').on(production), api]));
 
-    expect(issues).toEqual([
+    const port = (config: typeof first, name: string) =>
+      config.apps.find((app) => app.name === name)?.pm2?.apps[0]?.port;
+    const otherPort = port(first, 'other');
+    expect(otherPort).toBeGreaterThanOrEqual(4000);
+    expect(otherPort).toBeLessThan(5000);
+    expect(port(second, 'other')).toBe(otherPort);
+    expect(port(second, 'zzz')).not.toBe(otherPort);
+    expect(first.apps.find((app) => app.name === 'api')?.pm2?.apps[0]?.env?.OTHER_URL)
+      .toBe(`http://127.0.0.1:${otherPort}`);
+  });
+
+  it('reports two apps on one port or one domain', async () => {
+    const production = server('production').ssh('203.0.113.10');
+    const a = backend('a').on(production).port(3000).domain('x.example.com');
+    const b = backend('b').on(production).port(3000);
+    const web = frontend('web').on(production).domain('x.example.com');
+
+    const issues = await compileIssues(composition([a, b, web]));
+
+    expect(issues).toEqual(expect.arrayContaining([
       {
-        resource: 'app:other',
-        message: 'is not reachable',
-        hint: 'give it a .port() or a .domain()',
+        resource: 'app:b',
+        message: 'uses port 3000 on server:production, already taken by app:a',
+        hint: 'give one of them another .port(), or leave .port() out to get a free one',
       },
-    ]);
+      {
+        resource: 'app:web',
+        message: 'uses domain x.example.com, already taken by app:a',
+        hint: 'give one of them another .domain()',
+      },
+    ]));
   });
 
   it('injects connection variables into a worker', () => {
@@ -487,7 +512,7 @@ describe('connection variables', () => {
     expect(env).toBeUndefined();
   });
 
-  it('keeps frontend .connect() as ordering only and injects nothing', () => {
+  it('keeps frontend .connect() to a backend without a domain as ordering only', () => {
     const production = server('production').ssh('203.0.113.10');
     const api = backend('api').on(production);
     const web = frontend('web').on(production).connect(api).domain('example.com');
@@ -496,7 +521,42 @@ describe('connection variables', () => {
 
     expect(config.apps.map((app) => app.name)).toEqual(['api', 'web']);
     expect(config.apps.find((app) => app.name === 'web')?.pm2).toBeUndefined();
+    expect(config.apps.find((app) => app.name === 'web')?.buildEnv).toBeUndefined();
     expect(config.apps.find((app) => app.name === 'api')?.pm2?.apps[0]?.env).toBeUndefined();
+  });
+
+  it('passes connected backend URLs to the frontend build, with .env() winning', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const api = backend('core').on(production).port(3000).domain('core.example.com');
+    const web = frontend('web').on(production).domain('example.com').connect(api);
+    const vite = frontend('vite').on(production).domain('v.example.com').connect(api)
+      .env({ API_URL: 'https://override.example.com', VITE_MODE: 'prod' });
+
+    const config = runCompose(composition([web, vite]));
+
+    expect(config.apps.find((app) => app.name === 'web')?.buildEnv).toEqual({
+      CORE_URL: 'https://core.example.com',
+      API_URL: 'https://core.example.com',
+    });
+    expect(config.apps.find((app) => app.name === 'vite')?.buildEnv).toEqual({
+      CORE_URL: 'https://core.example.com',
+      API_URL: 'https://override.example.com',
+      VITE_MODE: 'prod',
+    });
+  });
+
+  it('rejects a frontend that connects to a database', async () => {
+    const production = server('production').ssh('203.0.113.10');
+    const db = postgres('db').on(production).password('secret');
+    const web = frontend('web').on(production).connect(db);
+
+    const issues = await compileIssues(composition([web]));
+
+    expect(issues).toContainEqual({
+      resource: 'app:web',
+      message: 'cannot connect to accessory:db: a browser cannot reach a database',
+      hint: 'connect a backend to it instead',
+    });
   });
 });
 

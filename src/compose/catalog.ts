@@ -167,7 +167,7 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
       {
         name: 'connect',
         signature: 'connect(...targets: Array<AppResource | AccessoryResource>): FrontendResource',
-        summary: 'Declare app and accessory dependencies.',
+        summary: 'Pass connected backends to the build as <NAME>_URL, and API_URL when there is one.',
       },
       {
         name: 'domain',
@@ -188,6 +188,11 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         name: 'buildDir',
         signature: 'buildDir(dir: string): FrontendResource',
         summary: 'Set the static build output directory.',
+      },
+      {
+        name: 'env',
+        signature: 'env(record: Record<string, string>): FrontendResource',
+        summary: 'Set variables for the local build.',
       },
     ],
   },

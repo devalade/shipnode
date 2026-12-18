@@ -325,6 +325,11 @@ export interface ShipnodeApp {
   sharedDirs?: string[];
   sharedFiles?: string[];
   buildDir?: string;
+  /**
+   * Variables set for a frontend's local build, added to the current
+   * environment. The composition fills it from `.connect()` and `.env()`.
+   */
+  buildEnv?: Record<string, string>;
   hooks?: HooksConfig;
   dependsOn?: string[];
 }

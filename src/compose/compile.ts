@@ -48,71 +48,45 @@ export function isComposition(value: unknown): value is Composition {
   return typeof value === 'object' && value !== null && Reflect.get(value, COMPOSITION_BRAND) === true;
 }
 
+/** `appServerNames`, keeping a fleet as an array and reporting why it has none. */
 function resolveAppOn(
   app: AppResource,
   servers: ReadonlyArray<ServerResource>,
   issues: CompositionIssue[],
 ): string | string[] | undefined {
   const target = app.definition.on;
-  if (target === undefined) {
-    if (servers.length === 1) {
-      const only = servers[0];
-      if (only !== undefined) {
-        return only.name;
-      }
+  const isFleet = isResource(target) && target.kind === 'fleet';
+  const names = appServerNames(app, servers);
+  if (names === undefined) {
+    if (target === undefined) {
+      issues.push({
+        resource: app.id,
+        message: 'does not say where it runs',
+        hint: 'call .on(server) or .on(fleet)',
+      });
+    } else if (isFleet) {
+      issues.push({ resource: target.id, message: 'has no servers', hint: 'call .add(server(...))' });
     }
-    issues.push({
-      resource: app.id,
-      message: 'does not say where it runs',
-      hint: 'call .on(server) or .on(fleet)',
-    });
     return undefined;
   }
-  if (!isResource(target)) {
-    return undefined;
-  }
-  if (target.kind === 'server') {
-    return target.name;
-  }
-  if (target.kind !== 'fleet') {
-    return undefined;
-  }
-  const members = target.definition.servers;
-  if (members.length === 0) {
-    issues.push({
-      resource: target.id,
-      message: 'has no servers',
-      hint: 'call .add(server(...))',
-    });
-    return undefined;
-  }
-  return members.map((member) => member.name);
+  return isFleet ? names : names[0];
 }
 
+/** `accessoryServerName`, reporting an accessory that cannot be placed. */
 function resolveAccessoryOn(
   accessory: AccessoryResource,
   servers: ReadonlyArray<ServerResource>,
   issues: CompositionIssue[],
 ): string | undefined {
-  const target = accessory.definition.on;
-  if (target === undefined) {
-    if (servers.length === 1) {
-      const only = servers[0];
-      if (only !== undefined) {
-        return only.name;
-      }
-    }
+  const name = accessoryServerName(accessory, servers);
+  if (name === undefined && accessory.definition.on === undefined) {
     issues.push({
       resource: accessory.id,
       message: 'does not say where it runs',
       hint: 'call .on(server)',
     });
-    return undefined;
   }
-  if (!isResource(target) || target.kind !== 'server') {
-    return undefined;
-  }
-  return target.name;
+  return name;
 }
 
 function envPrefix(name: string): string {
@@ -193,17 +167,55 @@ function connectHost(
   return host;
 }
 
+/**
+ * A frontend is built on this machine and runs in the browser, so it only gets
+ * public addresses: `<NAME>_URL` for each backend it connects to, and `API_URL`
+ * when there is exactly one.
+ */
+function frontendBuildEnv(app: AppResource, issues: CompositionIssue[]): Record<string, string> {
+  const injected: Record<string, string> = {};
+  const urls: string[] = [];
+  for (const target of app.definition.connect) {
+    if (!isResource(target)) {
+      continue;
+    }
+    if (target.kind === 'accessory') {
+      issues.push({
+        resource: app.id,
+        message: `cannot connect to ${target.id}: a browser cannot reach a database`,
+        hint: 'connect a backend to it instead',
+      });
+      continue;
+    }
+    if (target.definition.appKind !== 'backend') {
+      continue;
+    }
+    // Without a domain the browser has no address for it; the edge still
+    // orders the deploy.
+    if (target.definition.domain === undefined) {
+      continue;
+    }
+    const value = `https://${target.definition.domain}`;
+    injected[`${envPrefix(target.name)}_URL`] = value;
+    urls.push(value);
+  }
+  const only = urls.length === 1 ? urls[0] : undefined;
+  if (only !== undefined) {
+    injected.API_URL = only;
+  }
+  return injected;
+}
+
 function connectEnv(
   app: AppResource,
   servers: ReadonlyArray<ServerResource>,
   serversByName: ReadonlyMap<string, ServerResource>,
   issues: CompositionIssue[],
-  conflicted: ReadonlySet<string>,
-  reportedUnreachable: Set<string>,
+  ports: ReadonlyMap<string, number>,
 ): Record<string, string> {
   const injected: Record<string, string> = {};
   if (app.definition.appKind === 'frontend') {
-    return injected;
+    return frontendBuildEnv(app, issues);
   }
   const appServers = appServerNames(app, servers);
   const postgresUrls: string[] = [];
@@ -239,20 +251,14 @@ function connectEnv(
       continue;
     }
     let value: string | undefined;
+    const port = ports.get(target.id);
     if (target.definition.domain !== undefined) {
       value = `https://${target.definition.domain}`;
-    } else if (target.definition.port !== undefined) {
+    } else if (port !== undefined) {
       const host = connectHost(appServerNames(target, servers), appServers, serversByName);
       if (host !== undefined) {
-        value = `http://${host}:${target.definition.port}`;
+        value = `http://${host}:${port}`;
       }
-    } else if (!conflicted.has(target.id) && !reportedUnreachable.has(target.id)) {
-      reportedUnreachable.add(target.id);
-      issues.push({
-        resource: target.id,
-        message: 'is not reachable',
-        hint: 'give it a .port() or a .domain()',
-      });
     }
     if (value !== undefined) {
       injected[`${envPrefix(target.name)}_URL`] = value;
@@ -274,6 +280,88 @@ function connectEnv(
   return injected;
 }
 
+const AUTO_PORT_BASE = 4000;
+const AUTO_PORT_RANGE = 1000;
+
+/** A stable starting point per name, so adding an app never moves another. */
+function preferredPort(name: string): number {
+  let hash = 0;
+  for (const char of name) {
+    hash = (hash * 31 + (char.codePointAt(0) ?? 0)) % AUTO_PORT_RANGE;
+  }
+  return AUTO_PORT_BASE + hash;
+}
+
+/**
+ * Give every backend a port and every app a domain no other app uses.
+ *
+ * Declared ports are checked first, per server. A backend without `.port()`
+ * gets one derived from its name, moved up until it is free on all of its
+ * servers. Two apps on one domain would write conflicting Caddy sites.
+ */
+function allocatePorts(
+  apps: ReadonlyArray<AppResource>,
+  servers: ReadonlyArray<ServerResource>,
+  issues: CompositionIssue[],
+): Map<string, number> {
+  const ports = new Map<string, number>();
+  const taken = new Map<string, AppResource>();
+  const domains = new Map<string, AppResource>();
+  const placed = apps.map((app) => ({ app, on: appServerNames(app, servers) ?? [] }));
+
+  for (const { app } of placed) {
+    const domain = app.definition.domain;
+    if (domain === undefined) {
+      continue;
+    }
+    const owner = domains.get(domain);
+    if (owner !== undefined && owner.id !== app.id) {
+      issues.push({
+        resource: app.id,
+        message: `uses domain ${domain}, already taken by ${owner.id}`,
+        hint: 'give one of them another .domain()',
+      });
+    } else {
+      domains.set(domain, app);
+    }
+  }
+
+  for (const { app, on } of placed) {
+    const port = app.definition.port;
+    if (app.definition.appKind !== 'backend' || port === undefined) {
+      continue;
+    }
+    ports.set(app.id, port);
+    for (const server of on) {
+      const owner = taken.get(`${server}:${port}`);
+      if (owner !== undefined && owner.id !== app.id) {
+        issues.push({
+          resource: app.id,
+          message: `uses port ${port} on server:${server}, already taken by ${owner.id}`,
+          hint: 'give one of them another .port(), or leave .port() out to get a free one',
+        });
+      } else {
+        taken.set(`${server}:${port}`, app);
+      }
+    }
+  }
+
+  for (const { app, on } of placed) {
+    if (app.definition.appKind !== 'backend' || ports.has(app.id)) {
+      continue;
+    }
+    let port = preferredPort(app.name);
+    while (on.some((server) => taken.has(`${server}:${port}`))) {
+      port += 1;
+    }
+    ports.set(app.id, port);
+    for (const server of on) {
+      taken.set(`${server}:${port}`, app);
+    }
+  }
+  return ports;
+}
+
 function resolvedOrange(partial: Partial<OrangeConfig>): OrangeConfig {
   const resolved: OrangeConfig = {
     config: partial.config ?? 'wrangler.jsonc',
@@ -290,6 +378,7 @@ function compileApp(
   on: string | string[] | undefined,
   dependsOn: ReadonlyArray<string>,
   injectedEnv: Readonly<Record<string, string>>,
+  port: number | undefined,
 ): AppInput {
   const def = app.definition;
   const base = (appType: 'backend' | 'frontend'): AppInput => {
@@ -323,8 +412,8 @@ function compileApp(
     case 'backend': {
       const input = base('backend');
       const process: Pm2App = { name: app.name };
-      if (def.port !== undefined) {
-        process.port = def.port;
+      if (port !== undefined) {
+        process.port = port;
       }
       if (def.start !== undefined) {
         process.command = def.start;
@@ -378,6 +467,10 @@ function compileApp(
       const input = base('frontend');
       if (def.buildDir !== undefined) {
         input.buildDir = def.buildDir;
+      }
+      const buildEnv = { ...injectedEnv, ...(def.env ?? {}) };
+      if (Object.keys(buildEnv).length > 0) {
+        input.buildEnv = buildEnv;
       }
       return input;
     }
@@ -541,14 +634,12 @@ export function compileComposition(
     }
 
     const serversByName = new Map(serverResources.map((server) => [server.name, server]));
-    const conflicted = new Set(
-      graphIssues
-        .filter((issue) => issue.message === 'is defined twice with different settings')
-        .map((issue) => issue.resource),
+    const appResources = graph.resources.filter(
+      (resource): resource is AppResource => resource.kind === 'app',
     );
+    const ports = allocatePorts(appResources, serverResources, issues);
     const apps: AppInput[] = [];
     const appIds: string[] = [];
-    const reportedUnreachable = new Set<string>();
     const crossServerAccessories = new Set<string>();
     for (const resource of graph.resources) {
       if (resource.kind !== 'app') {
@@ -576,10 +667,9 @@ export function compileComposition(
         serverResources,
         serversByName,
         issues,
-        conflicted,
-        reportedUnreachable,
+        ports,
       );
-      apps.push(compileApp(resource, on, dependsOn, injectedEnv));
+      apps.push(compileApp(resource, on, dependsOn, injectedEnv, ports.get(resource.id)));
       appIds.push(resource.id);
     }
 

@@ -74,6 +74,19 @@ describe('FrontendStrategy.stage', () => {
     expect(transport.lastRequest()?.stream).toBe(true);
   });
 
+  it('passes the app build env to the local build', async () => {
+    const config = makeConfig();
+    const app = { ...config.apps[0], buildEnv: { API_URL: 'https://api.example.com' } };
+    const strategy = new FrontendStrategy(config, app, '/local/project');
+    await strategy.stage(makeCtx({ skipBuild: false, app }));
+
+    expect(mockedExeca).toHaveBeenCalledWith(
+      'npm',
+      ['run', 'build'],
+      expect.objectContaining({ env: { API_URL: 'https://api.example.com' } }),
+    );
+  });
+
   it('skips local build when skipBuild is true', async () => {
     const strategy = makeStrategy(makeConfig(), '/local/project');
     const transport = new FakeFileTransport();

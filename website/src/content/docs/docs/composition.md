@@ -104,7 +104,7 @@ Every method returns a new value and leaves the one it was called on unchanged, 
 | `server(name)` | A machine you reach over SSH | `.ssh(host, user?)`, `.privateAddress(address)`, `.port(n)`, `.identityFile(path)`, `.cloudflareAccess(proxyCommand?)` |
 | `fleet(name)` | Servers that run the same apps, rolled one at a time | `.add(...servers)` |
 | `backend(name)` | A Node.js app supervised by PM2, watt or orange | `.source`, `.on`, `.connect`, `.port`, `.domain`, `.healthCheck`, `.zeroDowntime`, `.start`, `.instances`, `.env`, `.prebuilt`, `.watt`, `.orange`, `.preDeploy`, `.postDeploy` |
-| `frontend(name)` | Static files served by Caddy | `.source`, `.on`, `.connect`, `.domain`, `.buildDir`, `.preDeploy`, `.postDeploy` |
+| `frontend(name)` | Static files served by Caddy | `.source`, `.on`, `.connect`, `.domain`, `.buildDir`, `.env`, `.preDeploy`, `.postDeploy` |
 | `worker(name)` | A long-running process without a port | `.source`, `.on`, `.connect`, `.start`, `.instances`, `.env`, `.preDeploy`, `.postDeploy` |
 | `postgres(name)` | PostgreSQL in Docker on one server | `.on`, `.version` (default 17), `.password` (required), `.backup` |
 | `redis(name)` | Redis in Docker on one server | `.on`, `.version` (default 7) |
@@ -180,6 +180,10 @@ const db = postgres('database')
 
 `.backup()` compiles `config.backup` from those settings and sets `config.database` to that postgres on `127.0.0.1:5432` with the resource's password, which is what `shipnode backup` reads. Only one postgres per workspace can carry `.backup()`; a second reports a composition issue. Redis has no `.backup()`.
 
+## Ports and domains
+
+A backend without `.port()` gets one: a number between 4000 and 4999 derived from its name, moved up until it is free on its servers. Adding or reordering apps does not move it. The app receives it as `PORT`. Two apps on one server with the same `.port()`, or two apps with the same `.domain()`, are reported as issues before anything connects to a server.
+
 ## What `.connect()` does
 
 For each connection on a backend or worker, ShipNode injects env vars into the app's compiled PM2 env. The variable prefix is the target resource name uppercased, with non-alphanumerics turned into `_`.
@@ -187,9 +191,9 @@ For each connection on a backend or worker, ShipNode injects env vars into the a
 - **To a database:** the database is started before the app, the app gets `SHIPNODE_<NAME>_HOST` (for `postgres('database')`, `SHIPNODE_DATABASE_HOST`), and a URL:
   - Postgres: `<NAME>_URL=postgres://postgres:<urlencoded password>@<host>:5432/postgres`. If the app connects to exactly one postgres, `DATABASE_URL` is set to the same value too.
   - Redis: `<NAME>_URL=redis://<host>:6379`. If the app connects to exactly one redis, `REDIS_URL` is set to the same value too.
-- **To another backend:** on each server, the app deploys after the backend it connects to, and gets `<NAME>_URL`: `https://<domain>` if that backend has a domain, otherwise `http://<host>:<port>` from its port. A connected backend with neither is reported as not reachable: give it a `.port()` or a `.domain()`.
+- **To another backend:** on each server, the app deploys after the backend it connects to, and gets `<NAME>_URL`: `https://<domain>` if that backend has a domain, otherwise `http://<host>:<port>` from its port.
 - **To a worker or frontend:** adds nothing to the env.
-- **From a frontend:** `.connect()` injects nothing, because a frontend has no runtime process. It remains an ordering edge only.
+- **From a frontend:** the frontend is built on your machine and runs in the browser, so its build gets public addresses only: `<NAME>_URL=https://<domain>` for each connected backend with a domain, and `API_URL` when there is exactly one. Values set with the frontend's `.env()` win, which is how you rename one for a framework (`.env({ VITE_API_URL: '...' })`). Connecting a frontend to a database is reported as an issue.
 
 `<host>` is `127.0.0.1` when the target and the app run on the same single server, and otherwise the target server's private address if it has one (set with `.privateAddress()`), else its SSH host. Values you set with `.env({...})` always win over injected ones.
 
@@ -206,7 +210,7 @@ const appServer = server('web').ssh('203.0.113.6').privateAddress('10.0.0.6');
 
 When every app that connects to a `postgres()` or `redis()` runs on the accessory's own server, or nothing connects to it, the accessory binds to `127.0.0.1:<port>:<port>`. If an app on another server connects to it, the accessory binds to the accessory server's private address (`10.0.0.5:5432:5432`), or to `0.0.0.0:5432:5432` when that server has no `.privateAddress()`. Cross-server connection URLs and `SHIPNODE_<NAME>_HOST` use the target server's private address when set, else its SSH host.
 
-A `0.0.0.0` bind is reachable from anywhere until `shipnode harden` installs the firewall and `DOCKER-USER` rules that allow only the consuming servers (`privateAddress ?? host`). `shipnode plan` warns about that bind with the command to run: `shipnode harden --on <server>`, or suggests giving the server a `.privateAddress()`. Hand-written 3.x configs that publish an accessory only on loopback while another server depends on it are still rejected by the schema.
+A `0.0.0.0` bind would be reachable from anywhere, and Docker's published ports skip `ufw`. So `shipnode deploy` adds `DOCKER-USER` rules right after the container starts that allow only the consuming servers (`privateAddress ?? host`), and saves them across reboots. `shipnode plan` says so, and suggests giving the server a `.privateAddress()` to keep the port off the public interface. Hand-written 3.x configs that publish an accessory only on loopback while another server depends on it are still rejected by the schema.
 
 ## Checking a config
 

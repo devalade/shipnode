@@ -260,6 +260,14 @@ export class FrontendResource extends AppBase<FrontendResource> {
   buildDir(dir: string): FrontendResource {
     return this.withDefinition({ ...this.definition, buildDir: dir });
   }
+
+  /** Variables for the local build, e.g. `{ VITE_API_URL: '...' }`. */
+  env(record: Record<string, string>): FrontendResource {
+    return this.withDefinition({
+      ...this.definition,
+      env: { ...this.definition.env, ...record },
+    });
+  }
 }
 
 export class WorkerResource extends AppBase<WorkerResource> {

@@ -123,6 +123,24 @@ describe('buildAccessoryRunCommand', () => {
     expect(commands.some((cmd) => cmd.includes("sudo docker stop 'shipnode-redis'"))).toBe(true);
   });
 
+  it('applies the firewall script after the containers start', async () => {
+    const executor = new FakeRemoteExecutor();
+    const config: ShipnodeConfig = {
+      ssh: { host: '1.2.3.4', user: 'deploy', port: 22 },
+      servers: { default: { host: '1.2.3.4', user: 'deploy', port: 22 } },
+      remotePath: '/var/www/app',
+      nodeVersion: 'lts',
+      apps: [],
+      accessories: { redis: { image: 'redis:7', port: '0.0.0.0:6379:6379' } },
+    };
+
+    await new AccessoryService(executor, config, 'iptables -I DOCKER-USER 1').ensureAll();
+
+    const commands = executor.getHistory().map((entry) => entry.command);
+    expect(commands.at(-1)).toBe('iptables -I DOCKER-USER 1');
+    expect(commands.findIndex((cmd) => cmd.includes('docker run'))).toBeLessThan(commands.length - 1);
+  });
+
   it('returns a Result error when a health check is not configured', async () => {
     const executor = new FakeRemoteExecutor();
     const config: ShipnodeConfig = {

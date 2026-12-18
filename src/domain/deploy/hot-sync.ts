@@ -160,7 +160,7 @@ export class HotSync {
     const buildDir = await this.detectFrontendBuildDir();
     const excludeFrom = await this.ignoreFile();
     const transferredFiles = await this.rsync({
-      sources: [`${this.cwd}/${buildDir}/`],
+      sources: [`${this.frontendRoot()}/${buildDir}/`],
       destination: `${this.liveDir}/`,
       verbose: false,
       compress: false,
@@ -464,19 +464,25 @@ export class HotSync {
 
     this.options.suppressWatch?.pause();
     try {
-      await execa(command, [...args, 'build'], { cwd: buildCwd, stdio: 'inherit' });
+      await execa(command, [...args, 'build'], { cwd: buildCwd, stdio: 'inherit', env: this.app.buildEnv });
     } finally {
       this.options.suppressWatch?.resume();
     }
   }
 
+  /** A monorepo frontend builds and keeps its output inside its own app root. */
+  private frontendRoot(): string {
+    return this.app.appRoot ? resolve(this.cwd, this.app.appRoot) : this.cwd;
+  }
+
   private async detectFrontendBuildDir(): Promise<string> {
     if (this.app.buildDir) return this.app.buildDir;
-    if (await pathExists(`${this.cwd}/build`)) return 'build';
-    if (await pathExists(`${this.cwd}/public`)) return 'public';
-    if (await pathExists(`${this.cwd}/dist`)) return 'dist';
-    if (await pathExists(`${this.cwd}/out`)) return 'out';
-    if (await pathExists(`${this.cwd}/.output`)) return '.output';
+    const base = this.frontendRoot();
+    if (await pathExists(`${base}/build`)) return 'build';
+    if (await pathExists(`${base}/public`)) return 'public';
+    if (await pathExists(`${base}/dist`)) return 'dist';
+    if (await pathExists(`${base}/out`)) return 'out';
+    if (await pathExists(`${base}/.output`)) return '.output';
 
     return 'dist';
   }
