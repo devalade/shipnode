@@ -1,0 +1,7 @@
+{
+  "name": "@example/jobs",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node src/worker.js" },
+  "dependencies": { "redis": "^4.7.0" }
+}

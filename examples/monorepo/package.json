@@ -1,0 +1,5 @@
+{
+  "name": "shipnode-monorepo-example",
+  "private": true,
+  "packageManager": "pnpm@10.12.1"
+}

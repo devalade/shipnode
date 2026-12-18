@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ShipNode monorepo example</title>
+    <style>
+      body { font: 16px/1.5 system-ui, sans-serif; max-width: 36rem; margin: 3rem auto; padding: 0 1rem; color: #1a1a1a; }
+      dt { color: #666; font-size: .875rem; }
+      dd { margin: 0 0 1rem; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+    </style>
+  </head>
+  <body>
+    <h1>Monorepo example</h1>
+    <p>A static page, an API with Postgres and Redis, and a worker, deployed from one pnpm workspace.</p>
+    <dl>
+      <dt>Visits stored in Postgres</dt><dd id="visits">…</dd>
+      <dt>Worker ticks counted in Redis</dt><dd id="ticks">…</dd>
+    </dl>
+    <script>
+      fetch('__API_URL__/api/stats')
+        .then((r) => r.json())
+        .then((s) => {
+          document.getElementById('visits').textContent = s.visits;
+          document.getElementById('ticks').textContent = s.workerTicks;
+        })
+        .catch((e) => { document.getElementById('visits').textContent = 'API unreachable: ' + e.message; });
+    </script>
+  </body>
+</html>

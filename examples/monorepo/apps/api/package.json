@@ -1,0 +1,7 @@
+{
+  "name": "@example/api",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node src/server.js" },
+  "dependencies": { "pg": "^8.13.1", "redis": "^4.7.0" }
+}
