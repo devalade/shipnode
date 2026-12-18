@@ -34,6 +34,11 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         summary: 'Set the SSH host address and optional login user.',
       },
       {
+        name: 'privateAddress',
+        signature: 'privateAddress(address: string): ServerResource',
+        summary: 'Set the private address apps use to reach this server; SSH still uses ssh(host).',
+      },
+      {
         name: 'port',
         signature: 'port(port: number): ServerResource',
         summary: 'Set the SSH port.',

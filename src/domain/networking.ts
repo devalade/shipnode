@@ -12,9 +12,10 @@ import { expandTarget } from './servers.js';
  *
  * shipnode's answer is a declared address, not discovery: every app is handed
  * `SHIPNODE_<ACCESSORY>_HOST` for each accessory it depends on. Co-located
- * accessories get `127.0.0.1`, remote ones get the accessory server's host, so
- * the app reads the same variable either way and moving an accessory to its own
- * server is a config change rather than a code change.
+ * accessories get `127.0.0.1`, remote ones get the accessory server's private
+ * address when declared, else its SSH host, so the app reads the same variable
+ * either way and moving an accessory to its own server is a config change
+ * rather than a code change.
  */
 
 /** `postgres` → `SHIPNODE_POSTGRES_HOST`. */
@@ -145,9 +146,12 @@ export function fleetFirewallRules(config: ShipnodeConfig, serverName: string): 
         if (replica === serverName) continue;
         // `expandTarget` yields server *keys*, and a rule needs a reachable
         // address. In the host-keyed record the key *is* the address; a legacy
-        // record carries the address in the value's `host` field. Two keys can
-        // resolve to the same address, which the set collapses.
-        consumers.add(config.servers[replica]?.host ?? replica);
+        // record carries the address in the value's `host` field. Prefer the
+        // consumer's private address when it has one, since that is where the
+        // accessory sees its traffic. Two keys can resolve to the same address,
+        // which the set collapses.
+        const consumer = config.servers[replica];
+        consumers.add(consumer?.privateAddress ?? consumer?.host ?? replica);
       }
     }
 

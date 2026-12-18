@@ -158,6 +158,19 @@ describe('server builders', () => {
     });
   });
 
+  it('sets a private address immutably while keeping ssh settings', () => {
+    const base = server('db').ssh('203.0.113.5');
+    const withPrivate = base.privateAddress('10.0.0.5');
+
+    expect(withPrivate).not.toBe(base);
+    expect(withPrivate.definition.ssh).toEqual({
+      host: '203.0.113.5',
+      user: 'deploy',
+      privateAddress: '10.0.0.5',
+    });
+    expect(base.definition.ssh.privateAddress).toBeUndefined();
+  });
+
   it('accepts an explicit ssh user', () => {
     expect(server('production').ssh('203.0.113.10', 'root').definition.ssh).toEqual({
       host: '203.0.113.10',

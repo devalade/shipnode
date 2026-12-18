@@ -157,6 +157,23 @@ describe('servers input', () => {
     }
   });
 
+  it('accepts a valid privateAddress and rejects an invalid one', () => {
+    const parsed = ShipnodeConfigSchema.safeParse({
+      servers: { db: { host: '203.0.113.5', privateAddress: '10.0.0.5', user: 'deploy', port: 22 } },
+      apps: [{ name: 'api', appType: 'backend', on: 'db' }],
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.servers.db?.privateAddress).toBe('10.0.0.5');
+    }
+
+    const invalid = ShipnodeConfigSchema.safeParse({
+      servers: { db: { host: '203.0.113.5', privateAddress: 'not a host', user: 'deploy', port: 22 } },
+      apps: [{ name: 'api', appType: 'backend', on: 'db' }],
+    });
+    expect(invalid.success).toBe(false);
+  });
+
   it('still accepts the legacy record form', () => {
     const config = ShipnodeConfigSchema.parse({
       servers: { 'web-a': { host: '10.0.0.11', user: 'deploy', port: 22 } },

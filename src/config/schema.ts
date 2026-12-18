@@ -6,6 +6,7 @@ import type { HookFn } from '../shared/types.js';
 
 export const SshConfigSchema = z.object({
   host: z.string().refine(isValidIpOrHostname, 'Must be a valid IP address or hostname'),
+  privateAddress: z.string().refine(isValidIpOrHostname, 'Must be a valid IP address or hostname').optional(),
   user: z.string().min(1, 'SSH user is required'),
   port: z.number().int().min(1).max(65535).default(22),
   identityFile: z.string().optional(),
@@ -537,8 +538,10 @@ const ShipnodeConfigBaseSchema = z.object({
       const [server] = expandTarget(source, accessory.on);
       if (server === undefined) return undefined;
       // In the host-keyed record the key *is* the address; a legacy record
-      // carries the address in the value's `host` field.
-      return { server, address: servers[server]?.host ?? server };
+      // carries the address in the value's `host` field. A private address,
+      // when declared, is the address apps use across servers.
+      const ssh = servers[server];
+      return { server, address: ssh?.privateAddress ?? ssh?.host ?? server };
     });
 
     const withEnv = Object.keys(hostEnv).length === 0 || !app.pm2

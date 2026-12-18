@@ -35,14 +35,14 @@ export default defineConfig([api, web, jobs]);
 
 | Function | Kind | Compiles to |
 |---|---|---|
-| `server(name).ssh(host, user = 'deploy')` | server | `servers[name]` |
+| `server(name).ssh(host, user = 'deploy').privateAddress(address)` | server | `servers[name]` |
 | `fleet(name).add(server, …)` | fleet | an app's `on: [server names]` (rolled by `rollFleet`) |
 | `backend(name)` | app | `apps[]`, `appType: 'backend'`, one PM2 entry named after the app |
 | `frontend(name)` | app | `apps[]`, `appType: 'frontend'` |
 | `worker(name)` | app | `apps[]`, `appType: 'backend'`, one PM2 entry without a port, health check off |
 | `postgres(name)`, `redis(name)` | accessory | `accessories[name]` (Docker, one server) |
 
-Methods are verbs with one contract each: `.on(server | fleet)`, `.source(dir)` (the app directory inside the repository, today's `appRoot`), `.connect(...resources)`, `.port(n)`, `.domain(d)`, `.healthCheck(path)`, `.zeroDowntime(on = true)`, `.start(cmd)`, `.instances(n)`, `.env(record)`, `.preDeploy(fn)`, `.postDeploy(fn)`, `.buildDir(dir)` (frontend), `.version(v)`, `.password(v)` (postgres).
+Methods are verbs with one contract each: `.ssh(host, user?)`, `.privateAddress(address)`, `.port(n)`, `.identityFile(path)` (server); `.on(server | fleet)`, `.source(dir)` (the app directory inside the repository, today's `appRoot`), `.connect(...resources)`, `.port(n)`, `.domain(d)`, `.healthCheck(path)`, `.zeroDowntime(on = true)`, `.start(cmd)`, `.instances(n)`, `.env(record)`, `.preDeploy(fn)`, `.postDeploy(fn)`, `.buildDir(dir)` (frontend), `.version(v)`, `.password(v)` (postgres).
 
 ### Rules
 
@@ -82,10 +82,20 @@ For each `.connect(target)` on a backend or a worker, the compiler injects env v
   - `http://<host>:<port>` when it has a port and no domain.
   - Neither is a `CompositionIssue` saying it is not reachable, with the hint `give it a .port() or a .domain()`.
   Connecting to a frontend or a worker adds nothing.
-- **Host:** `127.0.0.1` when the target and the app run on the same single server; otherwise the target server's SSH host. Cross-server databases are still rejected by the existing loopback check.
+- **Host:** `127.0.0.1` when the target and the app run on the same single server; otherwise the target server's `privateAddress` when declared, else its SSH host.
 - **Overrides:** values set with `.env({...})` always win over injected ones.
 - **Frontends:** `.connect()` from a frontend injects nothing, because a frontend has no runtime process; it remains an ordering edge only.
 - **Secrets:** the compiled env, including database passwords, lands in `ecosystem*.config.cjs` inside each release. `writeEcosystem` writes the file under `umask 077` and `chmod 600`, so the password reaches the server only in mode-600 files owned by the deploy user. The PM2 env is also what `shipnode plan --json` reads, so the injected variable names show up there per app.
+
+## Cross-server accessories
+
+Servers may declare an optional `privateAddress` (a valid IP or hostname) in the schema, on `.servers()` entries, and on the composition resource: `server('db').ssh('203.0.113.5').privateAddress('10.0.0.5')`. SSH still connects to `host`; `privateAddress` is used only for app-to-accessory and app-to-app traffic.
+
+- **Port binding.** If every app that connects to an accessory runs on the accessory's own single server, or nothing connects to it, `postgres()` and `redis()` keep publishing on `127.0.0.1:<port>:<port>`. Otherwise they bind to the accessory server's `privateAddress` (`10.0.0.5:5432:5432`) when it has one, and to `0.0.0.0:5432:5432` when it does not.
+- **Addresses.** For a cross-server target, `SHIPNODE_<NAME>_HOST` and the injected connection URLs (`<NAME>_URL`, `DATABASE_URL`, `REDIS_URL`, and backend URLs) use the target server's `privateAddress ?? ssh host`. Co-located apps still get `127.0.0.1`.
+- **Firewall.** `fleetFirewallRules` opens the accessory port only to the consuming servers, using each consumer's `privateAddress ?? host` as `from`. `shipnode harden` installs the matching ufw and `DOCKER-USER` rules.
+- **Reachability warning.** A `0.0.0.0` bind is reachable from anywhere until `harden` runs. `shipnode plan` adds a dependency hint: `<accessory> on <server> listens on 0.0.0.0:<port>; run \`shipnode harden --on <server>\` so only <consumers> can reach it, or give <server> a .privateAddress()`.
+- **Schema check kept.** The composition compiler no longer rejects cross-server connects; it compiles a reachable bind instead. The `schema.ts` superRefine still rejects a hand-written 3.x config whose cross-server accessory publishes only on loopback.
 
 ## Monorepos
 
@@ -104,7 +114,6 @@ Each app still has its own release directory, install, and transfer invocation; 
 
 Each is a follow-up with its own decision:
 
-- Binding a database to a reachable address (or a private network) so apps on other servers can use it. Today accessories compiled from `postgres()`/`redis()` listen on loopback and the schema rejects cross-server `.connect()`.
 - Runtimes (`watt`, `orange`), `prebuilt`, Cloudflare and backups as resource methods; until then they stay on the 3.x builder.
 - `plan --json`, `schema --json`, and `--json` on `validate` and `status`.
 - Engine work: a strategy registry, rsync behind the transport seam, injectable deploy services, structured lifecycle events, and fixing the hook context (`release` never set, `exec` options ignored, `env` always `'production'`).

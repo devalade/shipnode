@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdPlan } from '../../src/cli/commands/plan.js';
 import { cmdDeploy } from '../../src/cli/commands/deploy.js';
+import { composition, runCompose } from '../../src/compose/compile.js';
+import { backend, postgres, server } from '../../src/compose/resources.js';
 import { buildDeployPlan } from '../../src/domain/plan.js';
 import type { ShipnodeConfig } from '../../src/shared/types.js';
 
@@ -143,8 +145,12 @@ describe('buildDeployPlan', () => {
     expect(app.steps).toContain('Reload PM2');
     expect(app.steps).toContain('Health check /health');
     expect(app.steps).not.toContain('Roll replica 1 of 2');
-    expect(app.hints).toHaveLength(1);
+    expect(app.hints).toHaveLength(2);
     expect(app.hints[0]).toContain('SHIPNODE_POSTGRES_HOST=2.2.2.2');
+    expect(app.hints[1]).toBe(
+      'postgres on data listens on 0.0.0.0:5432; run `shipnode harden --on data` so only web can reach it, ' +
+      'or give data a .privateAddress()',
+    );
     expect(app.caddy).toContain('api.example.com {');
     expect(app.caddy).toContain('reverse_proxy localhost:3000');
 
@@ -178,6 +184,40 @@ describe('buildDeployPlan', () => {
       'Recreate container shipnode-postgres',
       'Run health check',
     ]);
+  });
+
+  it('hints harden for a compiled cross-server accessory bound to 0.0.0.0', () => {
+    const dbServer = server('db').ssh('203.0.113.5');
+    const webOne = server('web-1').ssh('203.0.113.11');
+    const db = postgres('postgres').on(dbServer).password('secret');
+    const api = backend('api').on(webOne).port(3000).connect(db);
+    const config = runCompose(composition([api]));
+
+    const result = buildDeployPlan(config, { skipBuild: true });
+    expect(result.isOk()).toBe(true);
+    if (result.isErr()) {
+      return;
+    }
+    expect(result.value.apps[0]?.hints).toContain(
+      'postgres on db listens on 0.0.0.0:5432; run `shipnode harden --on db` so only web-1 can reach it, ' +
+      'or give db a .privateAddress()',
+    );
+  });
+
+  it('does not warn about a 0.0.0.0 bind when the accessory server has a private address', () => {
+    const config = baseConfig({
+      servers: {
+        web: { host: '1.1.1.1', user: 'deploy', port: 22 },
+        data: { host: '2.2.2.2', privateAddress: '10.0.0.5', user: 'deploy', port: 2200 },
+      },
+    });
+
+    const result = buildDeployPlan(config, { skipBuild: true });
+    expect(result.isOk()).toBe(true);
+    if (result.isErr()) {
+      return;
+    }
+    expect(result.value.apps[0]?.hints).toHaveLength(1);
   });
 
   it('marks fleet rolls, pinned processes and fleet hints', () => {

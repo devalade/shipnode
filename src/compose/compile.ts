@@ -180,7 +180,7 @@ function connectHost(
     return LOCAL_ACCESSORY_HOST;
   }
   const server = serversByName.get(targetServer);
-  const host = server?.definition.ssh.host;
+  const host = server?.definition.ssh.privateAddress ?? server?.definition.ssh.host;
   if (host === undefined || host.length === 0) {
     return undefined;
   }
@@ -355,10 +355,26 @@ function compileApp(
   }
 }
 
+function bindAddressFor(
+  on: string | undefined,
+  servers: Readonly<Record<string, SshConfig>>,
+  needsRemoteAccess: boolean,
+): string {
+  if (!needsRemoteAccess) {
+    return LOCAL_ACCESSORY_HOST;
+  }
+  const privateAddress = on === undefined ? undefined : servers[on]?.privateAddress;
+  if (privateAddress !== undefined && privateAddress.length > 0) {
+    return privateAddress.includes(':') ? `[${privateAddress}]` : privateAddress;
+  }
+  return '0.0.0.0';
+}
+
 function compileAccessory(
   accessory: AccessoryResource,
   on: string | undefined,
   issues: CompositionIssue[],
+  bindAddress: string,
 ): AccessoryConfig {
   const def = accessory.definition;
   switch (def.service) {
@@ -377,7 +393,7 @@ function compileAccessory(
         : '/var/lib/postgresql/data';
       const config: AccessoryConfig = {
         image: `postgres:${def.version}`,
-        port: '127.0.0.1:5432:5432',
+        port: `${bindAddress}:5432:5432`,
         directories: [`shipnode-${accessory.name}-data:${dataDir}`],
         env: { POSTGRES_PASSWORD: password ?? '' },
         healthCheck: { command: 'pg_isready -U postgres' },
@@ -390,7 +406,7 @@ function compileAccessory(
     case 'redis': {
       const config: AccessoryConfig = {
         image: `redis:${def.version}`,
-        port: '127.0.0.1:6379:6379',
+        port: `${bindAddress}:6379:6379`,
         directories: [`shipnode-${accessory.name}-data:/data`],
         healthCheck: { command: 'redis-cli ping' },
       };
@@ -480,6 +496,9 @@ export function compileComposition(
         user: ssh.user ?? 'deploy',
         port: ssh.port ?? 22,
       };
+      if (ssh.privateAddress !== undefined) {
+        entry.privateAddress = ssh.privateAddress;
+      }
       if (ssh.identityFile !== undefined) {
         entry.identityFile = ssh.identityFile;
       }
@@ -495,15 +514,26 @@ export function compileComposition(
     const apps: AppInput[] = [];
     const appIds: string[] = [];
     const reportedUnreachable = new Set<string>();
+    const crossServerAccessories = new Set<string>();
     for (const resource of graph.resources) {
       if (resource.kind !== 'app') {
         continue;
       }
       const on = resolveAppOn(resource, serverResources, issues);
+      const appServers = appServerNames(resource, serverResources);
       const dependsOn: string[] = [];
       for (const target of resource.definition.connect) {
         if (isResource(target) && target.kind === 'accessory') {
           dependsOn.push(target.name);
+          const targetServer = accessoryServerName(target, serverResources);
+          const localOnly =
+            targetServer !== undefined &&
+            appServers !== undefined &&
+            appServers.length > 0 &&
+            appServers.every((server) => server === targetServer);
+          if (!localOnly && targetServer !== undefined && appServers !== undefined) {
+            crossServerAccessories.add(target.name);
+          }
         }
       }
       const injectedEnv = connectEnv(
@@ -539,7 +569,12 @@ export function compileComposition(
           occupied.set(key, resource);
         }
       }
-      accessories[resource.name] = compileAccessory(resource, on, issues);
+      const bindAddress = bindAddressFor(
+        on,
+        servers,
+        crossServerAccessories.has(resource.name),
+      );
+      accessories[resource.name] = compileAccessory(resource, on, issues, bindAddress);
     }
 
     if (issues.length > 0) {

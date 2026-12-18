@@ -14,6 +14,7 @@ import { getPm2Name } from './pm2/apps.js';
 import { accessoryHostVar } from './networking.js';
 import {
   FLEET_PORT,
+  expandTarget,
   getServerTargets,
   resolveServerNamesResult,
   resolveSingleServerNameResult,
@@ -141,6 +142,51 @@ export function fleetWarnings(app: ShipnodeApp, replicas: string[]): string[] {
   return warnings;
 }
 
+function wildcardHostPorts(accessory: AccessoryConfig): number[] {
+  if (accessory.port === undefined) {
+    return [];
+  }
+  const mappings = Array.isArray(accessory.port) ? accessory.port : [accessory.port];
+  const ports: number[] = [];
+  for (const mapping of mappings) {
+    const parts = String(mapping).split(':');
+    if (parts.length < 2) {
+      continue;
+    }
+    const bind = parts.length >= 3
+      ? parts.slice(0, -2).join(':').replace(/^\[|\]$/g, '')
+      : '';
+    if (parts.length >= 3 && bind !== '0.0.0.0') {
+      continue;
+    }
+    const port = Number(parts[parts.length - 2]);
+    if (Number.isInteger(port) && port > 0 && !ports.includes(port)) {
+      ports.push(port);
+    }
+  }
+  return ports;
+}
+
+function accessoryConsumerServers(
+  workspace: ShipnodeConfig,
+  accessoryName: string,
+  accessoryServer: string,
+): string[] {
+  const consumers: string[] = [];
+  for (const candidate of workspace.apps) {
+    if (!candidate.dependsOn?.includes(accessoryName)) {
+      continue;
+    }
+    for (const server of expandTarget(workspace, candidate.on)) {
+      if (server === accessoryServer || consumers.includes(server)) {
+        continue;
+      }
+      consumers.push(server);
+    }
+  }
+  return consumers;
+}
+
 export function dependencyWarnings(
   workspace: ShipnodeConfig,
   app: ShipnodeApp,
@@ -181,6 +227,19 @@ export function dependencyWarnings(
       `${accessoryHostVar(name)}=${address} is set for ${app.name} — make sure your ` +
       `connection string reads it, and that ${accessoryServer} accepts the connection.`,
     );
+    const serverEntry = workspace.servers[accessoryServer];
+    const hasPrivateAddress =
+      serverEntry?.privateAddress !== undefined && serverEntry.privateAddress.length > 0;
+    if (!hasPrivateAddress) {
+      const consumers = accessoryConsumerServers(workspace, name, accessoryServer);
+      for (const port of wildcardHostPorts(accessory)) {
+        warnings.push(
+          `${name} on ${accessoryServer} listens on 0.0.0.0:${port}; run ` +
+          `\`shipnode harden --on ${accessoryServer}\` so only ${consumers.join(', ')} can reach it, ` +
+          `or give ${accessoryServer} a .privateAddress()`,
+        );
+      }
+    }
   }
   return Result.ok(warnings);
 }

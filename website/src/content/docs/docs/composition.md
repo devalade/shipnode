@@ -101,7 +101,7 @@ Every method returns a new value and leaves the one it was called on unchanged, 
 
 | Function | What it is | Methods |
 |---|---|---|
-| `server(name)` | A machine you reach over SSH | `.ssh(host, user?)`, `.port(n)`, `.identityFile(path)` |
+| `server(name)` | A machine you reach over SSH | `.ssh(host, user?)`, `.privateAddress(address)`, `.port(n)`, `.identityFile(path)` |
 | `fleet(name)` | Servers that run the same apps, rolled one at a time | `.add(...servers)` |
 | `backend(name)` | A Node.js app supervised by PM2 | `.source`, `.on`, `.connect`, `.port`, `.domain`, `.healthCheck`, `.zeroDowntime`, `.start`, `.instances`, `.env`, `.preDeploy`, `.postDeploy` |
 | `frontend(name)` | Static files served by Caddy | `.source`, `.on`, `.connect`, `.domain`, `.buildDir`, `.preDeploy`, `.postDeploy` |
@@ -122,11 +122,22 @@ For each connection on a backend or worker, ShipNode injects env vars into the a
 - **To a worker or frontend:** adds nothing to the env.
 - **From a frontend:** `.connect()` injects nothing, because a frontend has no runtime process. It remains an ordering edge only.
 
-`<host>` is `127.0.0.1` when the target and the app run on the same single server, and the target server's SSH host otherwise. Values you set with `.env({...})` always win over injected ones.
+`<host>` is `127.0.0.1` when the target and the app run on the same single server, and otherwise the target server's private address if it has one (set with `.privateAddress()`), else its SSH host. Values you set with `.env({...})` always win over injected ones.
 
 The compiled env, including database passwords, is written to `ecosystem*.config.cjs` inside each release with mode 600 (`umask 077` and `chmod 600`), so the password reaches the server only in mode-600 files owned by the deploy user.
 
-Databases listen on `127.0.0.1` only. An app on another server can't reach them; ShipNode reports that when it validates the config.
+## Sharing a database across servers
+
+A server can declare a private address for app-to-app and app-to-accessory traffic while SSH keeps using its `.ssh(host)` address:
+
+```ts
+const dbServer = server('db').ssh('203.0.113.5').privateAddress('10.0.0.5');
+const appServer = server('web').ssh('203.0.113.6').privateAddress('10.0.0.6');
+```
+
+When every app that connects to a `postgres()` or `redis()` runs on the accessory's own server, or nothing connects to it, the accessory binds to `127.0.0.1:<port>:<port>`. If an app on another server connects to it, the accessory binds to the accessory server's private address (`10.0.0.5:5432:5432`), or to `0.0.0.0:5432:5432` when that server has no `.privateAddress()`. Cross-server connection URLs and `SHIPNODE_<NAME>_HOST` use the target server's private address when set, else its SSH host.
+
+A `0.0.0.0` bind is reachable from anywhere until `shipnode harden` installs the firewall and `DOCKER-USER` rules that allow only the consuming servers (`privateAddress ?? host`). `shipnode plan` warns about that bind with the command to run: `shipnode harden --on <server>`, or suggests giving the server a `.privateAddress()`. Hand-written 3.x configs that publish an accessory only on loopback while another server depends on it are still rejected by the schema.
 
 ## Checking a config
 

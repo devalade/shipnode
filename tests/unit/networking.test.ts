@@ -114,6 +114,33 @@ describe('fleetFirewallRules', () => {
     ]);
   });
 
+  it('uses the consuming server private address as the rule source when set', () => {
+    const config = ShipnodeConfigSchema.parse({
+      servers: {
+        'web-a': { host: '203.0.113.11', privateAddress: '10.0.0.11', user: 'deploy', port: 22 },
+        'web-b': { host: '203.0.113.12', user: 'deploy', port: 22 },
+        db: { host: '203.0.113.20', user: 'deploy', port: 22 },
+      },
+      remotePath: '/var/www/app',
+      accessories: {
+        postgres: { image: 'postgres:16', on: 'db', port: '0.0.0.0:5432:5432' },
+      },
+      apps: [{
+        name: 'api',
+        appType: 'backend',
+        on: ['web-a', 'web-b'],
+        domain: 'api.example.com',
+        dependsOn: ['postgres'],
+        pm2: { apps: [{ name: 'api', port: 3333 }] },
+      }],
+    }) as ShipnodeConfig;
+
+    expect(fleetFirewallRules(config, 'db')).toEqual([
+      { port: 5432, from: '10.0.0.11', comment: 'shipnode postgres accessory', docker: true },
+      { port: 5432, from: '203.0.113.12', comment: 'shipnode postgres accessory', docker: true },
+    ]);
+  });
+
   it('ignores a mapping with no host port to name', () => {
     const rules = fleetFirewallRules(parsed({
       accessories: { postgres: { image: 'postgres:16', on: '1.1.1.3', port: '5432' } },
@@ -146,6 +173,28 @@ describe('cross-server accessory addressing', () => {
     const config = ShipnodeConfigSchema.parse(workspace()) as ShipnodeConfig;
 
     expect(envOf(config)).toMatchObject({ SHIPNODE_POSTGRES_HOST: '1.1.1.3' });
+  });
+
+  it('prefers the accessory server private address for SHIPNODE_<NAME>_HOST', () => {
+    const config = ShipnodeConfigSchema.parse({
+      servers: {
+        db: { host: '203.0.113.5', privateAddress: '10.0.0.5', user: 'deploy', port: 22 },
+        web: { host: '203.0.113.6', user: 'deploy', port: 22 },
+      },
+      remotePath: '/var/www/app',
+      accessories: {
+        postgres: { image: 'postgres:16', on: 'db', port: '10.0.0.5:5432:5432' },
+      },
+      apps: [{
+        name: 'api',
+        appType: 'backend',
+        on: 'web',
+        dependsOn: ['postgres'],
+        pm2: { apps: [{ name: 'api', port: 3333 }] },
+      }],
+    }) as ShipnodeConfig;
+
+    expect(envOf(config)).toMatchObject({ SHIPNODE_POSTGRES_HOST: '10.0.0.5' });
   });
 
   it('uses loopback when the accessory is on the same server as the app', () => {

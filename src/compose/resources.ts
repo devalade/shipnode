@@ -30,6 +30,7 @@ function appendById<T extends { readonly id: string }>(current: readonly T[], ad
 
 export interface ServerSshDefinition {
   readonly host?: string;
+  readonly privateAddress?: string;
   readonly user?: string;
   readonly port?: number;
   readonly identityFile?: string;
@@ -55,6 +56,12 @@ export class ServerResource {
   ssh(host: string, user = 'deploy'): ServerResource {
     return new ServerResource(this.name, {
       ssh: { ...this.definition.ssh, host, user },
+    });
+  }
+
+  privateAddress(address: string): ServerResource {
+    return new ServerResource(this.name, {
+      ssh: { ...this.definition.ssh, privateAddress: address },
     });
   }
 

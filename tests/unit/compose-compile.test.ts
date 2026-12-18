@@ -90,6 +90,17 @@ describe('compiling apps and servers', () => {
     });
   });
 
+  it('compiles a server private address alongside its ssh host', () => {
+    const databaseServer = server('db').ssh('203.0.113.5').privateAddress('10.0.0.5');
+    const api = backend('api').on(databaseServer).port(3000);
+
+    const config = runCompose(composition([api]));
+
+    expect(config.servers).toEqual({
+      db: { host: '203.0.113.5', privateAddress: '10.0.0.5', user: 'deploy', port: 22 },
+    });
+  });
+
   it('maps hooks with only the defined keys', () => {
     const production = server('production').ssh('203.0.113.10');
     const preDeploy = (): void => undefined;
@@ -295,6 +306,65 @@ describe('compiling accessories', () => {
     ]);
   });
 
+  it('binds a cross-server postgres to the accessory server private address', () => {
+    const databaseServer = server('db').ssh('203.0.113.5').privateAddress('10.0.0.5');
+    const webServer = server('web').ssh('203.0.113.6').privateAddress('10.0.0.6');
+    const db = postgres('postgres').on(databaseServer).password('secret');
+    const api = backend('api').on(webServer).port(3000).connect(db);
+
+    const config = runCompose(composition([api]));
+
+    expect(config.accessories?.postgres.port).toBe('10.0.0.5:5432:5432');
+    expect(config.apps[0]?.pm2?.apps[0]?.env).toEqual({
+      POSTGRES_URL: 'postgres://postgres:secret@10.0.0.5:5432/postgres',
+      DATABASE_URL: 'postgres://postgres:secret@10.0.0.5:5432/postgres',
+      SHIPNODE_POSTGRES_HOST: '10.0.0.5',
+    });
+  });
+
+  it('binds a cross-server postgres to 0.0.0.0 and falls back to the ssh host', () => {
+    const databaseServer = server('db').ssh('203.0.113.5');
+    const webServer = server('web').ssh('203.0.113.6');
+    const db = postgres('postgres').on(databaseServer).password('secret');
+    const api = backend('api').on(webServer).port(3000).connect(db);
+
+    const config = runCompose(composition([api]));
+
+    expect(config.accessories?.postgres.port).toBe('0.0.0.0:5432:5432');
+    expect(config.apps[0]?.pm2?.apps[0]?.env).toEqual({
+      POSTGRES_URL: 'postgres://postgres:secret@203.0.113.5:5432/postgres',
+      DATABASE_URL: 'postgres://postgres:secret@203.0.113.5:5432/postgres',
+      SHIPNODE_POSTGRES_HOST: '203.0.113.5',
+    });
+  });
+
+  it('binds a cross-server redis to 0.0.0.0 when the server has no private address', () => {
+    const cacheServer = server('cache-box').ssh('203.0.113.7');
+    const webServer = server('web').ssh('203.0.113.8');
+    const cache = redis('cache').on(cacheServer);
+    const api = backend('api').on(webServer).port(3000).connect(cache);
+
+    const config = runCompose(composition([api]));
+
+    expect(config.accessories?.cache.port).toBe('0.0.0.0:6379:6379');
+    expect(config.apps[0]?.pm2?.apps[0]?.env).toEqual({
+      CACHE_URL: 'redis://203.0.113.7:6379',
+      REDIS_URL: 'redis://203.0.113.7:6379',
+      SHIPNODE_CACHE_HOST: '203.0.113.7',
+    });
+  });
+
+  it('keeps loopback when nothing connects to an accessory on a multi-server fleet', () => {
+    const databaseServer = server('db').ssh('203.0.113.5').privateAddress('10.0.0.5');
+    const webServer = server('web').ssh('203.0.113.6');
+    const db = postgres('postgres').on(databaseServer).password('secret');
+    const api = backend('api').on(webServer).port(3000);
+
+    const config = runCompose(composition([api, db]));
+
+    expect(config.accessories?.postgres.port).toBe('127.0.0.1:5432:5432');
+  });
+
   it('reports two accessories using the same port on one server', async () => {
     const production = server('production').ssh('203.0.113.10');
     const first = postgres('database').on(production).password('secret');
@@ -353,6 +423,18 @@ describe('connection variables', () => {
   it('uses the target server ssh host for a backend on another server', () => {
     const first = server('first').ssh('10.0.0.1');
     const second = server('second').ssh('10.0.0.2');
+    const other = backend('other').on(second).port(4000);
+    const api = backend('api').on(first).port(3000).connect(other);
+
+    const config = runCompose(composition([api]));
+    const env = config.apps.find((app) => app.name === 'api')?.pm2?.apps[0]?.env;
+
+    expect(env).toMatchObject({ OTHER_URL: 'http://10.0.0.2:4000' });
+  });
+
+  it('uses the target server private address for a backend on another server', () => {
+    const first = server('first').ssh('203.0.113.1').privateAddress('10.0.0.1');
+    const second = server('second').ssh('203.0.113.2').privateAddress('10.0.0.2');
     const other = backend('other').on(second).port(4000);
     const api = backend('api').on(first).port(3000).connect(other);
 

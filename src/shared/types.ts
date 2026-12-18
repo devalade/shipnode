@@ -29,6 +29,8 @@ export interface NetworkDatabaseConfig {
 
 export interface SshConfig {
   host: string;
+  /** Address apps use to reach this server privately; SSH still uses `host`. */
+  privateAddress?: string;
   user: string;
   port: number;
   identityFile?: string;
