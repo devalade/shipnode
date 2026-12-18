@@ -48,6 +48,11 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         signature: 'identityFile(path: string): ServerResource',
         summary: 'Set the SSH private key file path.',
       },
+      {
+        name: 'cloudflareAccess',
+        signature: 'cloudflareAccess(proxyCommand?: string): ServerResource',
+        summary: 'Reach this server over SSH through Cloudflare Access.',
+      },
     ],
   },
   {
@@ -126,6 +131,21 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         name: 'env',
         signature: 'env(record: Record<string, string>): BackendResource',
         summary: 'Merge environment variables for the process.',
+      },
+      {
+        name: 'prebuilt',
+        signature: 'prebuilt(paths?: string[]): BackendResource',
+        summary: 'Upload locally built runtime paths and skip remote install/build.',
+      },
+      {
+        name: 'watt',
+        signature: 'watt(config: WattConfig): BackendResource',
+        summary: 'Run the backend web app on the watt runtime.',
+      },
+      {
+        name: 'orange',
+        signature: 'orange(config?: Partial<OrangeConfig>): BackendResource',
+        summary: 'Run the backend app on the orange runtime.',
       },
     ],
   },
@@ -242,6 +262,11 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         name: 'password',
         signature: 'password(password: string | undefined): PostgresResource',
         summary: 'Set the PostgreSQL password.',
+      },
+      {
+        name: 'backup',
+        signature: 'backup(options: BackupConfig): PostgresResource',
+        summary: 'Back up the workspace database and shared files to S3.',
       },
     ],
   },

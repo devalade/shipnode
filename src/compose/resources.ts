@@ -1,4 +1,11 @@
-import type { HookFn } from '../shared/types.js';
+import type {
+  AppRuntime,
+  BackupConfig,
+  HookFn,
+  OrangeConfig,
+  PrebuiltConfig,
+  WattConfig,
+} from '../shared/types.js';
 
 export const RESOURCE_BRAND: unique symbol = Symbol.for('shipnode.resource');
 
@@ -34,6 +41,8 @@ export interface ServerSshDefinition {
   readonly user?: string;
   readonly port?: number;
   readonly identityFile?: string;
+  readonly proxyMode?: 'cloudflare';
+  readonly proxyCommand?: string;
 }
 
 export interface ServerDefinition {
@@ -74,6 +83,17 @@ export class ServerResource {
   identityFile(path: string): ServerResource {
     return new ServerResource(this.name, {
       ssh: { ...this.definition.ssh, identityFile: path },
+    });
+  }
+
+  cloudflareAccess(proxyCommand?: string): ServerResource {
+    const command = proxyCommand ?? this.definition.ssh.proxyCommand;
+    return new ServerResource(this.name, {
+      ssh: {
+        ...this.definition.ssh,
+        proxyMode: 'cloudflare',
+        ...(command !== undefined ? { proxyCommand: command } : {}),
+      },
     });
   }
 }
@@ -117,6 +137,10 @@ export interface AppDefinition {
   readonly instances?: number;
   readonly env?: Readonly<Record<string, string>>;
   readonly buildDir?: string;
+  readonly runtime?: AppRuntime;
+  readonly watt?: WattConfig;
+  readonly orange?: Partial<OrangeConfig>;
+  readonly prebuilt?: PrebuiltConfig;
 }
 
 abstract class AppBase<Self> {
@@ -197,6 +221,31 @@ export class BackendResource extends AppBase<BackendResource> {
       env: { ...this.definition.env, ...record },
     });
   }
+
+  prebuilt(paths?: string[]): BackendResource {
+    return this.withDefinition({
+      ...this.definition,
+      prebuilt: { paths: paths === undefined ? ['.output', 'package.json'] : [...paths] },
+    });
+  }
+
+  watt(config: WattConfig): BackendResource {
+    return this.withDefinition({
+      ...this.definition,
+      runtime: 'watt',
+      watt: { ...config },
+      orange: undefined,
+    });
+  }
+
+  orange(config: Partial<OrangeConfig> = {}): BackendResource {
+    return this.withDefinition({
+      ...this.definition,
+      runtime: 'orange',
+      orange: { ...config },
+      watt: undefined,
+    });
+  }
 }
 
 export class FrontendResource extends AppBase<FrontendResource> {
@@ -245,6 +294,7 @@ export interface AccessoryDefinition {
   readonly on?: ServerResource;
   readonly version: string;
   readonly password?: string;
+  readonly backup?: BackupConfig;
 }
 
 abstract class AccessoryBase<Self> {
@@ -282,6 +332,10 @@ export class PostgresResource extends AccessoryBase<PostgresResource> {
 
   password(password: string | undefined): PostgresResource {
     return this.withDefinition({ ...this.definition, password });
+  }
+
+  backup(options: BackupConfig): PostgresResource {
+    return this.withDefinition({ ...this.definition, backup: { ...options } });
   }
 }
 

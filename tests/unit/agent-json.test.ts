@@ -44,6 +44,27 @@ const api = backend('api').on(a).port(3000).connect(database);
 export default defineConfig([api, database, a, b]);
 `;
 
+const allFeaturesComposition = `
+import { defineConfig, server, postgres, backend } from '${srcIndex}';
+
+const production = server('production').ssh('203.0.113.10').cloudflareAccess();
+const database = postgres('database').on(production).password('secret').backup({ s3Bucket: 'backups' });
+const api = backend('api')
+  .source('apps/api')
+  .on(production)
+  .port(3000)
+  .watt({ main: 'dist/server.js' })
+  .prebuilt();
+const edge = backend('edge')
+  .source('apps/edge')
+  .on(production)
+  .port(3001)
+  .orange({ config: 'wrangler.jsonc' })
+  .connect(database);
+
+export default defineConfig([api, edge, database], { cloudflare: { zone: 'example.com' } });
+`;
+
 async function captureStdout(run: () => Promise<void>): Promise<string> {
   const chunks: string[] = [];
   const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
@@ -94,6 +115,7 @@ describe('validate output', () => {
     dir = await mkdtemp(join(tmpdir(), 'shipnode-agent-json-'));
     await writeFile(join(dir, 'shipnode.config.ts'), validComposition);
     await writeFile(join(dir, 'shipnode.invalid.config.ts'), invalidComposition);
+    await writeFile(join(dir, 'shipnode.features.config.ts'), allFeaturesComposition);
   });
 
   afterAll(async () => {
@@ -112,6 +134,21 @@ describe('validate output', () => {
     expect(parsed).toEqual({
       ok: true,
       apps: ['api'],
+      servers: ['production'],
+      accessories: ['database'],
+    });
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it('prints ok resources for a composition using every runtime, prebuilt, Cloudflare and backup', async () => {
+    const output = await captureStdout(() =>
+      cmdValidate(dir, { json: true, config: 'shipnode.features.config.ts' }),
+    );
+    const parsed: unknown = JSON.parse(output);
+
+    expect(parsed).toEqual({
+      ok: true,
+      apps: ['api', 'edge'],
       servers: ['production'],
       accessories: ['database'],
     });

@@ -4,7 +4,11 @@ import { assembleConfig, type AppInput, type AssembleInput } from '../config/ass
 import { ConfigError } from '../shared/errors.js';
 import type {
   AccessoryConfig,
+  BackupConfig,
+  CloudflareConfig,
   HooksConfig,
+  NetworkDatabaseConfig,
+  OrangeConfig,
   Pm2App,
   PkgManager,
   ShipnodeConfig,
@@ -26,6 +30,7 @@ export interface CompositionOptions {
   readonly remotePath?: string;
   readonly nodeVersion?: string;
   readonly pkgManager?: PkgManager;
+  readonly cloudflare?: CloudflareConfig;
 }
 
 export interface Composition {
@@ -268,6 +273,17 @@ function connectEnv(
   return injected;
 }
 
+function resolvedOrange(partial: Partial<OrangeConfig>): OrangeConfig {
+  const resolved: OrangeConfig = {
+    config: partial.config ?? 'wrangler.jsonc',
+    engineImage: partial.engineImage ?? 'rivetdev/engine:3.1.1',
+  };
+  if (partial.build !== undefined) {
+    resolved.build = partial.build;
+  }
+  return resolved;
+}
+
 function compileApp(
   app: AppResource,
   on: string | string[] | undefined,
@@ -325,6 +341,18 @@ function compileApp(
       }
       if (def.zeroDowntime !== undefined) {
         input.zeroDowntime = def.zeroDowntime;
+      }
+      if (def.runtime !== undefined) {
+        input.runtime = def.runtime;
+      }
+      if (def.watt !== undefined) {
+        input.watt = { ...def.watt };
+      }
+      if (def.orange !== undefined) {
+        input.orange = resolvedOrange(def.orange);
+      }
+      if (def.prebuilt !== undefined) {
+        input.prebuilt = { paths: [...def.prebuilt.paths] };
       }
       return input;
     }
@@ -502,6 +530,12 @@ export function compileComposition(
       if (ssh.identityFile !== undefined) {
         entry.identityFile = ssh.identityFile;
       }
+      if (ssh.proxyMode !== undefined) {
+        entry.proxyMode = ssh.proxyMode;
+      }
+      if (ssh.proxyCommand !== undefined) {
+        entry.proxyCommand = ssh.proxyCommand;
+      }
       servers[serverResource.name] = entry;
     }
 
@@ -550,6 +584,13 @@ export function compileComposition(
 
     const accessories: Record<string, AccessoryConfig> = {};
     const occupied = new Map<string, AccessoryResource>();
+    let backedUp:
+      | {
+          readonly backup: BackupConfig;
+          readonly on: string | undefined;
+          readonly password: string | undefined;
+        }
+      | undefined;
     for (const resource of graph.resources) {
       if (resource.kind !== 'accessory') {
         continue;
@@ -575,6 +616,21 @@ export function compileComposition(
         crossServerAccessories.has(resource.name),
       );
       accessories[resource.name] = compileAccessory(resource, on, issues, bindAddress);
+      if (resource.definition.service === 'postgres' && resource.definition.backup !== undefined) {
+        if (backedUp !== undefined) {
+          issues.push({
+            resource: resource.id,
+            message: 'only one database can be backed up per workspace',
+            hint: 'remove .backup() from one of them',
+          });
+        } else {
+          backedUp = {
+            backup: resource.definition.backup,
+            on,
+            password: resource.definition.password,
+          };
+        }
+      }
     }
 
     if (issues.length > 0) {
@@ -585,6 +641,21 @@ export function compileComposition(
     if (Object.keys(accessories).length > 0) {
       input.accessories = accessories;
     }
+    if (backedUp !== undefined) {
+      input.backup = { ...backedUp.backup };
+      const database: NetworkDatabaseConfig = {
+        type: 'postgres',
+        host: '127.0.0.1',
+        port: 5432,
+        name: 'postgres',
+        user: 'postgres',
+        password: backedUp.password ?? '',
+      };
+      if (backedUp.on !== undefined) {
+        database.on = backedUp.on;
+      }
+      input.database = database;
+    }
     if (compositionValue.options.remotePath !== undefined) {
       input.remotePath = compositionValue.options.remotePath;
     }
@@ -593,6 +664,9 @@ export function compileComposition(
     }
     if (compositionValue.options.pkgManager !== undefined) {
       input.pkgManager = compositionValue.options.pkgManager;
+    }
+    if (compositionValue.options.cloudflare !== undefined) {
+      input.cloudflare = compositionValue.options.cloudflare;
     }
 
     return yield* assembleEffect(input, appIds);

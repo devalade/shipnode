@@ -302,6 +302,63 @@ describe('accessory builders', () => {
   });
 });
 
+describe('runtime, prebuilt, Cloudflare and backup builders', () => {
+  it('adds Cloudflare SSH access immutably and keeps an existing proxy command', () => {
+    const base = server('production').ssh('203.0.113.10');
+    const proxied = base.cloudflareAccess();
+    const custom = base.cloudflareAccess('cloudflared access ssh --hostname %h');
+    const customToDefault = custom.cloudflareAccess();
+
+    expect(proxied).not.toBe(base);
+    expect(proxied.definition.ssh.proxyMode).toBe('cloudflare');
+    expect(proxied.definition.ssh.proxyCommand).toBeUndefined();
+    expect(base.definition.ssh.proxyMode).toBeUndefined();
+    expect(custom.definition.ssh.proxyCommand).toBe('cloudflared access ssh --hostname %h');
+    expect(customToDefault.definition.ssh.proxyCommand).toBe('cloudflared access ssh --hostname %h');
+  });
+
+  it('sets prebuilt paths on a backend with the default runtime paths', () => {
+    const base = backend('api');
+    const defaults = base.prebuilt();
+    const custom = base.prebuilt(['.output']);
+
+    expect(defaults).not.toBe(base);
+    expect(defaults.definition.prebuilt).toEqual({ paths: ['.output', 'package.json'] });
+    expect(custom.definition.prebuilt).toEqual({ paths: ['.output'] });
+    expect(base.definition.prebuilt).toBeUndefined();
+    expect(Object.isFrozen(custom.definition.prebuilt?.paths)).toBe(true);
+  });
+
+  it('replaces watt and orange on a backend and freezes their settings', () => {
+    const watt = backend('api').watt({ main: 'dist/server.js', maxHeapUsed: '512M' });
+    const orange = watt.orange({ build: 'npm run build' });
+    const back = orange.watt({ main: 'dist/index.js' });
+
+    expect(watt.definition.runtime).toBe('watt');
+    expect(watt.definition.watt).toEqual({ main: 'dist/server.js', maxHeapUsed: '512M' });
+    expect(watt.definition.orange).toBeUndefined();
+    expect(orange.definition.runtime).toBe('orange');
+    expect(orange.definition.orange).toEqual({ build: 'npm run build' });
+    expect(orange.definition.watt).toBeUndefined();
+    expect(back.definition.runtime).toBe('watt');
+    expect(back.definition.orange).toBeUndefined();
+    expect(Object.isFrozen(orange.definition.orange)).toBe(true);
+    expect(Object.isFrozen(watt.definition.watt)).toBe(true);
+  });
+
+  it('attaches backup settings to postgres only', () => {
+    const base = postgres('database');
+    const custom = base.backup({ s3Bucket: 'backups', schedule: 'daily' });
+    const redisResource = redis('cache');
+
+    expect(custom).not.toBe(base);
+    expect(custom.definition.backup).toEqual({ s3Bucket: 'backups', schedule: 'daily' });
+    expect(base.definition.backup).toBeUndefined();
+    expect(Object.isFrozen(custom.definition.backup)).toBe(true);
+    expect('backup' in redisResource).toBe(false);
+  });
+});
+
 describe('isResource', () => {
   it('recognises every resource kind', () => {
     expect(isResource(server('production'))).toBe(true);

@@ -627,3 +627,143 @@ describe('compile checks and schema mapping', () => {
     expect(resources.map((resource) => resource.definition)).toEqual(before);
   });
 });
+
+describe('compiling runtime, prebuilt, Cloudflare and backup resources', () => {
+  it('compiles a watt backend', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const api = backend('api')
+      .on(production)
+      .port(3000)
+      .watt({ main: 'dist/server.js', maxHeapUsed: '512M' });
+
+    const config = runCompose(composition([api]));
+
+    expect(config.apps[0]).toMatchObject({
+      name: 'api',
+      appType: 'backend',
+      runtime: 'watt',
+      watt: { main: 'dist/server.js', maxHeapUsed: '512M' },
+    });
+    expect(config.apps[0]?.orange).toBeUndefined();
+  });
+
+  it('compiles an orange backend and lets schema defaults fill the rest', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const api = backend('api')
+      .on(production)
+      .port(3000)
+      .orange({ build: 'npm run build' });
+
+    const config = runCompose(composition([api]));
+
+    expect(config.apps[0]).toMatchObject({
+      name: 'api',
+      appType: 'backend',
+      runtime: 'orange',
+      orange: {
+        config: 'wrangler.jsonc',
+        build: 'npm run build',
+        engineImage: 'rivetdev/engine:3.1.1',
+      },
+    });
+    expect(config.apps[0]?.watt).toBeUndefined();
+  });
+
+  it('compiles prebuilt upload paths on a backend', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const api = backend('api')
+      .on(production)
+      .port(3000)
+      .prebuilt(['.output', 'package.json']);
+
+    const config = runCompose(composition([api]));
+
+    expect(config.apps[0]?.prebuilt).toEqual({ paths: ['.output', 'package.json'] });
+  });
+
+  it('compiles server Cloudflare access and workspace Cloudflare options', () => {
+    const production = server('production')
+      .ssh('203.0.113.10')
+      .cloudflareAccess('cloudflared access ssh --hostname %h');
+    const api = backend('api').on(production).port(3000);
+
+    const config = runCompose(
+      composition([api], {
+        cloudflare: { zone: 'example.com', tunnelName: 'prod', lockdownFirewall: true },
+      }),
+    );
+
+    expect(config.servers.production).toMatchObject({
+      host: '203.0.113.10',
+      proxyMode: 'cloudflare',
+      proxyCommand: 'cloudflared access ssh --hostname %h',
+    });
+    expect(config.cloudflare).toMatchObject({
+      zone: 'example.com',
+      tunnelName: 'prod',
+      lockdownFirewall: true,
+    });
+  });
+
+  it('compiles postgres backup settings and the loopback database they read', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const db = postgres('database').on(production).password('secret').backup({
+      s3Bucket: 'backups',
+      s3Prefix: 'prod',
+      s3Endpoint: 'https://r2.example.com',
+      schedule: 'daily',
+      retentionDays: 30,
+      strategy: 'restic',
+      keepDaily: 7,
+      keepWeekly: 4,
+      keepMonthly: 6,
+    });
+    const api = backend('api').on(production).port(3000).connect(db);
+
+    const config = runCompose(composition([api, db]));
+
+    expect(config.backup).toEqual({
+      s3Bucket: 'backups',
+      s3Prefix: 'prod',
+      s3Endpoint: 'https://r2.example.com',
+      schedule: 'daily',
+      retentionDays: 30,
+      strategy: 'restic',
+      keepDaily: 7,
+      keepWeekly: 4,
+      keepMonthly: 6,
+    });
+    expect(config.database).toEqual({
+      type: 'postgres',
+      on: 'production',
+      host: '127.0.0.1',
+      port: 5432,
+      name: 'postgres',
+      user: 'postgres',
+      password: 'secret',
+    });
+  });
+
+  it('reports a second postgres .backup()', async () => {
+    const firstServer = server('first').ssh('203.0.113.10');
+    const secondServer = server('second').ssh('203.0.113.11');
+    const first = postgres('first-db')
+      .on(firstServer)
+      .password('secret')
+      .backup({ s3Bucket: 'backups' });
+    const second = postgres('second-db')
+      .on(secondServer)
+      .password('secret')
+      .backup({ s3Bucket: 'backups' });
+
+    const issues = await compileIssues(composition([first, second]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'accessory:second-db',
+        message: 'only one database can be backed up per workspace',
+        hint: 'remove .backup() from one of them',
+      },
+    ]);
+  });
+});

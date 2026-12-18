@@ -101,15 +101,84 @@ Every method returns a new value and leaves the one it was called on unchanged, 
 
 | Function | What it is | Methods |
 |---|---|---|
-| `server(name)` | A machine you reach over SSH | `.ssh(host, user?)`, `.privateAddress(address)`, `.port(n)`, `.identityFile(path)` |
+| `server(name)` | A machine you reach over SSH | `.ssh(host, user?)`, `.privateAddress(address)`, `.port(n)`, `.identityFile(path)`, `.cloudflareAccess(proxyCommand?)` |
 | `fleet(name)` | Servers that run the same apps, rolled one at a time | `.add(...servers)` |
-| `backend(name)` | A Node.js app supervised by PM2 | `.source`, `.on`, `.connect`, `.port`, `.domain`, `.healthCheck`, `.zeroDowntime`, `.start`, `.instances`, `.env`, `.preDeploy`, `.postDeploy` |
+| `backend(name)` | A Node.js app supervised by PM2, watt or orange | `.source`, `.on`, `.connect`, `.port`, `.domain`, `.healthCheck`, `.zeroDowntime`, `.start`, `.instances`, `.env`, `.prebuilt`, `.watt`, `.orange`, `.preDeploy`, `.postDeploy` |
 | `frontend(name)` | Static files served by Caddy | `.source`, `.on`, `.connect`, `.domain`, `.buildDir`, `.preDeploy`, `.postDeploy` |
 | `worker(name)` | A long-running process without a port | `.source`, `.on`, `.connect`, `.start`, `.instances`, `.env`, `.preDeploy`, `.postDeploy` |
-| `postgres(name)` | PostgreSQL in Docker on one server | `.on`, `.version` (default 17), `.password` (required) |
+| `postgres(name)` | PostgreSQL in Docker on one server | `.on`, `.version` (default 17), `.password` (required), `.backup` |
 | `redis(name)` | Redis in Docker on one server | `.on`, `.version` (default 7) |
 
-`.source(dir)` is the app's directory inside the repository. `defineConfig` takes workspace-wide settings as a second argument: `remotePath`, `nodeVersion` and `pkgManager`.
+`.source(dir)` is the app's directory inside the repository. `defineConfig` takes workspace-wide settings as a second argument: `remotePath`, `nodeVersion`, `pkgManager` and `cloudflare`.
+
+## Runtimes
+
+### watt
+
+```ts
+const api = backend('api')
+  .on(production)
+  .port(3000)
+  .watt({ main: 'dist/server.js', maxHeapUsed: '512M' });
+```
+
+The web app runs under `wattpm` with worker threads sharing its port. `.watt()` compiles to `runtime: 'watt'` and the `watt` settings.
+
+### orange
+
+```ts
+const edge = backend('edge')
+  .on(production)
+  .port(3001)
+  .orange({ config: 'wrangler.jsonc', build: 'npm run build' });
+```
+
+OpenOrange serves the app from `orange serve` against a Rivet engine on the server. `.orange()` compiles to `runtime: 'orange'` and lets the schema fill the remaining orange defaults.
+
+Calling `.watt()` and `.orange()` on the same backend replaces the previous runtime and its settings. Both runtimes need a backend web app with a `.port()`.
+
+## Prebuilt uploads
+
+```ts
+const api = backend('api')
+  .on(production)
+  .port(3000)
+  .prebuilt(['.output', 'package.json']);
+```
+
+Uploads only the listed runtime paths built locally and skips remote install/build. Paths default to `.output` and `package.json`, and must be relative and inside the app root. Prebuilt applies to backend apps only.
+
+## Cloudflare access
+
+```ts
+const production = server('production')
+  .ssh('203.0.113.10')
+  .cloudflareAccess('cloudflared access ssh --hostname %h');
+
+const api = backend('api').on(production).port(3000).domain('api.example.com');
+
+export default defineConfig([api], {
+  cloudflare: { zone: 'example.com', tunnelName: 'production' },
+});
+```
+
+`.cloudflareAccess(proxyCommand?)` sets `proxyMode: 'cloudflare'` on that server's SSH entry, with an optional proxy command. The workspace `cloudflare` composition option compiles to `config.cloudflare`.
+
+## Backups
+
+```ts
+const db = postgres('database')
+  .on(production)
+  .password(process.env.DB_PASSWORD)
+  .backup({
+    s3Bucket: 'my-backups',
+    s3Endpoint: 'https://<account-id>.r2.cloudflarestorage.com',
+    schedule: 'daily',
+    strategy: 'restic',
+  });
+```
+
+`.backup()` compiles `config.backup` from those settings and sets `config.database` to that postgres on `127.0.0.1:5432` with the resource's password, which is what `shipnode backup` reads. Only one postgres per workspace can carry `.backup()`; a second reports a composition issue. Redis has no `.backup()`.
 
 ## What `.connect()` does
 
@@ -160,4 +229,4 @@ accessory:database: needs a password. Call .password(process.env.DB_PASSWORD).
 
 ## Not covered yet
 
-Use the builder for these for now: the `watt` and `orange` runtimes, prebuilt artifacts, Cloudflare tunnels, backups, custom accessories, and extra PM2 processes inside one app.
+Use the builder for these for now: custom accessories and extra PM2 processes inside one app.

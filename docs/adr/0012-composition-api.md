@@ -42,7 +42,7 @@ export default defineConfig([api, web, jobs]);
 | `worker(name)` | app | `apps[]`, `appType: 'backend'`, one PM2 entry without a port, health check off |
 | `postgres(name)`, `redis(name)` | accessory | `accessories[name]` (Docker, one server) |
 
-Methods are verbs with one contract each: `.ssh(host, user?)`, `.privateAddress(address)`, `.port(n)`, `.identityFile(path)` (server); `.on(server | fleet)`, `.source(dir)` (the app directory inside the repository, today's `appRoot`), `.connect(...resources)`, `.port(n)`, `.domain(d)`, `.healthCheck(path)`, `.zeroDowntime(on = true)`, `.start(cmd)`, `.instances(n)`, `.env(record)`, `.preDeploy(fn)`, `.postDeploy(fn)`, `.buildDir(dir)` (frontend), `.version(v)`, `.password(v)` (postgres).
+Methods are verbs with one contract each: `.ssh(host, user?)`, `.privateAddress(address)`, `.port(n)`, `.identityFile(path)`, `.cloudflareAccess(proxyCommand?)` (server); `.on(server | fleet)`, `.source(dir)` (the app directory inside the repository, today's `appRoot`), `.connect(...resources)`, `.port(n)`, `.domain(d)`, `.healthCheck(path)`, `.zeroDowntime(on = true)`, `.start(cmd)`, `.instances(n)`, `.env(record)`, `.prebuilt(paths?)`, `.watt({ main, module?, maxHeapUsed? })`, `.orange({ config?, build?, engineImage? })`, `.preDeploy(fn)`, `.postDeploy(fn)`, `.buildDir(dir)` (frontend), `.version(v)`, `.password(v)`, `.backup(options)` (postgres).
 
 ### Rules
 
@@ -54,7 +54,7 @@ Methods are verbs with one contract each: `.ssh(host, user?)`, `.privateAddress(
 - **`.connect()`.** To an accessory: becomes `dependsOn`, which deploys it first, sets `SHIPNODE_<NAME>_HOST` (existing behaviour), and injects the connection variables described under [Connection variables](#connection-variables). To an app: an ordering and documentation edge, shown in `shipnode graph`; when the target is a backend it also injects a URL variable. To a server or fleet: an error.
 - **No side effects.** Evaluating the config and compiling it never connects to a server or touches the file system beyond loading the config.
 - **Validation stays central.** Composition errors (duplicates, cycles, missing placement, bad references, missing addresses or passwords) are all reported together, one per resource with a hint; then the compiled object goes through `assembleConfig`, the one place that owns defaults and schema rules.
-- **Workspace settings.** There is no workspace resource yet. Package manager and lockfile are detected from the repository root as today. Workspace-wide settings are a small options object: `defineConfig(resources, { remotePath, nodeVersion, pkgManager })`.
+- **Workspace settings.** There is no workspace resource yet. Package manager and lockfile are detected from the repository root as today. Workspace-wide settings are a small options object: `defineConfig(resources, { remotePath, nodeVersion, pkgManager, cloudflare })`.
 
 ### Compatibility
 
@@ -110,11 +110,20 @@ Servers may declare an optional `privateAddress` (a valid IP or hostname) in the
 
 Each app still has its own release directory, install, and transfer invocation; workspace dependencies are built by the workspace tool or package manager filter, and sibling copy-dests avoid re-uploading shared files.
 
+## Runtimes, prebuilt, Cloudflare and backups
+
+Each maps onto existing `ShipnodeConfig` fields, so deploy, rollback and the rest need no engine changes:
+
+- **Watt:** `backend.watt({ main, module?, maxHeapUsed? })` compiles to `runtime: 'watt'` and `watt`. `orange` is cleared.
+- **Orange:** `backend.orange({ config?, build?, engineImage? })` compiles to `runtime: 'orange'` and `orange`, letting the schema defaults fill the rest. `watt` is cleared, so calling one after the other replaces the runtime on the same backend. Both still need a backend web app with a port.
+- **Prebuilt:** `backend.prebuilt(paths?)` compiles to `prebuilt: { paths }`, defaulting to `['.output', 'package.json']`. The schema restricts `prebuilt` to backend apps, so frontend does not expose it.
+- **Cloudflare:** `server.cloudflareAccess(proxyCommand?)` sets `proxyMode: 'cloudflare'` and an optional `proxyCommand` on that server's SSH entry. `cloudflare` in the composition options passes through to `config.cloudflare`.
+- **Backups:** `postgres.backup(options)` compiles `config.backup` and sets `config.database` to `{ type: 'postgres', on: <its server>, host: '127.0.0.1', port: 5432, name: 'postgres', user: 'postgres', password }`, which is the shape `shipnode backup` reads. A second postgres with `.backup()` adds a composition issue (`only one database can be backed up per workspace`). Redis has no backup method.
+
 ## Not in this slice
 
 Each is a follow-up with its own decision:
 
-- Runtimes (`watt`, `orange`), `prebuilt`, Cloudflare and backups as resource methods; until then they stay on the 3.x builder.
 - `plan --json`, `schema --json`, and `--json` on `validate` and `status`.
 - Engine work: a strategy registry, rsync behind the transport seam, injectable deploy services, structured lifecycle events, and fixing the hook context (`release` never set, `exec` options ignored, `env` always `'production'`).
 - Fixing the 3.x singleton itself. The new API does not use it.
