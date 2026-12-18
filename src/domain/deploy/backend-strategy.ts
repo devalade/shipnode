@@ -8,6 +8,8 @@ import { getPm2Name } from '../pm2/apps.js';
 import { coloredWebName } from './blue-green.js';
 import { drainCommand, pm2DeleteExactCommand, reapColourCommand, reapsPreviousColour } from './retention.js';
 import { getInstallCommand, getRunCommand, detectPkgManager } from '../framework/detector.js';
+import { resolveFilteredBuildCommand } from '../framework/monorepo.js';
+import { expandTarget } from '../servers.js';
 import { RSYNC_DEFAULT_EXCLUDES, resolveNodeVersion } from '../../shared/constants.js';
 import { DeployError } from '../../shared/errors.js';
 import type { DeploymentStrategy, StrategyContext } from './strategy.js';
@@ -63,7 +65,7 @@ export class BackendStrategy implements DeploymentStrategy {
     const args = [
       '-avz',
       '--progress',
-      ...releaseCopyArgs(ctx.hasPreviousRelease),
+      ...releaseCopyArgs(ctx.hasPreviousRelease, this.siblingApps()),
       '-e', rsyncRemoteShell(this.workspace.ssh),
       ...excludes.flatMap((e) => ['--exclude', e]),
       ...(hasIgnoreFile ? ['--exclude-from', ignoreFile] : []),
@@ -180,7 +182,14 @@ export class BackendStrategy implements DeploymentStrategy {
     }
 
     if (!ctx.skipBuild && !this.app.prebuilt) {
-      envDependentCommands.push(`if [ -f package.json ] && jq -e '.scripts.build' package.json >/dev/null 2>&1; then ${runCmd} build; fi`);
+      const filtered = await resolveFilteredBuildCommand(this.cwd, this.app.appRoot, pkgManager);
+      const buildCommand = filtered ?? `${runCmd} build`;
+      const guardPath = filtered !== null && this.app.appRoot
+        ? `${this.app.appRoot}/package.json`
+        : 'package.json';
+      envDependentCommands.push(
+        `if [ -f ${shellSingleQuote(guardPath)} ] && jq -e '.scripts.build' ${shellSingleQuote(guardPath)} >/dev/null 2>&1; then ${buildCommand}; fi`,
+      );
     }
 
     envDependentCommands.push(envSymlinkCommand(this.app, ctx.workDir));
@@ -705,5 +714,13 @@ ${envLines}
     if (this.workspace.pkgManager) return this.workspace.pkgManager;
     const detected = await detectPkgManager(this.cwd);
     return detected ?? 'npm';
+  }
+
+  private siblingApps(): string[] {
+    const servers = new Set(expandTarget(this.workspace, this.app.on));
+    return this.workspace.apps
+      .filter((other) => other.name !== this.app.name)
+      .filter((other) => expandTarget(this.workspace, other.on).some((server) => servers.has(server)))
+      .map((other) => other.name);
   }
 }

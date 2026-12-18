@@ -138,6 +138,15 @@ app:y: does not say where it runs. Call .on(server) or .on(fleet).
 accessory:database: needs a password. Call .password(process.env.DB_PASSWORD).
 ```
 
+## Monorepos
+
+`.source('apps/api')` maps to the app's `appRoot`. For an app inside a workspace:
+
+- **Package manager.** Detection starts in the app directory and walks up to the nearest lock file, stopping at the repository (`.git`) or a `pnpm-workspace.yaml`. A root `pnpm-lock.yaml` is found from `apps/web` without setting `pkgManager`.
+- **Workspace tool.** ShipNode detects `turbo.json` (Turborepo), `nx.json` (Nx), `pnpm-workspace.yaml` (pnpm), or a root `package.json` with `workspaces` (the lock file's manager). If the app's `package.json` has no `name`, the build falls back to the repository-root build.
+- **Builds.** The build is filtered to the app's package name: `turbo run build --filter=<name>`, `nx run <name>:build`, `pnpm --filter "<name>..." run build`, `npm run build --workspace <appRoot> --if-present`, `yarn workspace <name> run build` or `bun run --filter <name> build`. Backends still install once at the repository root and then run the filtered build there, skipping when the app has no `build` script. Frontends build locally from the repository root with the same filtered command.
+- **Output and transfer.** A frontend's build directory is detected inside `<appRoot>`, and `.buildDir()` is relative to `appRoot`. When several apps deploy to the same server, each rsync also passes `--copy-dest=../../../<sibling>/current` for sibling apps on that server, reusing files a sibling already uploaded.
+
 ## Not covered yet
 
-Use the builder for these for now: the `watt` and `orange` runtimes, prebuilt artifacts, Cloudflare tunnels, backups, custom accessories, and extra PM2 processes inside one app. For monorepos, each app is still installed and transferred on its own, and the package manager is detected from the app's directory rather than the repository root, so set `pkgManager` in `defineConfig` options.
+Use the builder for these for now: the `watt` and `orange` runtimes, prebuilt artifacts, Cloudflare tunnels, backups, custom accessories, and extra PM2 processes inside one app.

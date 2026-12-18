@@ -16,6 +16,7 @@ import {
   dependencyWarnings,
   fleetWarnings,
   isFleetHint,
+  resolveBuildCommands,
   type DeployPlan,
   type PlanAccessory,
   type PlanApp,
@@ -61,7 +62,8 @@ export async function cmdDeploy(cwd: string, options: { dryRun?: boolean; skipBu
       process.exit(1);
       return;
     }
-    printDryRun(targetConfig, options.skipBuild ?? false, config);
+    const buildCommands = await resolveBuildCommands(targetConfig, cwd, config);
+    printDryRun(targetConfig, options.skipBuild ?? false, config, buildCommands);
     return;
   }
 
@@ -387,6 +389,8 @@ function renderAppPlan(app: PlanApp): string {
   } else if (app.runtime === 'orange') {
     buildRows.push(['', app.build.command ?? 'build script, locally']);
     buildRows.push(['package', app.build.output ?? 'orange deploy --dry-run -c wrangler.jsonc']);
+  } else if (app.build.command !== undefined) {
+    buildRows.push(['', `${app.build.command} ${chalk.dim('(runs on remote server)')}`]);
   } else {
     buildRows.push(['', chalk.dim('runs on remote server')]);
   }
@@ -487,8 +491,9 @@ export function printDryRun(
   config: ShipnodeConfig,
   skipBuild: boolean,
   workspace: ShipnodeConfig = config,
+  buildCommands?: Record<string, string>,
 ): void {
-  const result = buildDeployPlan(config, { skipBuild, workspace });
+  const result = buildDeployPlan(config, { skipBuild, workspace, ...(buildCommands ? { buildCommands } : {}) });
   if (result.isErr()) {
     ui.banner();
     ui.error(result.error.message);

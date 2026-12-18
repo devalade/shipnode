@@ -2,7 +2,7 @@ import { isComposition, runCompose } from '../../compose/compile.js';
 import { describeCompositionIssues, type CompositionIssue } from '../../compose/errors.js';
 import { configErrorIssues, inspectComposition } from '../../compose/inspect.js';
 import { importConfigModule, loadConfig } from '../../config/loader.js';
-import { buildDeployPlan, type DeployPlan } from '../../domain/plan.js';
+import { buildDeployPlan, resolveBuildCommands, type DeployPlan } from '../../domain/plan.js';
 import { configForAppResult } from '../../domain/servers.js';
 import {
   AmbiguousServerTargetError,
@@ -65,9 +65,11 @@ async function loadPlan(
     targetConfig = selected.value;
   }
 
+  const buildCommands = await resolveBuildCommands(targetConfig, cwd, config);
   const planResult = buildDeployPlan(targetConfig, {
     skipBuild: options.skipBuild ?? false,
     workspace: config,
+    buildCommands,
   });
   if (planResult.isErr()) {
     return { ok: false, issues: [targetIssue(planResult.error)] };

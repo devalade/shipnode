@@ -12,6 +12,19 @@ export function rsyncRemoteShell(ssh: Pick<SshConfig, 'port' | 'identityFile'>):
 
 // From releases/<id>, reuse matching files without hard-linking mutable
 // build inputs to the live release. Check content even for equal mtimes.
-export function releaseCopyArgs(hasPreviousRelease = false): string[] {
-  return hasPreviousRelease ? ['--checksum', '--copy-dest=../../current'] : [];
+// Sibling app copy-dests are relative to the same release layout
+// (<remotePath>/<app>/releases/<id>), so ../../../<sibling>/current resolves
+// to the sibling's live release. Rsync ignores missing copy-dest dirs.
+export function releaseCopyArgs(
+  hasPreviousRelease = false,
+  siblingApps: readonly string[] = [],
+): string[] {
+  const dirs = hasPreviousRelease ? ['../../current'] : [];
+  for (const app of siblingApps.slice(0, 19)) {
+    dirs.push(`../../../${app}/current`);
+  }
+  if (dirs.length === 0) {
+    return [];
+  }
+  return ['--checksum', ...dirs.map((dir) => `--copy-dest=${dir}`)];
 }

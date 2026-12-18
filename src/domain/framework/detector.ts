@@ -1,5 +1,5 @@
 import { readFile } from 'fs/promises';
-import { resolve } from 'path';
+import { dirname, resolve } from 'path';
 import { pathExists } from 'fs-extra';
 import type { FrameworkDetectionResult, PkgManager } from '../../shared/types.js';
 import { FRAMEWORK_PATTERNS, PKG_MANAGER_COMMANDS } from '../../shared/constants.js';
@@ -30,11 +30,23 @@ export async function detectPkgManager(cwd: string): Promise<PkgManager | null> 
     ['package-lock.json', 'npm'],
   ];
 
-  for (const [file, pm] of lockFiles) {
-    if (await pathExists(resolve(cwd, file))) return pm;
-  }
+  let dir = resolve(cwd);
+  while (true) {
+    for (const [file, pm] of lockFiles) {
+      if (await pathExists(resolve(dir, file))) return pm;
+    }
 
-  return null;
+    if (
+      (await pathExists(resolve(dir, '.git'))) ||
+      (await pathExists(resolve(dir, 'pnpm-workspace.yaml')))
+    ) {
+      return null;
+    }
+
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
 }
 
 export async function detectFramework(cwd: string): Promise<FrameworkDetectionResult> {

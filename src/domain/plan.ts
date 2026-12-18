@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { Result, type Result as ResultType } from 'better-result';
 import type { AccessoryConfig, AppRuntime, ShipnodeApp, ShipnodeConfig } from '../shared/types.js';
 import type { ServerTargetError } from '../shared/result-errors.js';
@@ -7,6 +8,8 @@ import {
   generateFleetCaddyfile,
   generateFrontendCaddyfile,
 } from '../services/caddy.service.js';
+import { detectPkgManager, getRunCommand } from './framework/detector.js';
+import { resolveFilteredBuildCommand } from './framework/monorepo.js';
 import { getPm2Name } from './pm2/apps.js';
 import { accessoryHostVar } from './networking.js';
 import {
@@ -88,6 +91,31 @@ export interface DeployPlan {
 export interface BuildDeployPlanOptions {
   skipBuild: boolean;
   workspace?: ShipnodeConfig;
+  buildCommands?: Record<string, string>;
+}
+
+export async function resolveBuildCommands(
+  config: ShipnodeConfig,
+  cwd: string,
+  workspace: ShipnodeConfig = config,
+): Promise<Record<string, string>> {
+  const commands: Record<string, string> = {};
+  for (const app of config.apps) {
+    if (app.runtime === 'orange') continue;
+
+    if (app.appType === 'frontend') {
+      const detectionDir = app.appRoot ? resolve(cwd, app.appRoot) : cwd;
+      const pkgManager = workspace.pkgManager ?? await detectPkgManager(detectionDir) ?? 'npm';
+      const filtered = await resolveFilteredBuildCommand(cwd, app.appRoot, pkgManager);
+      commands[app.name] = filtered ?? `${getRunCommand(pkgManager)} build`;
+      continue;
+    }
+
+    const pkgManager = workspace.pkgManager ?? await detectPkgManager(cwd) ?? 'npm';
+    const filtered = app.prebuilt ? null : await resolveFilteredBuildCommand(cwd, app.appRoot, pkgManager);
+    commands[app.name] = filtered ?? `${getRunCommand(pkgManager)} build`;
+  }
+  return commands;
 }
 
 /**
@@ -157,7 +185,7 @@ export function dependencyWarnings(
   return Result.ok(warnings);
 }
 
-function planBuild(app: ShipnodeApp, skipBuild: boolean): PlanBuild {
+function planBuild(app: ShipnodeApp, skipBuild: boolean, command?: string): PlanBuild {
   const where: PlanBuild['where'] =
     app.appType === 'frontend' || app.runtime === 'orange' ? 'local' : 'remote';
 
@@ -168,7 +196,7 @@ function planBuild(app: ShipnodeApp, skipBuild: boolean): PlanBuild {
     return {
       skipped: false,
       where: 'local',
-      command: 'npm run build',
+      command: command ?? 'npm run build',
       output: app.buildDir ?? 'dist/ (auto-detected)',
     };
   }
@@ -180,7 +208,11 @@ function planBuild(app: ShipnodeApp, skipBuild: boolean): PlanBuild {
       output: `orange deploy --dry-run -c ${app.orange?.config ?? 'wrangler.jsonc'}`,
     };
   }
-  return { skipped: false, where: 'remote' };
+  const build: PlanBuild = { skipped: false, where: 'remote' };
+  if (command !== undefined) {
+    build.command = command;
+  }
+  return build;
 }
 
 function planSteps(app: ShipnodeApp, replicas: string[]): string[] {
@@ -256,6 +288,7 @@ function buildAppPlan(
   app: ShipnodeApp,
   skipBuild: boolean,
   workspace: ShipnodeConfig,
+  buildCommand?: string,
 ): ResultType<PlanApp, ServerTargetError> {
   const replicasResult = resolveServerNamesResult(config, app.on);
   if (replicasResult.isErr()) {
@@ -298,7 +331,7 @@ function buildAppPlan(
     keepReleases: app.keepReleases,
     dependsOn: [...(app.dependsOn ?? [])],
     pm2,
-    build: planBuild(app, skipBuild),
+    build: planBuild(app, skipBuild, buildCommand),
     steps: planSteps(app, replicas),
     hints,
   };
@@ -390,7 +423,7 @@ export function buildDeployPlan(
 
   const apps: PlanApp[] = [];
   for (const app of config.apps) {
-    const appResult = buildAppPlan(config, app, options.skipBuild, workspace);
+    const appResult = buildAppPlan(config, app, options.skipBuild, workspace, options.buildCommands?.[app.name]);
     if (appResult.isErr()) {
       return Result.err(appResult.error);
     }

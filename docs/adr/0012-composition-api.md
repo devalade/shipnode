@@ -87,11 +87,23 @@ For each `.connect(target)` on a backend or a worker, the compiler injects env v
 - **Frontends:** `.connect()` from a frontend injects nothing, because a frontend has no runtime process; it remains an ordering edge only.
 - **Secrets:** the compiled env, including database passwords, lands in `ecosystem*.config.cjs` inside each release. `writeEcosystem` writes the file under `umask 077` and `chmod 600`, so the password reaches the server only in mode-600 files owned by the deploy user. The PM2 env is also what `shipnode plan --json` reads, so the injected variable names show up there per app.
 
+## Monorepos
+
+`.source(dir)` compiles to the app's `appRoot`, and the app directory is used consistently for detection and builds:
+
+- **Package manager detection** starts in the app directory and walks up to the nearest lock file, stopping at `.git` or `pnpm-workspace.yaml` (or the filesystem root).
+- **Workspace tool detection** recognizes `turbo.json`, `nx.json`, `pnpm-workspace.yaml`, and a root `package.json` with `workspaces` (mapped to its lock file's manager).
+- **Filtered builds.** Backends still install once at the repository root, then run the filtered workspace build (`turbo run build --filter=<name>`, `nx run <name>:build`, `pnpm --filter "<name>..." run build`, `npm run build --workspace <appRoot> --if-present`, `yarn workspace <name> run build`, or `bun run --filter <name> build`) guarded by the app's `build` script. Frontends build locally from the repository root with the same filtered command. If the app has no package name, both fall back to the repository-root build.
+- **Frontend output.** The build directory is auto-detected inside `<appRoot>`, and `.buildDir()` is interpreted relative to `appRoot`.
+- **Shared transfers.** Every rsync to a server with sibling apps also passes `--copy-dest=../../../<sibling>/current` for those siblings (up to 19), so files already uploaded by another app are reused.
+- **Plan.** `shipnode plan` and `--dry-run` resolve the async build commands ahead of planning and show the filtered or root command that will run.
+
+Each app still has its own release directory, install, and transfer invocation; workspace dependencies are built by the workspace tool or package manager filter, and sibling copy-dests avoid re-uploading shared files.
+
 ## Not in this slice
 
 Each is a follow-up with its own decision:
 
-- Monorepo optimizations: one install and one transfer shared by apps on the same server, build graphs from workspace dependencies, Turborepo/Nx task integration. `.source()` maps to today's `appRoot` behaviour. Package manager detection for a frontend's local build looks in the app directory, not the repository root, so a pnpm monorepo builds with npm unless `pkgManager` is set; detection should walk up to the workspace root.
 - Binding a database to a reachable address (or a private network) so apps on other servers can use it. Today accessories compiled from `postgres()`/`redis()` listen on loopback and the schema rejects cross-server `.connect()`.
 - Runtimes (`watt`, `orange`), `prebuilt`, Cloudflare and backups as resource methods; until then they stay on the 3.x builder.
 - `plan --json`, `schema --json`, and `--json` on `validate` and `status`.

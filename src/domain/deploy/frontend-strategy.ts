@@ -3,6 +3,8 @@ import { pathExists } from 'fs-extra';
 import { resolve } from 'path';
 import type { ShipnodeConfig, ShipnodeApp } from '../../shared/types.js';
 import { getRunCommand, detectPkgManager } from '../framework/detector.js';
+import { resolveFilteredBuildCommand } from '../framework/monorepo.js';
+import { expandTarget } from '../servers.js';
 import type { DeploymentStrategy, StrategyContext } from './strategy.js';
 import { releaseCopyArgs, rsyncRemoteShell } from '../../infrastructure/ssh/rsync.js';
 
@@ -21,13 +23,16 @@ export class FrontendStrategy implements DeploymentStrategy {
     }
 
     const buildDir = await this.detectFrontendBuildDir();
+    const sourceDir = this.app.appRoot
+      ? resolve(this.cwd, this.app.appRoot, buildDir)
+      : resolve(this.cwd, buildDir);
     const ignoreFile = resolve(this.cwd, '.shipnodeignore');
     const hasIgnoreFile = await pathExists(ignoreFile);
 
     await execa('rsync', [
       '-avz',
       '--progress',
-      ...releaseCopyArgs(ctx.hasPreviousRelease),
+      ...releaseCopyArgs(ctx.hasPreviousRelease, this.siblingApps()),
       '--delete',
       '-e', rsyncRemoteShell(this.workspace.ssh),
       '--exclude', 'shared/',
@@ -35,15 +40,23 @@ export class FrontendStrategy implements DeploymentStrategy {
       '--exclude', 'releases/',
       '--exclude', 'current',
       ...(hasIgnoreFile ? ['--exclude-from', ignoreFile] : []),
-      `${this.cwd}/${buildDir}/`,
+      `${sourceDir}/`,
       `${this.workspace.ssh.user}@${this.workspace.ssh.host}:${ctx.workDir}/`,
     ], { stdio: 'inherit' });
   }
 
   private async buildFrontend(): Promise<void> {
     const pkgManager = await this.resolvePkgManager();
-    const runCmd = getRunCommand(pkgManager);
+    const filtered = await resolveFilteredBuildCommand(this.cwd, this.app.appRoot, pkgManager);
+    if (filtered !== null) {
+      await execa('sh', ['-c', filtered], {
+        cwd: this.cwd,
+        stdio: 'inherit',
+      });
+      return;
+    }
 
+    const runCmd = getRunCommand(pkgManager);
     await execa(runCmd.split(' ')[0], [...runCmd.split(' ').slice(1), 'build'], {
       cwd: this.cwd,
       stdio: 'inherit',
@@ -52,18 +65,28 @@ export class FrontendStrategy implements DeploymentStrategy {
 
   private async detectFrontendBuildDir(): Promise<string> {
     if (this.app.buildDir) return this.app.buildDir;
-    if (await pathExists(`${this.cwd}/build`)) return 'build';
-    if (await pathExists(`${this.cwd}/public`)) return 'public';
-    if (await pathExists(`${this.cwd}/dist`)) return 'dist';
-    if (await pathExists(`${this.cwd}/out`)) return 'out';
-    if (await pathExists(`${this.cwd}/.output`)) return '.output';
+    const base = this.app.appRoot ? resolve(this.cwd, this.app.appRoot) : this.cwd;
+    if (await pathExists(`${base}/build`)) return 'build';
+    if (await pathExists(`${base}/public`)) return 'public';
+    if (await pathExists(`${base}/dist`)) return 'dist';
+    if (await pathExists(`${base}/out`)) return 'out';
+    if (await pathExists(`${base}/.output`)) return '.output';
 
     return 'dist';
   }
 
   private async resolvePkgManager() {
     if (this.workspace.pkgManager) return this.workspace.pkgManager;
-    const detected = await detectPkgManager(this.cwd);
+    const detectionDir = this.app.appRoot ? resolve(this.cwd, this.app.appRoot) : this.cwd;
+    const detected = await detectPkgManager(detectionDir);
     return detected ?? 'npm';
+  }
+
+  private siblingApps(): string[] {
+    const servers = new Set(expandTarget(this.workspace, this.app.on));
+    return this.workspace.apps
+      .filter((other) => other.name !== this.app.name)
+      .filter((other) => expandTarget(this.workspace, other.on).some((server) => servers.has(server)))
+      .map((other) => other.name);
   }
 }
