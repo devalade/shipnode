@@ -1,6 +1,7 @@
 import { execa } from 'execa';
 import type { ShipnodeConfig } from '../shared/types.js';
 import type { RemoteExecutor } from '../domain/remote/executor.js';
+import type { FileTransport } from '../domain/remote/transport.js';
 import { DeployLock } from '../domain/release/manager.js';
 import { HealthCheckService } from '../services/health.service.js';
 import { CaddyService } from '../services/caddy.service.js';
@@ -16,6 +17,7 @@ export interface DeployServiceDeps {
   accessories: AccessoryService;
   strategies: StrategyRegistry;
   onEvent: DeployEventListener;
+  transport: FileTransport;
 }
 
 export class DeployService {
@@ -40,6 +42,7 @@ export class DeployService {
       accessories,
       deps.strategies,
       deps.onEvent,
+      deps.transport,
     );
   }
 

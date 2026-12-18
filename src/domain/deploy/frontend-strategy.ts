@@ -6,7 +6,7 @@ import { getRunCommand, detectPkgManager } from '../framework/detector.js';
 import { resolveFilteredBuildCommand } from '../framework/monorepo.js';
 import { expandTarget } from '../servers.js';
 import type { DeploymentStrategy, StrategyContext } from './strategy.js';
-import { releaseCopyArgs, rsyncRemoteShell } from '../../infrastructure/ssh/rsync.js';
+import { releaseCopyArgs } from '../../infrastructure/ssh/rsync.js';
 
 export class FrontendStrategy implements DeploymentStrategy {
   readonly name = 'frontend';
@@ -28,21 +28,20 @@ export class FrontendStrategy implements DeploymentStrategy {
       : resolve(this.cwd, buildDir);
     const ignoreFile = resolve(this.cwd, '.shipnodeignore');
     const hasIgnoreFile = await pathExists(ignoreFile);
+    const copyArgs = releaseCopyArgs(ctx.hasPreviousRelease, this.siblingApps());
 
-    await execa('rsync', [
-      '-avz',
-      '--progress',
-      ...releaseCopyArgs(ctx.hasPreviousRelease, this.siblingApps()),
-      '--delete',
-      '-e', rsyncRemoteShell(this.workspace.ssh),
-      '--exclude', 'shared/',
-      '--exclude', '.shipnode/',
-      '--exclude', 'releases/',
-      '--exclude', 'current',
-      ...(hasIgnoreFile ? ['--exclude-from', ignoreFile] : []),
-      `${sourceDir}/`,
-      `${this.workspace.ssh.user}@${this.workspace.ssh.host}:${ctx.workDir}/`,
-    ], { stdio: 'inherit' });
+    await ctx.transport.sync({
+      sources: [`${sourceDir}/`],
+      destination: `${ctx.workDir}/`,
+      stream: true,
+      checksum: copyArgs.includes('--checksum'),
+      copyDests: copyArgs
+        .filter((arg) => arg.startsWith('--copy-dest='))
+        .map((arg) => arg.slice('--copy-dest='.length)),
+      delete: true,
+      excludes: ['shared/', '.shipnode/', 'releases/', 'current'],
+      excludeFrom: hasIgnoreFile ? ignoreFile : undefined,
+    });
   }
 
   private async buildFrontend(): Promise<void> {

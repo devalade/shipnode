@@ -1,4 +1,5 @@
 import type { RemoteExecutor } from '../remote/executor.js';
+import type { FileTransport } from '../remote/transport.js';
 
 /**
  * Context passed to every deployment strategy method.
@@ -7,6 +8,8 @@ export interface StrategyContext {
   config: import('../../shared/types.js').ShipnodeConfig;
   app: import('../../shared/types.js').ShipnodeApp;
   executor: RemoteExecutor;
+  /** Uploads artifacts to the server. Injectable so deploys run without rsync. */
+  transport: FileTransport;
   workDir: string;
   hasPreviousRelease?: boolean;
   cwd: string;

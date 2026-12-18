@@ -2,6 +2,8 @@ import chalk from 'chalk';
 import { posix } from 'node:path';
 import type { ShipnodeConfig, ShipnodeApp, Pm2App, HookContext } from '../../shared/types.js';
 import type { RemoteExecutor } from '../remote/executor.js';
+import type { FileTransport } from '../remote/transport.js';
+import { RsyncTransport } from '../../infrastructure/ssh/rsync.js';
 import { ReleaseManager, DeployLock } from '../release/manager.js';
 import { HealthCheckService } from '../../services/health.service.js';
 import { CaddyService } from '../../services/caddy.service.js';
@@ -50,6 +52,8 @@ export interface ReplicaRole {
 const SOLE_REPLICA: ReplicaRole = { first: true, last: true, primary: true };
 
 export class DeployOrchestrator {
+  private readonly transport: FileTransport;
+
   constructor(
     private config: ShipnodeConfig,
     private executor: RemoteExecutor,
@@ -59,7 +63,10 @@ export class DeployOrchestrator {
     private accessories?: AccessoryService,
     private strategies: StrategyRegistry = defaultStrategyRegistry(),
     private onEvent?: DeployEventListener,
-  ) {}
+    transport?: FileTransport,
+  ) {
+    this.transport = transport ?? new RsyncTransport(config.ssh);
+  }
 
   private emit(event: Omit<DeployEvent, 'at'>): void {
     if (this.onEvent === undefined) return;
@@ -142,6 +149,7 @@ export class DeployOrchestrator {
         config: this.config,
         app,
         executor: this.executor,
+        transport: this.transport,
         workDir: releasePath,
         hasPreviousRelease: previousReleasePath !== null,
         cwd: options.cwd,

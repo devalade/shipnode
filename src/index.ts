@@ -26,6 +26,8 @@ export type { ReplicaRole } from './domain/deploy/orchestrator.js';
 export { StrategyRegistry, defaultStrategyRegistry } from './domain/deploy/registry.js';
 export type { StrategyRegistration } from './domain/deploy/registry.js';
 export type { DeploymentStrategy, StrategyContext } from './domain/deploy/strategy.js';
+export type { FileTransport, SyncRequest, SyncResult } from './domain/remote/transport.js';
+export { RsyncTransport } from './infrastructure/ssh/rsync.js';
 export type { DeployEvent, DeployEventListener, DeployEventType } from './domain/deploy/events.js';
 export { DeployService } from './services/deploy.service.js';
 export type { DeployServiceDeps } from './services/deploy.service.js';

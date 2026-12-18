@@ -1,5 +1,4 @@
 import chalk from 'chalk';
-import { execa } from 'execa';
 import { readFile } from 'node:fs/promises';
 import { pathExists } from 'fs-extra';
 import { resolve } from 'path';
@@ -21,7 +20,7 @@ import {
   renderRuntimeConfig, renderUnit, restartUnitCommand, runScriptName, stopUnitCommand, wattEnsureInstalledCommand, wattInstalledGuard, wattUnitName,
 } from '../runtime/watt.js';
 import type { DeployColor } from './blue-green.js';
-import { releaseCopyArgs, rsyncRemoteShell } from '../../infrastructure/ssh/rsync.js';
+import { releaseCopyArgs } from '../../infrastructure/ssh/rsync.js';
 
 function escapeSingleQuotes(s: string): string {
   return s.replace(/'/g, "\\'");
@@ -61,26 +60,25 @@ export class BackendStrategy implements DeploymentStrategy {
     const excludes = [...RSYNC_DEFAULT_EXCLUDES];
     const ignoreFile = resolve(this.cwd, '.shipnodeignore');
     const hasIgnoreFile = await pathExists(ignoreFile);
+    const copyArgs = releaseCopyArgs(ctx.hasPreviousRelease, this.siblingApps());
 
-    const args = [
-      '-avz',
-      '--progress',
-      ...releaseCopyArgs(ctx.hasPreviousRelease, this.siblingApps()),
-      '-e', rsyncRemoteShell(this.workspace.ssh),
-      ...excludes.flatMap((e) => ['--exclude', e]),
-      ...(hasIgnoreFile ? ['--exclude-from', ignoreFile] : []),
-      `${this.cwd}/`,
-      `${this.workspace.ssh.user}@${this.workspace.ssh.host}:${ctx.workDir}/`,
-    ];
-
-    await execa('rsync', args, { stdio: 'inherit' });
+    await ctx.transport.sync({
+      sources: [`${this.cwd}/`],
+      destination: `${ctx.workDir}/`,
+      stream: true,
+      checksum: copyArgs.includes('--checksum'),
+      copyDests: copyArgs
+        .filter((arg) => arg.startsWith('--copy-dest='))
+        .map((arg) => arg.slice('--copy-dest='.length)),
+      excludes,
+      excludeFrom: hasIgnoreFile ? ignoreFile : undefined,
+    });
   }
 
   private async stagePrebuilt(ctx: StrategyContext): Promise<void> {
     const paths = this.app.prebuilt?.paths ?? ['.output', 'package.json'];
     const base = this.app.appRoot ? resolve(this.cwd, this.app.appRoot) : this.cwd;
     const remoteBase = this.app.appRoot ? `${ctx.workDir}/${this.app.appRoot}` : ctx.workDir;
-    const remoteShell = rsyncRemoteShell(this.workspace.ssh);
     const sources: string[] = [];
 
     for (const path of paths) {
@@ -94,14 +92,13 @@ export class BackendStrategy implements DeploymentStrategy {
     }
 
     await ctx.executor.execOrThrow(`mkdir -p ${shellSingleQuote(remoteBase)}`);
-    await execa('rsync', [
-      '-avz',
-      '--progress',
-      '-R',
-      '-e', remoteShell,
-      ...sources,
-      `${this.workspace.ssh.user}@${this.workspace.ssh.host}:${remoteBase}/`,
-    ], { cwd: base, stdio: 'inherit' });
+    await ctx.transport.sync({
+      sources,
+      destination: `${remoteBase}/`,
+      cwd: base,
+      stream: true,
+      relative: true,
+    });
   }
 
   /**

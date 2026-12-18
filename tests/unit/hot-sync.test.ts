@@ -3,6 +3,7 @@ import { readFileSync } from 'fs';
 import { HotSync, touchesDependencies } from '../../src/domain/deploy/hot-sync.js';
 import { HealthCheckService } from '../../src/services/health.service.js';
 import { FakeRemoteExecutor } from '../testing/fake-executor.js';
+import { FakeFileTransport } from '../testing/fake-transport.js';
 import { assembleConfig } from '../../src/config/assembly.js';
 
 vi.mock('execa', () => ({
@@ -42,6 +43,7 @@ function makeHotSync(
     fileListThreshold?: number;
     healthRetries?: number;
   } = {},
+  transport?: FakeFileTransport,
 ): HotSync {
   return new HotSync(
     config,
@@ -58,6 +60,7 @@ function makeHotSync(
         backoff: { initialMs: 1, maxMs: 2 },
       },
     },
+    transport,
   );
 }
 
@@ -457,6 +460,20 @@ describe('HotSync — local build must not starve the sync', () => {
 
       expect(result.mode).toBe('incremental');
     }
+  });
+});
+
+describe('HotSync — transport seam', () => {
+  it('routes uploads through an injected FileTransport', async () => {
+    const transport = new FakeFileTransport();
+    transport.result = { stdout: 'src/index.ts\n' };
+
+    const result = await makeHotSync(healthyExecutor(), makeConfig(), {}, transport)
+      .run(['src/index.ts']);
+
+    expect(transport.requests).toHaveLength(1);
+    expect(transport.lastRequest()?.destination).toBe('/var/www/api/current/');
+    expect(result.transferredFiles).toBe(1);
   });
 });
 

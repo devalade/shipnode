@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { FrontendStrategy } from '../../src/domain/deploy/frontend-strategy.js';
 import { FakeRemoteExecutor } from '../testing/fake-executor.js';
+import { FakeFileTransport } from '../testing/fake-transport.js';
 import { assembleConfig } from '../../src/config/assembly.js';
 import type { StrategyContext } from '../../src/domain/deploy/strategy.js';
 
@@ -36,6 +37,7 @@ function makeCtx(overrides: Partial<StrategyContext> = {}): StrategyContext {
   const ctx: Partial<StrategyContext> = {
     config: baseConfig,
     executor: new FakeRemoteExecutor(),
+    transport: new FakeFileTransport(),
     workDir: '/var/www/app/releases/20240101',
     cwd: '/local/project',
     skipBuild: false,
@@ -59,43 +61,34 @@ beforeEach(() => {
 // ── stage ─────────────────────────────────────────────────────────
 
 describe('FrontendStrategy.stage', () => {
-  it('runs local build then rsync (two execa calls)', async () => {
+  it('runs local build then ships through the transport', async () => {
     const strategy = makeStrategy(makeConfig(), '/local/project');
-    await strategy.stage(makeCtx({ skipBuild: false }));
+    const transport = new FakeFileTransport();
+    await strategy.stage(makeCtx({ skipBuild: false, transport }));
 
-    // First call: local build; second call: rsync
-    expect(mockedExeca).toHaveBeenCalledTimes(2);
-    const [rsyncCmd] = mockedExeca.mock.calls[1] as [string, string[]];
-    expect(rsyncCmd).toBe('rsync');
+    // First call: local build; then the transport handles the upload.
+    expect(mockedExeca).toHaveBeenCalledTimes(1);
+    const [buildCmd] = mockedExeca.mock.calls[0] as [string, string[]];
+    expect(buildCmd).toBe('npm');
+    expect(transport.requests).toHaveLength(1);
+    expect(transport.lastRequest()?.stream).toBe(true);
   });
 
   it('skips local build when skipBuild is true', async () => {
     const strategy = makeStrategy(makeConfig(), '/local/project');
-    await strategy.stage(makeCtx({ skipBuild: true }));
+    const transport = new FakeFileTransport();
+    await strategy.stage(makeCtx({ skipBuild: true, transport }));
 
-    expect(mockedExeca).toHaveBeenCalledTimes(1);
-    const [cmd] = mockedExeca.mock.calls[0] as [string, string[]];
-    expect(cmd).toBe('rsync');
+    expect(mockedExeca).not.toHaveBeenCalled();
+    expect(transport.requests).toHaveLength(1);
   });
 
-  it('passes SSH port to rsync -e flag', async () => {
-    const strategy = makeStrategy(
-      makeConfig({ ssh: { host: '1.2.3.4', user: 'deploy', port: 2222 } }),
-      '/local/project',
-    );
-    await strategy.stage(makeCtx({ skipBuild: true }));
-
-    const [, args] = mockedExeca.mock.calls[0] as [string, string[]];
-    expect(args).toContain('-e');
-    expect(args[args.indexOf('-e') + 1]).toBe('ssh -p 2222');
-  });
-
-  it('includes --delete in rsync args', async () => {
+  it('includes --delete in the sync request', async () => {
     const strategy = makeStrategy(makeConfig(), '/local/project');
-    await strategy.stage(makeCtx({ skipBuild: true }));
+    const transport = new FakeFileTransport();
+    await strategy.stage(makeCtx({ skipBuild: true, transport }));
 
-    const [, args] = mockedExeca.mock.calls[0] as [string, string[]];
-    expect(args).toContain('--delete');
+    expect(transport.lastRequest()?.delete).toBe(true);
   });
 
   it('includes --exclude-from when .shipnodeignore exists', async () => {
@@ -104,20 +97,20 @@ describe('FrontendStrategy.stage', () => {
     );
 
     const strategy = makeStrategy(makeConfig(), '/local/project');
-    await strategy.stage(makeCtx({ skipBuild: true }));
+    const transport = new FakeFileTransport();
+    await strategy.stage(makeCtx({ skipBuild: true, transport }));
 
-    const [, args] = mockedExeca.mock.calls[0] as [string, string[]];
-    expect(args).toContain('--exclude-from');
+    expect(transport.lastRequest()?.excludeFrom).toBe('/local/project/.shipnodeignore');
   });
 
   it('omits --exclude-from when .shipnodeignore is absent', async () => {
     mockedPathExists.mockResolvedValue(false);
 
     const strategy = makeStrategy(makeConfig(), '/local/project');
-    await strategy.stage(makeCtx({ skipBuild: true }));
+    const transport = new FakeFileTransport();
+    await strategy.stage(makeCtx({ skipBuild: true, transport }));
 
-    const [, args] = mockedExeca.mock.calls[0] as [string, string[]];
-    expect(args).not.toContain('--exclude-from');
+    expect(transport.lastRequest()?.excludeFrom).toBeUndefined();
   });
 
   it('uses config.buildDir when set', async () => {
@@ -125,10 +118,10 @@ describe('FrontendStrategy.stage', () => {
       makeConfig({ buildDir: 'my-custom-build' }),
       '/local/project',
     );
-    await strategy.stage(makeCtx({ skipBuild: true }));
+    const transport = new FakeFileTransport();
+    await strategy.stage(makeCtx({ skipBuild: true, transport }));
 
-    const [, args] = mockedExeca.mock.calls[0] as [string, string[]];
-    expect(args.at(-2)).toContain('my-custom-build');
+    expect(transport.lastRequest()?.sources[0]).toContain('my-custom-build');
   });
 
   it('auto-detects build dir: "build" takes priority over "dist"', async () => {
@@ -137,20 +130,20 @@ describe('FrontendStrategy.stage', () => {
     );
 
     const strategy = makeStrategy(makeConfig(), '/local/project');
-    await strategy.stage(makeCtx({ skipBuild: true }));
+    const transport = new FakeFileTransport();
+    await strategy.stage(makeCtx({ skipBuild: true, transport }));
 
-    const [, args] = mockedExeca.mock.calls[0] as [string, string[]];
-    expect(args.at(-2)).toContain('/build/');
+    expect(transport.lastRequest()?.sources[0]).toContain('/build/');
   });
 
   it('falls back to "dist" when no build dir found', async () => {
     mockedPathExists.mockResolvedValue(false);
 
     const strategy = makeStrategy(makeConfig(), '/local/project');
-    await strategy.stage(makeCtx({ skipBuild: true }));
+    const transport = new FakeFileTransport();
+    await strategy.stage(makeCtx({ skipBuild: true, transport }));
 
-    const [, args] = mockedExeca.mock.calls[0] as [string, string[]];
-    expect(args.at(-2)).toContain('/dist/');
+    expect(transport.lastRequest()?.sources[0]).toContain('/dist/');
   });
 
   it('detects "public" build dir', async () => {
@@ -159,10 +152,10 @@ describe('FrontendStrategy.stage', () => {
     );
 
     const strategy = makeStrategy(makeConfig(), '/local/project');
-    await strategy.stage(makeCtx({ skipBuild: true }));
+    const transport = new FakeFileTransport();
+    await strategy.stage(makeCtx({ skipBuild: true, transport }));
 
-    const [, args] = mockedExeca.mock.calls[0] as [string, string[]];
-    expect(args.at(-2)).toContain('/public/');
+    expect(transport.lastRequest()?.sources[0]).toContain('/public/');
   });
 
   it('uses pnpm run build when pkgManager is pnpm', async () => {

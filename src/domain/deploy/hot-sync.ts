@@ -13,7 +13,8 @@ import { readDeployState, portFor } from './blue-green.js';
 import { runWithDotenv } from './dotenv.js';
 import { envSymlinkCommand } from './env-links.js';
 import { isWatt, resolveWattUnits, restartUnitCommand } from '../runtime/watt.js';
-import { rsyncRemoteShell } from '../../infrastructure/ssh/rsync.js';
+import type { FileTransport, SyncRequest } from '../remote/transport.js';
+import { RsyncTransport } from '../../infrastructure/ssh/rsync.js';
 
 /**
  * The `deploy --watch` inner loop: patch the *live* release in place and reload.
@@ -121,6 +122,7 @@ export class HotSync {
     private cwd: string,
     private healthCheck: HealthCheckService,
     private options: HotSyncOptions,
+    private transport: FileTransport = new RsyncTransport(config.ssh),
   ) {}
 
   private get appPath(): string {
@@ -156,19 +158,17 @@ export class HotSync {
     }
 
     const buildDir = await this.detectFrontendBuildDir();
-    const transferredFiles = await this.rsync([
-      '-a',
-      '--delete',
-      '--out-format=%n',
-      '-e', rsyncRemoteShell(this.config.ssh),
-      '--exclude', 'shared/',
-      '--exclude', '.shipnode/',
-      '--exclude', 'releases/',
-      '--exclude', 'current',
-      ...(await this.ignoreFileArgs()),
-      `${this.cwd}/${buildDir}/`,
-      `${this.config.ssh.user}@${this.config.ssh.host}:${this.liveDir}/`,
-    ]);
+    const excludeFrom = await this.ignoreFile();
+    const transferredFiles = await this.rsync({
+      sources: [`${this.cwd}/${buildDir}/`],
+      destination: `${this.liveDir}/`,
+      verbose: false,
+      compress: false,
+      delete: true,
+      outFormat: '%n',
+      excludes: ['shared/', '.shipnode/', 'releases/', 'current'],
+      excludeFrom,
+    });
 
     return {
       mode: 'full',
@@ -241,15 +241,16 @@ export class HotSync {
     // the fresh artifact. Let rsync find it: its delta scan is cheap next to
     // the build that just ran.
     const mustScanTree = this.options.buildLocation === 'local';
-    const baseArgs = [
-      '-a',
-      '--out-format=%n',
-      '-e', rsyncRemoteShell(this.config.ssh),
-      ...RSYNC_DEFAULT_EXCLUDES.flatMap((exclude) => ['--exclude', exclude]),
-      ...(await this.ignoreFileArgs()),
-    ];
-    const source = `${this.cwd}/`;
-    const destination = `${this.config.ssh.user}@${this.config.ssh.host}:${this.liveDir}/`;
+    const excludeFrom = await this.ignoreFile();
+    const base: SyncRequest = {
+      sources: [`${this.cwd}/`],
+      destination: `${this.liveDir}/`,
+      verbose: false,
+      compress: false,
+      outFormat: '%n',
+      excludes: [...RSYNC_DEFAULT_EXCLUDES],
+      excludeFrom,
+    };
 
     const fileList = !mustScanTree && changedPaths.length > 0 && changedPaths.length <= threshold
       ? await this.survivingPaths(changedPaths)
@@ -260,22 +261,20 @@ export class HotSync {
       const listFile = join(listDir, 'files.txt');
       try {
         await writeFile(listFile, `${fileList.join('\n')}\n`, 'utf8');
-        const transferredFiles = await this.rsync([
-          ...baseArgs,
+        const transferredFiles = await this.rsync({
+          ...base,
           // `--files-from` disables the recursion implied by `-a`; restore it so
           // a changed directory still syncs its contents.
-          '-r',
-          '--files-from', listFile,
-          source,
-          destination,
-        ]);
+          recursive: true,
+          filesFrom: listFile,
+        });
         return { mode: 'incremental', transferredFiles };
       } finally {
         await rm(listDir, { recursive: true, force: true });
       }
     }
 
-    const transferredFiles = await this.rsync([...baseArgs, source, destination]);
+    const transferredFiles = await this.rsync(base);
     return { mode: 'full', transferredFiles };
   }
 
@@ -427,9 +426,9 @@ export class HotSync {
     return portFor(state.activeColor, state);
   }
 
-  private async rsync(args: string[]): Promise<number> {
+  private async rsync(request: SyncRequest): Promise<number> {
     try {
-      const result = await execa('rsync', args);
+      const result = await this.transport.sync(request);
       return result.stdout
         .split('\n')
         .map((line) => line.trim())
@@ -441,9 +440,9 @@ export class HotSync {
     }
   }
 
-  private async ignoreFileArgs(): Promise<string[]> {
+  private async ignoreFile(): Promise<string | undefined> {
     const ignoreFile = resolve(this.cwd, '.shipnodeignore');
-    return (await pathExists(ignoreFile)) ? ['--exclude-from', ignoreFile] : [];
+    return (await pathExists(ignoreFile)) ? ignoreFile : undefined;
   }
 
   /**

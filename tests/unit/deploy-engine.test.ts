@@ -19,6 +19,9 @@ import { composition, runCompose } from '../../src/compose/compile.js';
 import { backend as backendResource, server } from '../../src/compose/resources.js';
 import { DeployError } from '../../src/shared/errors.js';
 import type { ShipnodeApp, ShipnodeConfig } from '../../src/shared/types.js';
+import type { FileTransport } from '../../src/domain/remote/transport.js';
+import { RsyncTransport } from '../../src/infrastructure/ssh/rsync.js';
+import { FakeFileTransport } from '../testing/fake-transport.js';
 
 vi.mock('execa', () => ({
   execa: vi.fn().mockResolvedValue({ stdout: '', stderr: '', exitCode: 0 }),
@@ -107,13 +110,15 @@ describe('StrategyRegistry', () => {
     const executor = new FakeRemoteExecutor();
     stubLock(executor);
     const calls: string[] = [];
+    let seenTransport: FileTransport | undefined;
     const strategies = new StrategyRegistry().register({
       name: 'custom',
       matches: (app) => app.name === 'app',
       create: () => ({
         name: 'custom',
-        stage: async () => {
+        stage: async (ctx) => {
           calls.push('stage');
+          seenTransport = ctx.transport;
         },
       }),
     });
@@ -131,6 +136,7 @@ describe('StrategyRegistry', () => {
     await orchestrator.deploy({ cwd: '/test', skipBuild: false });
 
     expect(calls).toEqual(['stage']);
+    expect(seenTransport).toBeInstanceOf(RsyncTransport);
   });
 });
 
@@ -265,7 +271,7 @@ describe('Deploy events', () => {
 });
 
 describe('DeployService dependency injection', () => {
-  it('uses injected lock, health check, caddy, accessories, strategies and listener', async () => {
+  it('uses injected lock, health check, caddy, accessories, strategies, listener and transport', async () => {
     const executor = new FakeRemoteExecutor();
     const config = makeConfig({
       healthCheck: { enabled: true, path: '/health', timeout: 30, retries: 1, startupDelay: 0 },
@@ -274,19 +280,22 @@ describe('DeployService dependency injection', () => {
     const healthCheck = new HealthCheckService(executor, config);
     const caddy = new CaddyService(executor, config);
     const accessories = new AccessoryService(executor, config);
+    const transport = new FakeFileTransport();
     const acquire = vi.spyOn(lock, 'acquire').mockResolvedValue(undefined);
     const release = vi.spyOn(lock, 'release').mockResolvedValue(undefined);
     const perform = vi.spyOn(healthCheck, 'perform').mockResolvedValue({ attempts: 1, responseMs: 2 });
     const configureAll = vi.spyOn(caddy, 'configureAll').mockResolvedValue(undefined);
     const ensureAll = vi.spyOn(accessories, 'ensureAll').mockResolvedValue(undefined);
     const calls: string[] = [];
+    let seenTransport: FileTransport | undefined;
     const strategies = new StrategyRegistry().register({
       name: 'stub',
       matches: () => true,
       create: (): DeploymentStrategy => ({
         name: 'stub',
-        stage: async () => {
+        stage: async (ctx) => {
           calls.push('stage');
+          seenTransport = ctx.transport;
         },
       }),
     });
@@ -298,11 +307,13 @@ describe('DeployService dependency injection', () => {
       accessories,
       strategies,
       onEvent: (event) => seen.push(event),
+      transport,
     });
 
     await service.execute('/test', true, 'rel-service');
 
     expect(calls).toEqual(['stage']);
+    expect(seenTransport).toBe(transport);
     expect(acquire).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledTimes(1);
     expect(perform).toHaveBeenCalledTimes(1);

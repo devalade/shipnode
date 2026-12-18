@@ -16,6 +16,7 @@ import { buildDeployPlan, resolveBuildCommands } from '../../src/domain/plan.js'
 import { releaseCopyArgs } from '../../src/infrastructure/ssh/rsync.js';
 import type { ShipnodeConfig } from '../../src/shared/types.js';
 import { FakeRemoteExecutor } from '../testing/fake-executor.js';
+import { FakeFileTransport } from '../testing/fake-transport.js';
 
 vi.mock('execa', () => ({
   execa: vi.fn().mockResolvedValue({ stdout: '', stderr: '', exitCode: 0 }),
@@ -80,6 +81,7 @@ function strategyContext(
     config,
     app: firstApp(config),
     executor: new FakeRemoteExecutor(),
+    transport: new FakeFileTransport(),
     workDir: '/var/www/app/releases/abc',
     cwd: '/local/project',
     skipBuild: false,
@@ -258,14 +260,14 @@ describe('monorepo build strategies', () => {
       ],
     };
     const strategy = new BackendStrategy(config, firstApp(config), '/local/project');
+    const transport = new FakeFileTransport();
 
-    await strategy.stage(strategyContext(config));
+    await strategy.stage(strategyContext(config, { transport }));
 
-    const { cmd, args } = execaCall(0);
-    expect(cmd).toBe('rsync');
-    expect(args).toContain('--copy-dest=../../../admin/current');
-    expect(args).not.toContain('--copy-dest=../../../api/current');
-    expect(args).not.toContain('--copy-dest=../../../worker/current');
+    const copyDests = transport.lastRequest()?.copyDests ?? [];
+    expect(copyDests).toContain('../../../admin/current');
+    expect(copyDests).not.toContain('../../../api/current');
+    expect(copyDests).not.toContain('../../../worker/current');
   });
 
   it('builds a frontend appRoot from the repo root with the walked-up tool', async () => {
@@ -281,16 +283,15 @@ describe('monorepo build strategies', () => {
 
     const config = frontendConfig({ appRoot: 'apps/web' });
     const strategy = new FrontendStrategy(config, firstApp(config), repo);
+    const transport = new FakeFileTransport();
 
-    await strategy.stage(strategyContext(config, { cwd: repo, skipBuild: false }));
+    await strategy.stage(strategyContext(config, { cwd: repo, skipBuild: false, transport }));
 
     const build = execaCall(0);
     expect(build.cmd).toBe('sh');
     expect(build.args).toEqual(['-c', 'pnpm --filter "@acme/web..." run build']);
 
-    const sync = execaCall(1);
-    expect(sync.cmd).toBe('rsync');
-    expect(sync.args.at(-2)).toBe(`${repo}/apps/web/dist/`);
+    expect(transport.lastRequest()?.sources[0]).toBe(`${repo}/apps/web/dist/`);
   });
 
   it('treats frontend buildDir as relative to appRoot', async () => {
@@ -300,11 +301,11 @@ describe('monorepo build strategies', () => {
 
     const config = frontendConfig({ appRoot: 'apps/web', buildDir: 'out', pkgManager: 'npm' });
     const strategy = new FrontendStrategy(config, firstApp(config), repo);
+    const transport = new FakeFileTransport();
 
-    await strategy.stage(strategyContext(config, { cwd: repo, skipBuild: true }));
+    await strategy.stage(strategyContext(config, { cwd: repo, skipBuild: true, transport }));
 
-    const sync = execaCall(0);
-    expect(sync.args.at(-2)).toBe(`${repo}/apps/web/out/`);
+    expect(transport.lastRequest()?.sources[0]).toBe(`${repo}/apps/web/out/`);
   });
 
   it('passes sibling app copy-dest dirs on a frontend transfer', async () => {
@@ -320,12 +321,11 @@ describe('monorepo build strategies', () => {
       ],
     };
     const strategy = new FrontendStrategy(config, firstApp(config), '/local/project');
+    const transport = new FakeFileTransport();
 
-    await strategy.stage(strategyContext(config, { skipBuild: true }));
+    await strategy.stage(strategyContext(config, { skipBuild: true, transport }));
 
-    const sync = execaCall(0);
-    expect(sync.cmd).toBe('rsync');
-    expect(sync.args).toContain('--copy-dest=../../../docs/current');
+    expect(transport.lastRequest()?.copyDests).toContain('../../../docs/current');
   });
 });
 

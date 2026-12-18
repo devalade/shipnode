@@ -1,4 +1,6 @@
+import { execa } from 'execa';
 import type { SshConfig } from '../../shared/types.js';
+import type { FileTransport, SyncRequest, SyncResult } from '../../domain/remote/transport.js';
 
 /**
  * The `rsync -e` remote shell for a server. It carries the configured
@@ -8,6 +10,48 @@ import type { SshConfig } from '../../shared/types.js';
 export function rsyncRemoteShell(ssh: Pick<SshConfig, 'port' | 'identityFile'>): string {
   const identity = ssh.identityFile ? ` -i '${ssh.identityFile.replace(/'/g, `'\\''`)}' -o IdentitiesOnly=yes` : '';
   return `ssh -p ${ssh.port ?? 22}${identity}`;
+}
+
+type RsyncTarget = Pick<SshConfig, 'host' | 'user' | 'port' | 'identityFile'>;
+
+/** Real file uploads over rsync/SSH. */
+export class RsyncTransport implements FileTransport {
+  constructor(private readonly ssh: RsyncTarget) {}
+
+  async sync(request: SyncRequest): Promise<SyncResult> {
+    const args = this.buildArgs(request);
+    const options: { cwd?: string; stdio?: 'inherit' } = {};
+    if (request.cwd !== undefined) options.cwd = request.cwd;
+    if (request.stream) options.stdio = 'inherit';
+
+    const result = await execa('rsync', args, options);
+    return { stdout: result.stdout ?? '' };
+  }
+
+  private buildArgs(request: SyncRequest): string[] {
+    const verbose = request.verbose ?? true;
+    const compress = request.compress ?? true;
+    const args: string[] = [`-a${verbose ? 'v' : ''}${compress ? 'z' : ''}`];
+
+    if (request.stream) args.push('--progress');
+    if (request.checksum) args.push('--checksum');
+    for (const dir of request.copyDests ?? []) args.push(`--copy-dest=${dir}`);
+    if (request.delete) args.push('--delete');
+    if (request.relative) args.push('-R');
+    if (request.dryRun) args.push('--dry-run');
+    if (request.itemize) args.push('--itemize-changes');
+    if (request.outFormat !== undefined) args.push(`--out-format=${request.outFormat}`);
+
+    args.push('-e', rsyncRemoteShell(this.ssh));
+    for (const exclude of request.excludes ?? []) args.push('--exclude', exclude);
+    if (request.excludeFrom !== undefined) args.push('--exclude-from', request.excludeFrom);
+    if (request.recursive) args.push('-r');
+    if (request.filesFrom !== undefined) args.push('--files-from', request.filesFrom);
+
+    args.push(...request.sources);
+    args.push(`${this.ssh.user}@${this.ssh.host}:${request.destination}`);
+    return args;
+  }
 }
 
 // From releases/<id>, reuse matching files without hard-linking mutable

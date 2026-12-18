@@ -124,6 +124,4 @@ Each maps onto existing `ShipnodeConfig` fields, so deploy, rollback and the res
 
 Each is a follow-up with its own decision:
 
-- `plan --json`, `schema --json`, and `--json` on `validate` and `status`.
-- Engine work: rsync behind the transport seam.
 - Fixing the 3.x singleton itself. The new API does not use it.

@@ -1,13 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { BackendStrategy } from '../../src/domain/deploy/backend-strategy.js';
 import { FakeRemoteExecutor } from '../testing/fake-executor.js';
+import { FakeFileTransport } from '../testing/fake-transport.js';
 import type { ShipnodeConfig } from '../../src/shared/types.js';
 import type { StrategyContext } from '../../src/domain/deploy/strategy.js';
 import { assembleConfig } from '../../src/config/assembly.js';
-
-vi.mock('execa', () => ({
-  execa: vi.fn().mockResolvedValue({ stdout: '', stderr: '', exitCode: 0 }),
-}));
 
 vi.mock('fs-extra', () => ({
   pathExists: vi.fn().mockResolvedValue(false),
@@ -18,9 +15,7 @@ vi.mock('node:fs/promises', async (importOriginal) => ({
   readFile: vi.fn().mockResolvedValue(Buffer.from('DATABASE_URL=postgres://local\n')),
 }));
 
-const { execa } = await import('execa');
 const { pathExists } = await import('fs-extra');
-const mockedExeca = vi.mocked(execa);
 const mockedPathExists = vi.mocked(pathExists);
 
 function makeConfig(overrides: Partial<ShipnodeConfig> = {}): ShipnodeConfig {
@@ -46,6 +41,7 @@ function makeCtx(executor: FakeRemoteExecutor, overrides: Partial<StrategyContex
   const ctx: Partial<StrategyContext> = {
     config: baseConfig,
     executor,
+    transport: new FakeFileTransport(),
     workDir: '/var/www/app/releases/20240101',
     cwd: '/local/project',
     skipBuild: false,
@@ -71,58 +67,54 @@ beforeEach(() => {
 describe('BackendStrategy.stage', () => {
   it('only copies verified files from current on subsequent releases', async () => {
     const strategy = makeStrategy(makeConfig(), '/local/project');
-    for (const hasPreviousRelease of [false, true]) {
-      await strategy.stage(makeCtx(new FakeRemoteExecutor(), { hasPreviousRelease }));
-    }
-    const flags = ['--checksum', '--copy-dest=../../current'];
-    expect(mockedExeca.mock.calls[0][1]).not.toContain(flags[1]);
-    expect(mockedExeca.mock.calls[1][1]).toEqual(expect.arrayContaining(flags));
-  });
+    const initialTransport = new FakeFileTransport();
+    const followUpTransport = new FakeFileTransport();
+    await strategy.stage(makeCtx(new FakeRemoteExecutor(), {
+      hasPreviousRelease: false,
+      transport: initialTransport,
+    }));
+    await strategy.stage(makeCtx(new FakeRemoteExecutor(), {
+      hasPreviousRelease: true,
+      transport: followUpTransport,
+    }));
 
-  it('passes SSH port to rsync -e flag', async () => {
-    const strategy = makeStrategy(makeConfig({ ssh: { host: '1.2.3.4', user: 'deploy', port: 2222 } }), '/local/project');
-    await strategy.stage(makeCtx(new FakeRemoteExecutor()));
-
-    const [, args] = mockedExeca.mock.calls[0] as [string, string[]];
-    expect(args).toContain('-e');
-    expect(args[args.indexOf('-e') + 1]).toBe('ssh -p 2222');
-  });
-
-  it('uses port 22 by default', async () => {
-    const strategy = makeStrategy(makeConfig(), '/local/project');
-    await strategy.stage(makeCtx(new FakeRemoteExecutor()));
-
-    const [, args] = mockedExeca.mock.calls[0] as [string, string[]];
-    expect(args[args.indexOf('-e') + 1]).toBe('ssh -p 22');
+    expect(initialTransport.lastRequest()?.checksum).toBe(false);
+    expect(initialTransport.lastRequest()?.copyDests).toEqual([]);
+    expect(followUpTransport.lastRequest()?.checksum).toBe(true);
+    expect(followUpTransport.lastRequest()?.copyDests).toEqual(['../../current']);
   });
 
   it('includes --exclude-from when .shipnodeignore exists', async () => {
     mockedPathExists.mockResolvedValue(true);
     const strategy = makeStrategy(makeConfig(), '/local/project');
-    await strategy.stage(makeCtx(new FakeRemoteExecutor()));
+    const transport = new FakeFileTransport();
+    await strategy.stage(makeCtx(new FakeRemoteExecutor(), { transport }));
 
-    const [, args] = mockedExeca.mock.calls[0] as [string, string[]];
-    expect(args).toContain('--exclude-from');
+    expect(transport.lastRequest()?.excludeFrom).toBe('/local/project/.shipnodeignore');
   });
 
   it('omits --exclude-from when .shipnodeignore is absent', async () => {
     mockedPathExists.mockResolvedValue(false);
     const strategy = makeStrategy(makeConfig(), '/local/project');
-    await strategy.stage(makeCtx(new FakeRemoteExecutor()));
+    const transport = new FakeFileTransport();
+    await strategy.stage(makeCtx(new FakeRemoteExecutor(), { transport }));
 
-    const [, args] = mockedExeca.mock.calls[0] as [string, string[]];
-    expect(args).not.toContain('--exclude-from');
+    expect(transport.lastRequest()?.excludeFrom).toBeUndefined();
   });
 
   it('syncs from local cwd to remote workDir', async () => {
     const strategy = makeStrategy(makeConfig(), '/local/project');
-    const ctx = makeCtx(new FakeRemoteExecutor(), { workDir: '/var/www/app/releases/abc' });
+    const transport = new FakeFileTransport();
+    const ctx = makeCtx(new FakeRemoteExecutor(), {
+      workDir: '/var/www/app/releases/abc',
+      transport,
+    });
     await strategy.stage(ctx);
 
-    const [cmd, args] = mockedExeca.mock.calls[0] as [string, string[]];
-    expect(cmd).toBe('rsync');
-    expect(args.at(-2)).toBe('/local/project/');
-    expect(args.at(-1)).toBe('deploy@1.2.3.4:/var/www/app/releases/abc/');
+    const request = transport.lastRequest();
+    expect(request?.sources).toEqual(['/local/project/']);
+    expect(request?.destination).toBe('/var/www/app/releases/abc/');
+    expect(request?.stream).toBe(true);
   });
 });
 
@@ -137,17 +129,18 @@ describe('BackendStrategy.prebuilt', () => {
     });
     const strategy = makeStrategy(config, '/local/repo');
     const executor = new FakeRemoteExecutor();
-    const ctx = makeCtx(executor, { config, workDir: '/var/www/app/releases/r1' });
+    const transport = new FakeFileTransport();
+    const ctx = makeCtx(executor, { config, workDir: '/var/www/app/releases/r1', transport });
 
     await strategy.stage(ctx);
 
-    const calls = mockedExeca.mock.calls as Array<[string, string[], { cwd?: string }]>;
-    expect(calls).toHaveLength(1);
-    expect(calls[0][1]).toContain('-R');
-    expect(calls[0][1]).toContain('./.output');
-    expect(calls[0][1]).toContain('./package.json');
-    expect(calls[0][1].at(-1)).toBe('deploy@1.2.3.4:/var/www/app/releases/r1/apps/hub/');
-    expect(calls[0][2]?.cwd).toBe('/local/repo/apps/hub');
+    const requests = transport.requests;
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.relative).toBe(true);
+    expect(requests[0]?.sources).toEqual(['./.output', './package.json']);
+    expect(requests[0]?.destination).toBe('/var/www/app/releases/r1/apps/hub/');
+    expect(requests[0]?.cwd).toBe('/local/repo/apps/hub');
+    expect(requests[0]?.stream).toBe(true);
     expect(executor.getHistory().map((entry) => entry.command)).toEqual([
       "mkdir -p '/var/www/app/releases/r1/apps/hub'",
     ]);
@@ -158,11 +151,12 @@ describe('BackendStrategy.prebuilt', () => {
     const config = makeConfig({ prebuilt: { paths: ['.output', 'package.json'] } });
     const strategy = makeStrategy(config, '/local/repo');
     const executor = new FakeRemoteExecutor();
+    const transport = new FakeFileTransport();
 
-    await expect(strategy.stage(makeCtx(executor, { config }))).rejects.toThrow(
+    await expect(strategy.stage(makeCtx(executor, { config, transport }))).rejects.toThrow(
       'Prebuilt path "package.json" is missing for myapp',
     );
-    expect(mockedExeca).not.toHaveBeenCalled();
+    expect(transport.requests).toEqual([]);
   });
 
   it('skips remote install and build in setupEnvironment', async () => {
