@@ -1,5 +1,6 @@
 import chalk from 'chalk';
-import type { ShipnodeConfig, ShipnodeApp, Pm2App, ExecResult } from '../../shared/types.js';
+import { posix } from 'node:path';
+import type { ShipnodeConfig, ShipnodeApp, Pm2App, HookContext } from '../../shared/types.js';
 import type { RemoteExecutor } from '../remote/executor.js';
 import { ReleaseManager, DeployLock } from '../release/manager.js';
 import { HealthCheckService } from '../../services/health.service.js';
@@ -17,10 +18,9 @@ import {
   type DeployTarget,
 } from './blue-green.js';
 import type { DeploymentStrategy, StrategyContext } from './strategy.js';
-import { OrangeStrategy } from '../runtime/orange/strategy.js';
-import { BackendStrategy } from './backend-strategy.js';
-import { FrontendStrategy } from './frontend-strategy.js';
 import { runWithDotenv } from './dotenv.js';
+import { defaultStrategyRegistry, type StrategyRegistry } from './registry.js';
+import type { DeployEvent, DeployEventListener } from './events.js';
 
 /** Release directory name: an ISO timestamp with the characters paths dislike removed. */
 export function newReleaseId(): string {
@@ -57,7 +57,24 @@ export class DeployOrchestrator {
     private healthCheck: HealthCheckService,
     private caddy: CaddyService,
     private accessories?: AccessoryService,
+    private strategies: StrategyRegistry = defaultStrategyRegistry(),
+    private onEvent?: DeployEventListener,
   ) {}
+
+  private emit(event: Omit<DeployEvent, 'at'>): void {
+    if (this.onEvent === undefined) return;
+    const full: DeployEvent = { type: event.type, at: Date.now() };
+    if (event.app !== undefined) full.app = event.app;
+    if (event.release !== undefined) full.release = event.release;
+    if (event.hook !== undefined) full.hook = event.hook;
+    if (event.color !== undefined) full.color = event.color;
+    if (event.message !== undefined) full.message = event.message;
+    try {
+      this.onEvent(full);
+    } catch {
+      // Observers must never break a deploy.
+    }
+  }
 
   /**
    * `releaseId` lets a fleet deploy give every replica the same release
@@ -72,6 +89,9 @@ export class DeployOrchestrator {
     fleetRole?: ReplicaRole;
   }): Promise<void> {
     const cwd = options.cwd;
+    const release = options.releaseId;
+
+    this.emit({ type: 'deploy:start', release });
 
     await this.lock.acquire();
 
@@ -80,27 +100,20 @@ export class DeployOrchestrator {
 
       for (const app of this.config.apps) {
         console.log(chalk.cyan(`\n── ${chalk.bold(app.name)} (${app.appType}) ──\n`));
-        const strategy = this.createStrategy(app, cwd);
+        const strategy = this.strategies.resolve(app).create(this.config, app, cwd);
         await this.deployApp(app, strategy, options);
       }
 
       await this.caddy.configureAll();
     } catch (error) {
       await this.lock.release();
+      const message = error instanceof Error ? error.message : String(error);
+      this.emit({ type: 'deploy:fail', release, message });
       throw error;
     }
 
     await this.lock.release();
-  }
-
-  private createStrategy(app: ShipnodeApp, cwd: string): DeploymentStrategy {
-    if (app.appType === 'backend' && app.runtime === 'orange') {
-      return new OrangeStrategy(this.config, app, cwd);
-    }
-    if (app.appType === 'backend') {
-      return new BackendStrategy(this.config, app, cwd);
-    }
-    return new FrontendStrategy(this.config, app, cwd);
+    this.emit({ type: 'deploy:finish', release });
   }
 
   private async deployApp(
@@ -118,6 +131,8 @@ export class DeployOrchestrator {
     let symlinkSwitched = false;
     let trafficSwitched = false;
 
+    this.emit({ type: 'app:start', app: app.name, release: timestamp });
+
     try {
       previousReleasePath = await releases.getCurrentReleasePath();
       const releasePath = await releases.createReleasePath(timestamp);
@@ -134,9 +149,11 @@ export class DeployOrchestrator {
         primaryReplica: fleetRole.primary,
       };
 
+      this.emit({ type: 'stage', app: app.name, release: timestamp });
       await strategy.stage(ctx);
 
       if (strategy.setupEnvironment) {
+        this.emit({ type: 'setup', app: app.name, release: timestamp });
         await strategy.setupEnvironment(ctx);
       }
 
@@ -144,8 +161,9 @@ export class DeployOrchestrator {
       // be readable from, but nothing is live yet, so a migration here runs
       // against the old code still serving traffic — the expand half of
       // expand/contract.
-      if (fleetRole.first) await this.runHook(app, 'beforeFleet', releasePath);
-      await this.runHook(app, 'preDeploy', releasePath);
+      if (fleetRole.first) await this.runHook(app, 'beforeFleet', releasePath, timestamp);
+      await this.runHook(app, 'preDeploy', releasePath, timestamp);
+      this.emit({ type: 'switch', app: app.name, release: timestamp });
       await releases.switchSymlink(releasePath);
       symlinkSwitched = true;
 
@@ -160,6 +178,7 @@ export class DeployOrchestrator {
       };
 
       if (strategy.startApp) {
+        this.emit({ type: 'start', app: app.name, release: timestamp, color: target?.color });
         await strategy.startApp(startCtx);
       }
 
@@ -167,6 +186,7 @@ export class DeployOrchestrator {
       let healthResponseMs: number | undefined;
 
       if (app.appType === 'backend' && app.healthCheck.enabled) {
+        this.emit({ type: 'health', app: app.name, release: timestamp, color: target?.color });
         const healthResult = await this.healthCheck.perform(
           app,
           this.healthOpts(app, target, fleetRole.primary),
@@ -185,6 +205,7 @@ export class DeployOrchestrator {
       // A failed health check throws before this, leaving the old colour serving
       // and Caddy untouched (zero user impact).
       if (target) {
+        this.emit({ type: 'traffic', app: app.name, release: timestamp, color: target.color });
         await this.caddy.configureBackend(app, target.port);
         await this.caddy.reload();
         trafficSwitched = true;
@@ -211,6 +232,7 @@ export class DeployOrchestrator {
 
       const duration = Math.round((Date.now() - deployStart) / 1000);
 
+      this.emit({ type: 'record', app: app.name, release: timestamp });
       await releases.recordRelease({
         timestamp,
         status: 'success',
@@ -223,11 +245,13 @@ export class DeployOrchestrator {
           : undefined,
       });
 
-      await this.runHook(app, 'postDeploy', releasePath);
+      await this.runHook(app, 'postDeploy', releasePath, timestamp);
       // The roll reached its final replica, so every server is now on this
       // release. Safe to drop what the old code needed — the contract half.
-      if (fleetRole.last) await this.runHook(app, 'afterFleet', releasePath);
+      if (fleetRole.last) await this.runHook(app, 'afterFleet', releasePath, timestamp);
       await releases.cleanupOldReleases();
+
+      this.emit({ type: 'app:finish', app: app.name, release: timestamp });
     } catch (error) {
       const duration = Math.round((Date.now() - deployStart) / 1000);
       const message = error instanceof Error ? error.message : String(error);
@@ -242,6 +266,7 @@ export class DeployOrchestrator {
       }
 
       try {
+        this.emit({ type: 'record', app: app.name, release: timestamp });
         await releases.recordRelease({
           timestamp,
           status: 'failed',
@@ -255,6 +280,7 @@ export class DeployOrchestrator {
         // Best-effort audit trail.
       }
 
+      this.emit({ type: 'app:fail', app: app.name, release: timestamp, message });
       throw new DeployError(`[${app.name}] ${message}`, 'deploy');
     }
   }
@@ -315,9 +341,12 @@ export class DeployOrchestrator {
     app: ShipnodeApp,
     hookName: keyof NonNullable<ShipnodeApp['hooks']>,
     workDir: string,
+    release: string,
   ): Promise<void> {
     const hook = app.hooks?.[hookName];
     if (!hook) return;
+
+    this.emit({ type: 'hook', app: app.name, release, hook: hookName });
 
     const mise = `export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"`;
     const hookCwd = app.appRoot ? `${workDir}/${app.appRoot}` : workDir;
@@ -329,13 +358,26 @@ export class DeployOrchestrator {
       });
     };
 
-    const ctx = {
+    const ctx: HookContext = {
       config: this.config,
-      env: 'production',
-      exec: async (cmd: string): Promise<ExecResult> => {
+      app,
+      release,
+      releasePath: workDir,
+      env: this.config.environment ?? 'production',
+      exec: async (cmd, options) => {
+        const execCwd = options?.cwd === undefined
+          ? hookCwd
+          : posix.isAbsolute(options.cwd)
+            ? options.cwd
+            : posix.join(hookCwd, options.cwd);
+        const envFile = app.envFile ? `${workDir}/.env` : undefined;
+        const wrapped = runWithDotenv(envFile, cmd, options?.env);
+        const execOptions = options?.timeout === undefined
+          ? { onData }
+          : { onData, timeout: options.timeout };
         const result = await this.executor.exec(
-          `cd "${hookCwd}" && ${mise} && ${runWithDotenv(app.envFile ? `${workDir}/.env` : undefined, cmd)}`,
-          { onData },
+          `cd "${execCwd}" && ${mise} && ${wrapped}`,
+          execOptions,
         );
         if (result.exitCode !== 0) {
           throw new Error(result.stderr || result.stdout || `Command failed: ${cmd}`);

@@ -126,6 +126,7 @@ Registry passwords are read from environment variables on the remote host. If `R
 | `.ssh({ host, user, port? })` | SSH target. Port defaults to 22. |
 | `.servers({ user, hosts, ... })` | All servers: the list of hosts, plus the connection settings they share. |
 | `.deployTo(path)` | Absolute path on the server (e.g. `/var/www/api`). |
+| `.environment(name)` | Environment name exposed to hooks as `ctx.env` (defaults to `production`). |
 | `.on(...hosts)` | Assign an app to one or more hosts. More than one is a fleet. |
 | `.registry({ server, username, passwordEnv })` | Docker registry auth used by accessories. |
 | `.accessories({ name: config })` | Workspace-level Docker containers shared by apps. |
@@ -215,15 +216,17 @@ type HookFn = (ctx: HookContext) => Promise<void> | void;
 
 interface HookContext {
   config: ShipnodeConfig;            // the resolved config for this deploy
-  release?: string;                  // the new release directory (absolute path on the server)
-  env: string;                       // 'production' for now
+  app: ShipnodeApp;                  // the app being deployed
+  release: string;                   // the new release id (timestamp directory name)
+  releasePath: string;               // the new release directory (absolute path on the server)
+  env: string;                       // config.environment, or 'production' by default
   exec(cmd: string,
        options?: { cwd?: string; env?: Record<string, string>; timeout?: number }
   ): Promise<{ stdout: string; stderr: string; exitCode: number }>;
 }
 ```
 
-`ctx.exec` runs the command on the **remote** server, in the new release directory, with `mise` in `PATH` (so `node`, `pnpm`, etc. are available). Stdout streams to your terminal prefixed with `│`. Non-zero exit throws — that's enough to fail the deploy from a `preDeploy` hook.
+`ctx.exec` runs the command on the **remote** server, in the new release directory (or `<release>/<appRoot>` when `appRoot` is set), with `mise` in `PATH` (so `node`, `pnpm`, etc. are available). `options.cwd` is resolved relative to that hook directory unless absolute. `options.env` is passed as explicit environment, so it wins over the uploaded `.env` file, and `options.timeout` is forwarded to the remote executor. Stdout streams to your terminal prefixed with `│`. Non-zero exit throws — that's enough to fail the deploy from a `preDeploy` hook.
 
 See [Recipes](/docs/recipes/) for ready-to-paste hook patterns (Prisma migrations, Slack notifications, Sentry releases, CDN purge, cache priming).
 

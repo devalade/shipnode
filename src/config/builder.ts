@@ -27,6 +27,7 @@ type BuilderState = {
   servers?: ServersInput | Record<string, SshConfig>;
   remotePath?: string;
   nodeVersion?: string;
+  environment?: string;
   pkgManager?: PkgManager;
   installCommand?: string;
   database?: DatabaseConfig;
@@ -127,6 +128,11 @@ export class ShipnodeBuilder {
 
   deployTo(path: string): this {
     this.config.remotePath = path;
+    return this;
+  }
+
+  environment(name: string): this {
+    this.config.environment = name;
     return this;
   }
 

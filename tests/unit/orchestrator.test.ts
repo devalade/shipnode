@@ -332,3 +332,156 @@ describe('run-once fleet hooks', () => {
     expect(await deployWith()).toEqual(['beforeFleet', 'preDeploy', 'postDeploy', 'afterFleet']);
   });
 });
+
+describe('hook context', () => {
+  function hookOrchestrator(
+    executor: FakeRemoteExecutor,
+    config: ReturnType<typeof assembleConfig>,
+  ) {
+    return (async () => {
+      const { DeployLock } = await import('../../src/domain/release/manager.js');
+      const { HealthCheckService } = await import('../../src/services/health.service.js');
+      const { CaddyService } = await import('../../src/services/caddy.service.js');
+      return new DeployOrchestrator(
+        config,
+        executor,
+        new DeployLock(executor, config.remotePath),
+        new HealthCheckService(executor, config),
+        new CaddyService(executor, config),
+      );
+    })();
+  }
+
+  function fastConfig(overrides: Record<string, unknown> = {}): ReturnType<typeof assembleConfig> {
+    return makeConfig({
+      healthCheck: { enabled: false, path: '/health', timeout: 30, retries: 3, startupDelay: 0 },
+      ...overrides,
+    });
+  }
+
+  it('exposes the release id, release path, app and configured environment', async () => {
+    const executor = new FakeRemoteExecutor();
+    executor.when((cmd) => cmd.includes('deploy.lock'), { stdout: 'OK', exitCode: 0 });
+    let captured:
+      | { release: string; releasePath: string; appName: string; env: string }
+      | undefined;
+    const config = fastConfig({
+      environment: 'staging',
+      hooks: {
+        preDeploy: async (ctx) => {
+          captured = {
+            release: ctx.release,
+            releasePath: ctx.releasePath,
+            appName: ctx.app.name,
+            env: ctx.env,
+          };
+        },
+      },
+    });
+    const orchestrator = await hookOrchestrator(executor, config);
+
+    await orchestrator.deploy({
+      cwd: '/test',
+      skipBuild: false,
+      releaseId: '2026-01-01T00-00-00-000Z',
+    });
+
+    expect(captured).toEqual({
+      release: '2026-01-01T00-00-00-000Z',
+      releasePath: '/var/www/app/app/releases/2026-01-01T00-00-00-000Z',
+      appName: 'app',
+      env: 'staging',
+    });
+  });
+
+  it('defaults the hook environment to production when none is configured', async () => {
+    const executor = new FakeRemoteExecutor();
+    executor.when((cmd) => cmd.includes('deploy.lock'), { stdout: 'OK', exitCode: 0 });
+    let capturedEnv: string | undefined;
+    const config = fastConfig({
+      hooks: {
+        preDeploy: async (ctx) => {
+          capturedEnv = ctx.env;
+        },
+      },
+    });
+    const orchestrator = await hookOrchestrator(executor, config);
+
+    await orchestrator.deploy({ cwd: '/test', skipBuild: false });
+
+    expect(capturedEnv).toBe('production');
+  });
+
+  it('honours a relative or absolute cwd in exec options', async () => {
+    const executor = new FakeRemoteExecutor();
+    executor.when((cmd) => cmd.includes('deploy.lock'), { stdout: 'OK', exitCode: 0 });
+    const config = fastConfig({
+      appRoot: 'apps/backend',
+      envFile: '.env.production',
+      hooks: {
+        preDeploy: async (ctx) => {
+          await ctx.exec('echo relative', { cwd: 'sub/dir' });
+          await ctx.exec('echo absolute', { cwd: '/tmp/absolute' });
+        },
+      },
+    });
+    const orchestrator = await hookOrchestrator(executor, config);
+
+    await orchestrator.deploy({
+      cwd: '/test',
+      skipBuild: false,
+      releaseId: '2026-01-01T00-00-00-000Z',
+    });
+
+    const commands = executor.getHistory().map((entry) => entry.command);
+    const relative = commands.find((cmd) => cmd.includes('echo relative'));
+    const absolute = commands.find((cmd) => cmd.includes('echo absolute'));
+    expect(relative).toContain(
+      'cd "/var/www/app/app/releases/2026-01-01T00-00-00-000Z/apps/backend/sub/dir"',
+    );
+    expect(absolute).toContain('cd "/tmp/absolute"');
+  });
+
+  it('passes exec env as runWithDotenv explicitEnvironment so it wins over .env', async () => {
+    const executor = new FakeRemoteExecutor();
+    executor.when((cmd) => cmd.includes('deploy.lock'), { stdout: 'OK', exitCode: 0 });
+    const config = fastConfig({
+      envFile: '.env.production',
+      hooks: {
+        preDeploy: async (ctx) => {
+          await ctx.exec('node -e "process.exit(0)"', { env: { NODE_ENV: 'staging', PORT: '4000' } });
+        },
+      },
+    });
+    const orchestrator = await hookOrchestrator(executor, config);
+
+    await orchestrator.deploy({ cwd: '/test', skipBuild: false });
+
+    const command = executor.getHistory()
+      .map((entry) => entry.command)
+      .find((cmd) => cmd.includes('process.exit(0)'));
+    const encoded = Buffer.from(JSON.stringify({ NODE_ENV: 'staging', PORT: '4000' }))
+      .toString('base64url');
+    expect(command).toBeDefined();
+    expect(command).toContain('base64 --decode');
+    expect(command).toContain(encoded);
+  });
+
+  it('passes the exec timeout to the remote executor', async () => {
+    const executor = new FakeRemoteExecutor();
+    executor.when((cmd) => cmd.includes('deploy.lock'), { stdout: 'OK', exitCode: 0 });
+    const config = fastConfig({
+      hooks: {
+        preDeploy: async (ctx) => {
+          await ctx.exec('sleep 10', { timeout: 5000 });
+        },
+      },
+    });
+    const orchestrator = await hookOrchestrator(executor, config);
+
+    await orchestrator.deploy({ cwd: '/test', skipBuild: false });
+
+    const entry = executor.getHistory().find((item) => item.command.includes('sleep 10'));
+    expect(entry?.options?.timeout).toBe(5000);
+  });
+});

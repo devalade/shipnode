@@ -6,6 +6,17 @@ import { HealthCheckService } from '../services/health.service.js';
 import { CaddyService } from '../services/caddy.service.js';
 import { AccessoryService } from '../services/accessory.service.js';
 import { DeployOrchestrator, type ReplicaRole } from '../domain/deploy/orchestrator.js';
+import type { StrategyRegistry } from '../domain/deploy/registry.js';
+import type { DeployEventListener } from '../domain/deploy/events.js';
+
+export interface DeployServiceDeps {
+  lock: DeployLock;
+  healthCheck: HealthCheckService;
+  caddy: CaddyService;
+  accessories: AccessoryService;
+  strategies: StrategyRegistry;
+  onEvent: DeployEventListener;
+}
 
 export class DeployService {
   private orchestrator: DeployOrchestrator;
@@ -13,11 +24,12 @@ export class DeployService {
   constructor(
     executor: RemoteExecutor,
     config: ShipnodeConfig,
+    deps: Partial<DeployServiceDeps> = {},
   ) {
-    const lock = new DeployLock(executor, config.remotePath);
-    const healthCheck = new HealthCheckService(executor, config);
-    const caddy = new CaddyService(executor, config);
-    const accessories = new AccessoryService(executor, config);
+    const lock = deps.lock ?? new DeployLock(executor, config.remotePath);
+    const healthCheck = deps.healthCheck ?? new HealthCheckService(executor, config);
+    const caddy = deps.caddy ?? new CaddyService(executor, config);
+    const accessories = deps.accessories ?? new AccessoryService(executor, config);
 
     this.orchestrator = new DeployOrchestrator(
       config,
@@ -26,6 +38,8 @@ export class DeployService {
       healthCheck,
       caddy,
       accessories,
+      deps.strategies,
+      deps.onEvent,
     );
   }
 

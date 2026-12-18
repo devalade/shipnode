@@ -21,6 +21,7 @@ export default shipnode
   .backend()
   .ssh({ host: 'staging.example.com', user: 'deploy' })
   .deployTo('/var/www/api-staging')
+  .environment('staging')
   .pm2('api-staging', { instances: 1 })
   .port(3000)
   .domain('staging-api.example.com')

@@ -216,7 +216,9 @@ export interface CloudflareConfig {
 
 export interface HookContext {
   config: ShipnodeConfig;
-  release?: string;
+  app: ShipnodeApp;
+  release: string;
+  releasePath: string;
   env: string;
   exec(cmd: string, options?: ExecOptions): Promise<ExecResult>;
 }
@@ -334,6 +336,8 @@ export interface ShipnodeConfig {
   servers: Record<string, SshConfig>;
   remotePath: string;
   nodeVersion: string;
+  /** Named environment exposed to hook contexts. Defaults to `production`. */
+  environment?: string;
   pkgManager?: PkgManager;
   /** Override the install command run on the server. Defaults to the package manager's standard install (e.g. `npm ci`). Use to add flags like `--legacy-peer-deps`, switch to a frozen-lockfile variant, etc. */
   installCommand?: string;

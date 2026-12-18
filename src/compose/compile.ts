@@ -29,6 +29,7 @@ export const COMPOSITION_BRAND: unique symbol = Symbol.for('shipnode.composition
 export interface CompositionOptions {
   readonly remotePath?: string;
   readonly nodeVersion?: string;
+  readonly environment?: string;
   readonly pkgManager?: PkgManager;
   readonly cloudflare?: CloudflareConfig;
 }
@@ -637,7 +638,7 @@ export function compileComposition(
       return yield* Effect.fail(new CompositionInvalid({ issues }));
     }
 
-    const input: AssembleInput = { servers, apps };
+    const input: AssembleInput & { environment?: string } = { servers, apps };
     if (Object.keys(accessories).length > 0) {
       input.accessories = accessories;
     }
@@ -661,6 +662,9 @@ export function compileComposition(
     }
     if (compositionValue.options.nodeVersion !== undefined) {
       input.nodeVersion = compositionValue.options.nodeVersion;
+    }
+    if (compositionValue.options.environment !== undefined) {
+      input.environment = compositionValue.options.environment;
     }
     if (compositionValue.options.pkgManager !== undefined) {
       input.pkgManager = compositionValue.options.pkgManager;
