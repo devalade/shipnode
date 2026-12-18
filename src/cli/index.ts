@@ -53,6 +53,7 @@ program
   .command('deploy')
   .description('Deploy your application')
   .option('--dry-run', 'Show what would be deployed without making changes')
+  .option('--json', 'Print the dry-run plan as JSON (with --dry-run)')
   .option('--skip-build', 'Skip the build step')
   .option('--app <name>', 'Deploy a specific app (default: all apps)')
   .option('--watch', 'Deploy once, then sync and reload on every local file change')
@@ -82,6 +83,15 @@ program
   .option('--json', 'Print the graph as JSON')
   .option('--config <path>', 'Use a specific config file')
   .action(async (opts) => (await import('./commands/graph.js')).cmdGraph(process.cwd(), opts));
+
+program
+  .command('plan')
+  .description('Print the deploy plan as structured data without connecting to servers')
+  .option('--json', 'Print the plan as JSON')
+  .option('--app <name>', 'Plan a specific app (default: all apps)')
+  .option('--skip-build', 'Skip the build step')
+  .option('--config <path>', 'Use a specific config file')
+  .action(async (opts) => (await import('./commands/plan.js')).cmdPlan(process.cwd(), opts));
 
 // ── Release management ────────────────────────────────────────────
 

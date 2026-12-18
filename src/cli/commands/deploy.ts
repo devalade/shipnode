@@ -1,24 +1,38 @@
 import chalk from 'chalk';
-import { Result, type Result as ResultType } from 'better-result';
 import { loadConfig } from '../../config/loader.js';
 import { DeployService } from '../../services/deploy.service.js';
 import { LoggingExecutor } from '../../infrastructure/ssh/logging-executor.js';
 import { runRemoteCommandForTargets } from '../runner.js';
 import { ui } from '../ui.js';
 import type { AccessoryConfig, ShipnodeConfig, ShipnodeApp } from '../../shared/types.js';
-import { accessoryMounts } from '../../services/accessory.service.js';
-import { getPm2Name } from '../../domain/pm2/apps.js';
-import { configForAppResult, configForServer, FLEET_PORT, getServerTargets, isFleet, resolveServerNames, resolveSingleServerNameResult } from '../../domain/servers.js';
-import { generateBackendCaddyfile, generateFleetCaddyfile, generateFrontendCaddyfile } from '../../services/caddy.service.js';
-import { type ServerTargetError } from '../../shared/result-errors.js';
+import { configForAppResult, configForServer, getServerTargets, isFleet } from '../../domain/servers.js';
 import { runDeployWatch } from './deploy-watch.js';
 import type { BuildLocation } from '../../domain/deploy/hot-sync.js';
 import { rollFleet, type FleetEvent } from '../../domain/deploy/fleet.js';
-import { accessoryHostVar } from '../../domain/networking.js';
 import { newReleaseId } from '../../domain/deploy/orchestrator.js';
 import { SshConnection } from '../../infrastructure/ssh/connection.js';
+import {
+  buildDeployPlan,
+  dependencyWarnings,
+  fleetWarnings,
+  isFleetHint,
+  type DeployPlan,
+  type PlanAccessory,
+  type PlanApp,
+} from '../../domain/plan.js';
 
-export async function cmdDeploy(cwd: string, options: { dryRun?: boolean; skipBuild?: boolean; app?: string; config?: string; watch?: boolean; build?: string; on?: string }): Promise<void> {
+export async function cmdDeploy(cwd: string, options: { dryRun?: boolean; skipBuild?: boolean; app?: string; config?: string; watch?: boolean; build?: string; on?: string; json?: boolean }): Promise<void> {
+  if (options.dryRun && options.json) {
+    const { cmdPlan } = await import('./plan.js');
+    await cmdPlan(cwd, {
+      json: true,
+      app: options.app,
+      skipBuild: options.skipBuild,
+      config: options.config,
+    });
+    return;
+  }
+
   let config: ShipnodeConfig;
   let targetConfig: ShipnodeConfig;
   try {
@@ -103,8 +117,11 @@ export async function cmdDeploy(cwd: string, options: { dryRun?: boolean; skipBu
       ui.step(`Deploying ${chalk.bold(label)} → ${serverName} (${config.ssh.user}@${config.ssh.host})`);
 
       for (const deployingApp of deployConfig.apps) {
-        for (const warning of renderDependencyWarnings(workspaceConfig, deployingApp)) {
-          ui.warn(warning);
+        const warnings = dependencyWarnings(workspaceConfig, deployingApp);
+        if (warnings.isOk()) {
+          for (const warning of warnings.value) {
+            ui.warn(warning);
+          }
         }
       }
 
@@ -167,8 +184,11 @@ async function rollFleetApp(
   ui.banner();
   ui.step(`Rolling ${chalk.bold(app.name)} across ${replicas.join(', ')}`);
 
-  for (const warning of renderFleetWarnings(app, replicas)) ui.warn(`${app.name}: ${warning}`);
-  for (const warning of renderDependencyWarnings(config, app)) ui.warn(warning);
+  for (const warning of fleetWarnings(app, replicas)) ui.warn(`${app.name}: ${warning}`);
+  const dependencyResult = dependencyWarnings(config, app);
+  if (dependencyResult.isOk()) {
+    for (const warning of dependencyResult.value) ui.warn(warning);
+  }
 
   const result = await rollFleet({
     replicas,
@@ -316,95 +336,62 @@ async function startWatch(
   }
 }
 
-function renderAppPlan(
-  config: ShipnodeConfig,
-  app: ShipnodeApp,
-  skipBuild: boolean,
-  workspace: ShipnodeConfig = config,
-): string {
-  const namespace = app.pm2?.apps[0]?.name;
-  const web = app.pm2?.apps.find((a) => a.port !== undefined);
-
-  const replicas = resolveServerNames(config, app.on);
+function renderAppPlan(app: PlanApp): string {
   const serverRows: [string, string][] = [
     ['App type', app.appType],
-    [replicas.length > 1 ? 'Servers' : 'Server', replicas.join(', ')],
-    ['App root', app.appRoot ?? '(repo root)'],
+    [app.servers.length > 1 ? 'Servers' : 'Server', app.servers.join(', ')],
+    ['App root', app.appRoot],
     ['Keep releases', String(app.keepReleases)],
   ];
 
-  if (replicas.length > 1) {
+  if (app.rolling) {
     serverRows.push(['Rolling', 'one replica at a time, blue-green per replica']);
   }
 
   if (app.appType === 'backend') {
-    const pm2Apps = app.pm2?.apps ?? [];
-    if (pm2Apps.length && namespace) {
+    const namespace = app.pm2[0]?.name;
+    if (app.pm2.length > 0 && namespace !== undefined) {
       serverRows.push(['PM2 deployment', namespace]);
       serverRows.push([
         'PM2 apps',
-        pm2Apps
-          .map((a) => {
-            const name = getPm2Name(namespace, a.name);
-            if (a.port !== undefined) return `${name}(web:${a.port})`;
-            // Where a pinned worker actually lands is the thing worth checking
-            // before the first roll — say it rather than leave it implied.
-            if (a.placement === 'primary' && replicas.length > 1) return `${name}(${replicas[0]} only)`;
-            return name;
+        app.pm2
+          .map((pm2App) => {
+            if (pm2App.port !== undefined) return `${pm2App.name}(web:${pm2App.port})`;
+            if (pm2App.primaryOnly && app.rolling) return `${pm2App.name}(${app.servers[0]} only)`;
+            return pm2App.name;
           })
           .join(', '),
       ]);
     }
-    if (web) serverRows.push(['Port', String(web.port)]);
+    if (app.port !== undefined) {
+      serverRows.push(['Port', String(app.port)]);
+    }
   }
 
-  if (app.domain) serverRows.push(['Domain', app.domain]);
-  if (app.dependsOn?.length) serverRows.push(['Depends on', app.dependsOn.join(', ')]);
+  if (app.domain) {
+    serverRows.push(['Domain', app.domain]);
+  }
+  if (app.dependsOn.length > 0) {
+    serverRows.push(['Depends on', app.dependsOn.join(', ')]);
+  }
 
-  const dependencyWarnings = renderDependencyWarnings(workspace, app);
-  const fleetWarnings = renderFleetWarnings(app, replicas);
-
-  const caddyPreview = renderCaddyPreview(config, app);
+  const fleetHints = app.hints.filter((hint) => isFleetHint(hint));
+  const dependencyHints = app.hints.filter((hint) => !isFleetHint(hint));
 
   const buildRows: [string, string][] = [];
-  if (skipBuild) {
+  if (app.build.skipped) {
     buildRows.push(['', chalk.dim('skipped (--skip-build)')]);
   } else if (app.appType === 'frontend') {
-    buildRows.push(['', 'npm run build']);
-    buildRows.push(['output', app.buildDir ?? 'dist/ (auto-detected)']);
+    buildRows.push(['', app.build.command ?? 'npm run build']);
+    buildRows.push(['output', app.build.output ?? 'dist/ (auto-detected)']);
   } else if (app.runtime === 'orange') {
-    buildRows.push(['', app.orange?.build ?? 'build script, locally']);
-    buildRows.push(['package', `orange deploy --dry-run -c ${app.orange?.config ?? 'wrangler.jsonc'}`]);
+    buildRows.push(['', app.build.command ?? 'build script, locally']);
+    buildRows.push(['package', app.build.output ?? 'orange deploy --dry-run -c wrangler.jsonc']);
   } else {
     buildRows.push(['', chalk.dim('runs on remote server')]);
   }
 
-  const steps: string[] = [];
-  if (replicas.length > 1) {
-    steps.push(`Roll replica 1 of ${replicas.length}`);
-  }
-  steps.push(
-    'Acquire deploy lock',
-    'Create release directory',
-    'Rsync files',
-    'Install dependencies',
-  );
-  if (app.hooks?.beforeFleet) steps.push('Run beforeFleet hook (first replica only)');
-  if (app.hooks?.preDeploy) steps.push('Run preDeploy hook');
-  steps.push('Switch symlink (atomic)');
-  if (app.appType === 'backend') steps.push('Reload PM2');
-  if (app.healthCheck.enabled) {
-    steps.push(`Health check ${app.healthCheck.path}${app.healthCheck.strict === false ? ' (any response below 500)' : ''}`);
-  }
-  steps.push('Record release');
-  if (app.hooks?.postDeploy) steps.push('Run postDeploy hook');
-  if (app.hooks?.afterFleet) steps.push('Run afterFleet hook (last replica only)');
-  steps.push('Clean old releases', 'Release lock');
-  if (replicas.length > 1) {
-    steps.push('Repeat for the next replica');
-  }
-
-  const flowRows: [string, string][] = steps.map((step, i) => [`${i + 1}.`, step]);
+  const flowRows: [string, string][] = app.steps.map((step, index) => [`${index + 1}.`, step]);
 
   return [
     chalk.bold(`App: ${app.name}`),
@@ -415,74 +402,77 @@ function renderAppPlan(
     '',
     chalk.bold('  Deploy flow'),
     ...flowRows.map(([k, v]) => `    ${chalk.dim(k.padEnd(4))} ${v}`),
-    ...(fleetWarnings.length ? ['', chalk.bold('  Fleet hints'), ...fleetWarnings.map((line) => `    ${line}`)] : []),
-    ...(dependencyWarnings.length ? ['', chalk.bold('  Dependency hints'), ...dependencyWarnings.map((line) => `    ${line}`)] : []),
-    ...(caddyPreview ? ['', chalk.bold('  Caddy'), caddyPreview.split('\n').map((line) => `    ${line}`).join('\n')] : []),
+    ...(fleetHints.length ? ['', chalk.bold('  Fleet hints'), ...fleetHints.map((line) => `    ${line}`)] : []),
+    ...(dependencyHints.length ? ['', chalk.bold('  Dependency hints'), ...dependencyHints.map((line) => `    ${line}`)] : []),
+    ...(app.caddy ? ['', chalk.bold('  Caddy'), app.caddy.split('\n').map((line) => `    ${line}`).join('\n')] : []),
   ].join('\n');
 }
 
-/**
- * Caveats that only bite once an app has more than one replica, and that the
- * config itself cannot decide for you.
- */
-function renderFleetWarnings(app: ShipnodeApp, replicas: string[]): string[] {
-  if (replicas.length < 2) return [];
-  const warnings: string[] = [];
+function renderAccessoryPlan(accessory: PlanAccessory): string {
+  const rows: [string, string][] = [
+    ['Server', accessory.server],
+    ['Image', accessory.image],
+  ];
 
-  if (app.hooks?.preDeploy) {
-    warnings.push(
-      `preDeploy runs once per replica — ${replicas.length} times for this roll. ` +
-      `Move database migrations to .beforeFleet(), which runs once.`,
-    );
+  if (accessory.ports.length > 0) rows.push(['Ports', accessory.ports.join(', ')]);
+  if (accessory.volumes.length > 0) rows.push(['Volumes', accessory.volumes.join(', ')]);
+  if (accessory.networks.length > 0) rows.push(['Networks', accessory.networks.join(', ')]);
+  if (accessory.command !== undefined) rows.push(['Command', accessory.command]);
+  if (accessory.labels !== undefined && Object.keys(accessory.labels).length > 0) {
+    rows.push(['Labels', Object.entries(accessory.labels).map(([key, value]) => `${key}=${value}`).join(', ')]);
   }
+  if (accessory.restart !== undefined) rows.push(['Restart', accessory.restart]);
+  if (accessory.resources !== undefined) rows.push(['Resources', renderAccessoryResources(accessory.resources)]);
+  if (accessory.stopTimeout !== undefined) rows.push(['Stop timeout', `${accessory.stopTimeout}s`]);
+  if (accessory.registry !== undefined) {
+    rows.push(['Registry', `${accessory.registry.server} (${accessory.registry.passwordEnv})`]);
+  }
+  if (accessory.healthCheck !== undefined) rows.push(['Health check', accessory.healthCheck]);
 
-  return warnings;
+  return [
+    chalk.bold(`Accessory: ${accessory.name}`),
+    ...rows.map(([key, value]) => `  ${chalk.dim(key.padEnd(14))} ${value}`),
+    '',
+    chalk.bold('  Docker flow'),
+    ...accessory.steps.map((step, index) => `    ${chalk.dim(`${index + 1}.`.padEnd(4))} ${step}`),
+  ].join('\n');
 }
 
-function renderDependencyWarnings(config: ShipnodeConfig, app: ShipnodeApp): string[] {
-  const dependencies = app.dependsOn ?? [];
-  if (dependencies.length === 0) return [];
+function renderAccessoriesPlan(plan: DeployPlan): string {
+  if (plan.accessories.length === 0) return '';
 
-  const appServers = resolveServerNames(config, app.on);
-  const warnings: string[] = [];
-  for (const name of dependencies) {
-    const accessory = config.accessories?.[name];
-    if (!accessory) continue;
-    const [accessoryServer] = resolveServerNames(config, accessory.on);
-    if (accessoryServer === undefined) continue;
-    const strangers = appServers.filter((server) => server !== accessoryServer);
-    if (strangers.length === 0) continue;
-
-    const address = config.servers[accessoryServer]?.host ?? accessoryServer;
-    warnings.push(
-      `${name} runs on ${accessoryServer}; ${app.name} runs on ${strangers.join(', ')}. ` +
-      `${accessoryHostVar(name)}=${address} is set for ${app.name} — make sure your ` +
-      `connection string reads it, and that ${accessoryServer} accepts the connection.`,
-    );
+  const rendered: string[] = [chalk.bold('Accessories')];
+  for (const accessory of plan.accessories) {
+    rendered.push(renderAccessoryPlan(accessory));
   }
-  return warnings;
+
+  return rendered.join('\n\n');
 }
 
-function renderCaddyPreview(config: ShipnodeConfig, app: ShipnodeApp): string | null {
-  const servePath = `${config.remotePath}/${app.name}/current`;
-  const web = app.pm2?.apps.find((pm2App) => pm2App.port !== undefined);
+export function renderDeployPlan(plan: DeployPlan): string {
+  const servers = plan.workspace.servers
+    .map((server) => `${server.name}=${server.user}@${server.host}:${server.port}`)
+    .join(', ');
+  const header = [
+    chalk.bold('Workspace'),
+    `  ${chalk.dim('Servers'.padEnd(14))} ${servers}`,
+    `  ${chalk.dim('Remote path'.padEnd(14))} ${plan.workspace.remotePath}`,
+    `  ${chalk.dim('Node'.padEnd(14))} ${plan.workspace.nodeVersion}`,
+    `  ${chalk.dim('Apps'.padEnd(14))} ${plan.apps.map((app) => app.name).join(', ')}`,
+  ].join('\n');
 
-  // A replica serves a plain port and never claims the domain — showing the
-  // public site here would preview a file shipnode is not going to write.
-  if (isFleet(config, app)) {
-    return generateFleetCaddyfile(app, {
-      listen: FLEET_PORT,
-      upstream: web?.port,
-      servePath: app.appType === 'frontend' ? servePath : undefined,
-    });
-  }
+  const perApp = plan.apps.map((app) => renderAppPlan(app)).join('\n\n');
+  const accessories = renderAccessoriesPlan(plan);
 
-  if (!app.domain) return null;
-  if (app.appType === 'frontend') {
-    return generateFrontendCaddyfile(app, servePath);
-  }
-  if (!web?.port) return null;
-  return generateBackendCaddyfile(app, web.port);
+  const output = [header, ''];
+  if (perApp) output.push(perApp);
+  if (accessories) output.push(accessories);
+  return output.join('\n');
+}
+
+export function printDryRunPlan(plan: DeployPlan): void {
+  ui.banner();
+  ui.note(renderDeployPlan(plan), 'Dry run — no changes will be made');
 }
 
 /**
@@ -498,107 +488,14 @@ export function printDryRun(
   skipBuild: boolean,
   workspace: ShipnodeConfig = config,
 ): void {
-  ui.banner();
-
-  const servers = getServerTargets(config).map((target) => `${target.name}=${target.ssh.user}@${target.ssh.host}:${target.ssh.port}`).join(', ');
-  const header = [
-    chalk.bold('Workspace'),
-    `  ${chalk.dim('Servers'.padEnd(14))} ${servers}`,
-    `  ${chalk.dim('Remote path'.padEnd(14))} ${config.remotePath}`,
-    `  ${chalk.dim('Node'.padEnd(14))} ${config.nodeVersion}`,
-    `  ${chalk.dim('Apps'.padEnd(14))} ${config.apps.map((a) => a.name).join(', ')}`,
-  ].join('\n');
-
-  // Per app, not per server: a fleet app runs on several servers and would
-  // otherwise be printed once for each of them.
-  const perApp = config.apps
-    .map((app) => renderAppPlan(config, app, skipBuild, workspace))
-    .join('\n\n');
-
-  const accessories = renderAccessoriesPlan(config);
-  if (accessories.isErr()) {
-    ui.error(accessories.error.message);
+  const result = buildDeployPlan(config, { skipBuild, workspace });
+  if (result.isErr()) {
+    ui.banner();
+    ui.error(result.error.message);
     process.exit(1);
     return;
   }
-
-  const output = [header, ''];
-  if (perApp) output.push(perApp);
-  if (accessories.value) output.push(accessories.value);
-  ui.note(output.join('\n'), 'Dry run — no changes will be made');
-}
-
-function renderAccessoriesPlan(config: ShipnodeConfig): ResultType<string, ServerTargetError> {
-  const accessories = Object.entries(config.accessories ?? {});
-  if (accessories.length === 0) return Result.ok('');
-
-  const rendered: string[] = [chalk.bold('Accessories')];
-  for (const [name, accessory] of accessories) {
-    const server = resolveAccessoryServer(config, accessory);
-    if (server.isErr()) return Result.err(server.error);
-
-    rendered.push(renderAccessoryPlan(name, accessory, server.value, config));
-  }
-
-  return Result.ok(rendered.join('\n\n'));
-}
-
-function resolveAccessoryServer(
-  config: ShipnodeConfig,
-  accessory: AccessoryConfig,
-): ResultType<string, ServerTargetError> {
-  return resolveSingleServerNameResult(config, accessory.on, 'This accessory');
-}
-
-function renderAccessoryPlan(
-  name: string,
-  accessory: AccessoryConfig,
-  serverName: string,
-  config: ShipnodeConfig,
-): string {
-  const registry = accessory.registry ?? config.registry;
-  const ports = Array.isArray(accessory.port) ? accessory.port : accessory.port ? [accessory.port] : [];
-  const rows: [string, string][] = [
-    ['Server', serverName],
-    ['Image', accessory.image],
-  ];
-
-  if (ports.length > 0) rows.push(['Ports', ports.join(', ')]);
-  const mounts = accessoryMounts(accessory);
-  if (mounts.length > 0) rows.push(['Volumes', mounts.join(', ')]);
-  if (accessory.networks?.length) rows.push(['Networks', accessory.networks.join(', ')]);
-  if (accessory.command) rows.push(['Command', Array.isArray(accessory.command) ? accessory.command.join(' ') : accessory.command]);
-  if (accessory.labels && Object.keys(accessory.labels).length > 0) rows.push(['Labels', Object.entries(accessory.labels).map(([key, value]) => `${key}=${value}`).join(', ')]);
-  if (accessory.restart) rows.push(['Restart', accessory.restart]);
-  if (accessory.resources) rows.push(['Resources', renderAccessoryResources(accessory.resources)]);
-  if (accessory.stopTimeout !== undefined) rows.push(['Stop timeout', `${accessory.stopTimeout}s`]);
-  if (registry) rows.push(['Registry', `${registry.server} (${registry.passwordEnv})`]);
-  if (accessory.healthCheck) rows.push(['Health check', accessory.healthCheck.command]);
-
-  const hasVolumeSetup = mounts.some((mount) => {
-    const [source] = mount.split(':');
-    return source !== undefined && source !== '' && !source.startsWith('/') && !source.startsWith('.') && !source.startsWith('~');
-  });
-  const hasNetworkSetup = (accessory.networks ?? []).length > 0;
-  const setupSteps = [
-    ...(hasVolumeSetup ? ['Inspect/create named Docker volumes'] : []),
-    ...(hasNetworkSetup ? ['Inspect/create Docker networks'] : []),
-  ];
-  const dockerSteps = [
-    registry ? `Login to ${registry.server} using $${registry.passwordEnv}` : 'Skip registry login',
-    ...setupSteps,
-    `Pull ${accessory.image}`,
-    `Recreate container shipnode-${name}`,
-    ...(accessory.healthCheck ? ['Run health check'] : []),
-  ];
-
-  return [
-    chalk.bold(`Accessory: ${name}`),
-    ...rows.map(([key, value]) => `  ${chalk.dim(key.padEnd(14))} ${value}`),
-    '',
-    chalk.bold('  Docker flow'),
-    ...dockerSteps.map((step, index) => `    ${chalk.dim(`${index + 1}.`.padEnd(4))} ${step}`),
-  ].join('\n');
+  printDryRunPlan(result.value);
 }
 
 function renderAccessoryResources(resources: NonNullable<AccessoryConfig['resources']>): string {

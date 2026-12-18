@@ -1,0 +1,415 @@
+import { Result, type Result as ResultType } from 'better-result';
+import type { AccessoryConfig, AppRuntime, ShipnodeApp, ShipnodeConfig } from '../shared/types.js';
+import type { ServerTargetError } from '../shared/result-errors.js';
+import { accessoryMounts } from '../services/accessory.service.js';
+import {
+  generateBackendCaddyfile,
+  generateFleetCaddyfile,
+  generateFrontendCaddyfile,
+} from '../services/caddy.service.js';
+import { getPm2Name } from './pm2/apps.js';
+import { accessoryHostVar } from './networking.js';
+import {
+  FLEET_PORT,
+  getServerTargets,
+  resolveServerNamesResult,
+  resolveSingleServerNameResult,
+} from './servers.js';
+
+export interface PlanServer {
+  name: string;
+  user: string;
+  host: string;
+  port: number;
+}
+
+export interface PlanWorkspace {
+  servers: PlanServer[];
+  remotePath: string;
+  nodeVersion: string;
+}
+
+export interface PlanPm2App {
+  name: string;
+  port?: number;
+  primaryOnly: boolean;
+}
+
+export interface PlanBuild {
+  skipped: boolean;
+  where: 'local' | 'remote';
+  command?: string;
+  output?: string;
+}
+
+export interface PlanApp {
+  name: string;
+  appType: ShipnodeApp['appType'];
+  runtime: AppRuntime;
+  servers: string[];
+  rolling: boolean;
+  appRoot: string;
+  keepReleases: number;
+  domain?: string;
+  port?: number;
+  dependsOn: string[];
+  pm2: PlanPm2App[];
+  build: PlanBuild;
+  steps: string[];
+  hints: string[];
+  caddy?: string;
+}
+
+export interface PlanAccessory {
+  name: string;
+  server: string;
+  image: string;
+  ports: string[];
+  volumes: string[];
+  networks: string[];
+  healthCheck?: string;
+  steps: string[];
+  command?: string;
+  labels?: Record<string, string>;
+  restart?: AccessoryConfig['restart'];
+  resources?: NonNullable<AccessoryConfig['resources']>;
+  stopTimeout?: number;
+  registry?: { server: string; passwordEnv: string };
+}
+
+export interface DeployPlan {
+  workspace: PlanWorkspace;
+  apps: PlanApp[];
+  accessories: PlanAccessory[];
+}
+
+export interface BuildDeployPlanOptions {
+  skipBuild: boolean;
+  workspace?: ShipnodeConfig;
+}
+
+/**
+ * Fleet-only caveats have one fixed opening, so the human renderer can keep
+ * fleet hints and dependency hints in their separate sections without
+ * re-deriving them from config.
+ */
+export function isFleetHint(hint: string): boolean {
+  return hint.startsWith('preDeploy runs once per replica');
+}
+
+export function fleetWarnings(app: ShipnodeApp, replicas: string[]): string[] {
+  if (replicas.length < 2) {
+    return [];
+  }
+  const warnings: string[] = [];
+  if (app.hooks?.preDeploy) {
+    warnings.push(
+      `preDeploy runs once per replica — ${replicas.length} times for this roll. ` +
+      `Move database migrations to .beforeFleet(), which runs once.`,
+    );
+  }
+  return warnings;
+}
+
+export function dependencyWarnings(
+  workspace: ShipnodeConfig,
+  app: ShipnodeApp,
+): ResultType<string[], ServerTargetError> {
+  const dependencies = app.dependsOn ?? [];
+  if (dependencies.length === 0) {
+    return Result.ok([]);
+  }
+
+  const appServersResult = resolveServerNamesResult(workspace, app.on);
+  if (appServersResult.isErr()) {
+    return Result.err(appServersResult.error);
+  }
+  const appServers = appServersResult.value;
+
+  const warnings: string[] = [];
+  for (const name of dependencies) {
+    const accessory = workspace.accessories?.[name];
+    if (!accessory) {
+      continue;
+    }
+    const accessoryServerResult = resolveServerNamesResult(workspace, accessory.on);
+    if (accessoryServerResult.isErr()) {
+      return Result.err(accessoryServerResult.error);
+    }
+    const [accessoryServer] = accessoryServerResult.value;
+    if (accessoryServer === undefined) {
+      continue;
+    }
+    const strangers = appServers.filter((server) => server !== accessoryServer);
+    if (strangers.length === 0) {
+      continue;
+    }
+
+    const address = workspace.servers[accessoryServer]?.host ?? accessoryServer;
+    warnings.push(
+      `${name} runs on ${accessoryServer}; ${app.name} runs on ${strangers.join(', ')}. ` +
+      `${accessoryHostVar(name)}=${address} is set for ${app.name} — make sure your ` +
+      `connection string reads it, and that ${accessoryServer} accepts the connection.`,
+    );
+  }
+  return Result.ok(warnings);
+}
+
+function planBuild(app: ShipnodeApp, skipBuild: boolean): PlanBuild {
+  const where: PlanBuild['where'] =
+    app.appType === 'frontend' || app.runtime === 'orange' ? 'local' : 'remote';
+
+  if (skipBuild) {
+    return { skipped: true, where };
+  }
+  if (app.appType === 'frontend') {
+    return {
+      skipped: false,
+      where: 'local',
+      command: 'npm run build',
+      output: app.buildDir ?? 'dist/ (auto-detected)',
+    };
+  }
+  if (app.runtime === 'orange') {
+    return {
+      skipped: false,
+      where: 'local',
+      command: app.orange?.build ?? 'build script, locally',
+      output: `orange deploy --dry-run -c ${app.orange?.config ?? 'wrangler.jsonc'}`,
+    };
+  }
+  return { skipped: false, where: 'remote' };
+}
+
+function planSteps(app: ShipnodeApp, replicas: string[]): string[] {
+  const steps: string[] = [];
+  if (replicas.length > 1) {
+    steps.push(`Roll replica 1 of ${replicas.length}`);
+  }
+  steps.push(
+    'Acquire deploy lock',
+    'Create release directory',
+    'Rsync files',
+    'Install dependencies',
+  );
+  if (app.hooks?.beforeFleet) {
+    steps.push('Run beforeFleet hook (first replica only)');
+  }
+  if (app.hooks?.preDeploy) {
+    steps.push('Run preDeploy hook');
+  }
+  steps.push('Switch symlink (atomic)');
+  if (app.appType === 'backend') {
+    steps.push('Reload PM2');
+  }
+  if (app.healthCheck.enabled) {
+    steps.push(
+      `Health check ${app.healthCheck.path}${app.healthCheck.strict === false ? ' (any response below 500)' : ''}`,
+    );
+  }
+  steps.push('Record release');
+  if (app.hooks?.postDeploy) {
+    steps.push('Run postDeploy hook');
+  }
+  if (app.hooks?.afterFleet) {
+    steps.push('Run afterFleet hook (last replica only)');
+  }
+  steps.push('Clean old releases', 'Release lock');
+  if (replicas.length > 1) {
+    steps.push('Repeat for the next replica');
+  }
+  return steps;
+}
+
+function caddyPreview(
+  config: ShipnodeConfig,
+  app: ShipnodeApp,
+  replicas: string[],
+): string | undefined {
+  const servePath = `${config.remotePath}/${app.name}/current`;
+  const web = app.pm2?.apps.find((pm2App) => pm2App.port !== undefined);
+
+  if (replicas.length > 1) {
+    return generateFleetCaddyfile(app, {
+      listen: FLEET_PORT,
+      upstream: web?.port,
+      servePath: app.appType === 'frontend' ? servePath : undefined,
+    });
+  }
+
+  if (!app.domain) {
+    return undefined;
+  }
+  if (app.appType === 'frontend') {
+    return generateFrontendCaddyfile(app, servePath);
+  }
+  if (!web?.port) {
+    return undefined;
+  }
+  return generateBackendCaddyfile(app, web.port);
+}
+
+function buildAppPlan(
+  config: ShipnodeConfig,
+  app: ShipnodeApp,
+  skipBuild: boolean,
+  workspace: ShipnodeConfig,
+): ResultType<PlanApp, ServerTargetError> {
+  const replicasResult = resolveServerNamesResult(config, app.on);
+  if (replicasResult.isErr()) {
+    return Result.err(replicasResult.error);
+  }
+  const replicas = replicasResult.value;
+
+  const dependencyResult = dependencyWarnings(workspace, app);
+  if (dependencyResult.isErr()) {
+    return Result.err(dependencyResult.error);
+  }
+
+  const pm2Apps = app.pm2?.apps ?? [];
+  const namespace = pm2Apps[0]?.name;
+  const pm2: PlanPm2App[] = namespace === undefined
+    ? []
+    : pm2Apps.map((entry) => {
+        const planned: PlanPm2App = {
+          name: getPm2Name(namespace, entry.name),
+          primaryOnly: entry.placement === 'primary',
+        };
+        if (entry.port !== undefined) {
+          planned.port = entry.port;
+        }
+        return planned;
+      });
+
+  const web = pm2Apps.find((entry) => entry.port !== undefined);
+  const hints = [...fleetWarnings(app, replicas), ...dependencyResult.value];
+  const caddy = caddyPreview(config, app, replicas);
+
+  const plan: PlanApp = {
+    name: app.name,
+    appType: app.appType,
+    runtime: app.runtime ?? 'pm2',
+    servers: replicas,
+    rolling: replicas.length > 1,
+    appRoot: app.appRoot ?? '(repo root)',
+    keepReleases: app.keepReleases,
+    dependsOn: [...(app.dependsOn ?? [])],
+    pm2,
+    build: planBuild(app, skipBuild),
+    steps: planSteps(app, replicas),
+    hints,
+  };
+  if (app.domain !== undefined) {
+    plan.domain = app.domain;
+  }
+  if (web?.port !== undefined) {
+    plan.port = web.port;
+  }
+  if (caddy !== undefined) {
+    plan.caddy = caddy;
+  }
+  return Result.ok(plan);
+}
+
+function buildAccessoryPlan(
+  name: string,
+  accessory: AccessoryConfig,
+  serverName: string,
+  config: ShipnodeConfig,
+): PlanAccessory {
+  const registry = accessory.registry ?? config.registry;
+  const ports = Array.isArray(accessory.port)
+    ? accessory.port
+    : accessory.port ? [accessory.port] : [];
+  const volumes = accessoryMounts(accessory);
+  const networks = accessory.networks ?? [];
+
+  const hasVolumeSetup = volumes.some((mount) => {
+    const [source] = mount.split(':');
+    return source !== undefined && source !== '' && !source.startsWith('/') && !source.startsWith('.') && !source.startsWith('~');
+  });
+  const hasNetworkSetup = networks.length > 0;
+  const steps = [
+    ...(registry ? [`Login to ${registry.server} using $${registry.passwordEnv}`] : ['Skip registry login']),
+    ...(hasVolumeSetup ? ['Inspect/create named Docker volumes'] : []),
+    ...(hasNetworkSetup ? ['Inspect/create Docker networks'] : []),
+    `Pull ${accessory.image}`,
+    `Recreate container shipnode-${name}`,
+    ...(accessory.healthCheck ? ['Run health check'] : []),
+  ];
+
+  const plan: PlanAccessory = {
+    name,
+    server: serverName,
+    image: accessory.image,
+    ports: [...ports],
+    volumes: [...volumes],
+    networks: [...networks],
+    steps,
+  };
+  if (accessory.healthCheck) {
+    plan.healthCheck = accessory.healthCheck.command;
+  }
+  if (accessory.command) {
+    plan.command = Array.isArray(accessory.command)
+      ? accessory.command.join(' ')
+      : accessory.command;
+  }
+  if (accessory.labels && Object.keys(accessory.labels).length > 0) {
+    plan.labels = { ...accessory.labels };
+  }
+  if (accessory.restart !== undefined) {
+    plan.restart = accessory.restart;
+  }
+  if (accessory.resources !== undefined) {
+    plan.resources = { ...accessory.resources };
+  }
+  if (accessory.stopTimeout !== undefined) {
+    plan.stopTimeout = accessory.stopTimeout;
+  }
+  if (registry !== undefined) {
+    plan.registry = { server: registry.server, passwordEnv: registry.passwordEnv };
+  }
+  return plan;
+}
+
+export function buildDeployPlan(
+  config: ShipnodeConfig,
+  options: BuildDeployPlanOptions,
+): ResultType<DeployPlan, ServerTargetError> {
+  const workspace = options.workspace ?? config;
+  const servers: PlanServer[] = getServerTargets(config).map((target) => ({
+    name: target.name,
+    user: target.ssh.user,
+    host: target.ssh.host,
+    port: target.ssh.port,
+  }));
+
+  const apps: PlanApp[] = [];
+  for (const app of config.apps) {
+    const appResult = buildAppPlan(config, app, options.skipBuild, workspace);
+    if (appResult.isErr()) {
+      return Result.err(appResult.error);
+    }
+    apps.push(appResult.value);
+  }
+
+  const accessories: PlanAccessory[] = [];
+  for (const [name, accessory] of Object.entries(config.accessories ?? {})) {
+    const serverResult = resolveSingleServerNameResult(config, accessory.on, 'This accessory');
+    if (serverResult.isErr()) {
+      return Result.err(serverResult.error);
+    }
+    accessories.push(buildAccessoryPlan(name, accessory, serverResult.value, config));
+  }
+
+  return Result.ok({
+    workspace: {
+      servers,
+      remotePath: config.remotePath,
+      nodeVersion: config.nodeVersion,
+    },
+    apps,
+    accessories,
+  });
+}
