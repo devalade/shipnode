@@ -26,6 +26,7 @@ remotely. Without `--json` it prints the same human-readable preview.
 
 The JSON has `ok: true` with `plan`: `workspace` (servers, remote path, Node
 version), `apps` (placement, rolling, PM2 processes, build, steps, hints and
-Caddy) and `accessories` (server, image, ports, volumes, networks and Docker
+Caddy; a frontend's `build.env` lists the variable names its local build gets,
+without values) and `accessories` (server, image, ports, volumes, networks and Docker
 steps). On a config or target error it has `ok: false` and `issues`, each with
 `resource`, `message` and `hint`, and the command exits with code 1.
