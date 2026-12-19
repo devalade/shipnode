@@ -113,56 +113,53 @@ Every method returns a new value and leaves the one it was called on unchanged, 
 
 ## Runtimes
 
+By default a backend runs under PM2. Two other runtimes are available.
+
 ### watt
 
 ```ts
 const api = backend('api')
   .on(production)
-  .port(3000)
   .watt({ main: 'dist/server.js', maxHeapUsed: '512M' });
 ```
 
-The web app runs under `wattpm` with worker threads sharing its port. `.watt()` compiles to `runtime: 'watt'` and the `watt` settings.
+Runs the app with `wattpm`, which spreads it over several worker threads on one port.
 
 ### orange
 
 ```ts
 const edge = backend('edge')
   .on(production)
-  .port(3001)
   .orange({ config: 'wrangler.jsonc', build: 'npm run build' });
 ```
 
-OpenOrange serves the app from `orange serve` against a Rivet engine on the server. `.orange()` compiles to `runtime: 'orange'` and lets the schema fill the remaining orange defaults.
+Runs a Cloudflare Workers–style app on your own server with OpenOrange.
 
-Calling `.watt()` and `.orange()` on the same backend replaces the previous runtime and its settings. Both runtimes need a backend web app with a `.port()`.
+A backend has one runtime. If you call both `.watt()` and `.orange()`, the last one wins.
 
-## Prebuilt uploads
+## Upload a local build
 
 ```ts
 const api = backend('api')
   .on(production)
-  .port(3000)
   .prebuilt(['.output', 'package.json']);
 ```
 
-Uploads only the listed runtime paths built locally and skips remote install/build. Paths default to `.output` and `package.json`, and must be relative and inside the app root. Prebuilt applies to backend apps only.
+Use this when you build on your machine. ShipNode uploads only these paths and does not install or build on the server. Without arguments it uploads `.output` and `package.json`.
 
-## Cloudflare access
+## SSH through Cloudflare
 
 ```ts
 const production = server('production')
   .ssh('203.0.113.10')
-  .cloudflareAccess('cloudflared access ssh --hostname %h');
-
-const api = backend('api').on(production).port(3000).domain('api.example.com');
+  .cloudflareAccess();
 
 export default defineConfig([api], {
   cloudflare: { zone: 'example.com', tunnelName: 'production' },
 });
 ```
 
-`.cloudflareAccess(proxyCommand?)` sets `proxyMode: 'cloudflare'` on that server's SSH entry, with an optional proxy command. The workspace `cloudflare` composition option compiles to `config.cloudflare`.
+`.cloudflareAccess()` makes ShipNode reach the server through Cloudflare Access instead of a direct SSH connection. The `cloudflare` option holds the settings `shipnode cloudflare` uses to set up the tunnel.
 
 ## Backups
 
@@ -178,39 +175,70 @@ const db = postgres('database')
   });
 ```
 
-`.backup()` compiles `config.backup` from those settings and sets `config.database` to that postgres on `127.0.0.1:5432` with the resource's password, which is what `shipnode backup` reads. Only one postgres per workspace can carry `.backup()`; a second reports a composition issue. Redis has no `.backup()`.
+`shipnode backup` uses these settings to back up this database to your bucket. Only one database per config can have `.backup()`.
 
 ## Ports and domains
 
-A backend without `.port()` gets one: a number between 4000 and 4999 derived from its name, moved up until it is free on its servers. Adding or reordering apps does not move it. The app receives it as `PORT`. Two apps on one server with the same `.port()`, or two apps with the same `.domain()`, are reported as issues before anything connects to a server.
+You don't have to choose ports. A backend without `.port()` gets a free one, and your app reads it from `process.env.PORT`:
+
+```ts
+const api = backend('api').on(production).domain('api.example.com');
+```
+
+The port stays the same between deploys, even when you add more apps.
+
+If you do set ports, ShipNode checks them before it connects to anything. Two apps on one server with the same port, or two apps with the same domain, stop the deploy with an error.
 
 ## What `.connect()` does
 
-For each connection on a backend or worker, ShipNode injects env vars into the app's compiled PM2 env. The variable prefix is the target resource name uppercased, with non-alphanumerics turned into `_`.
+`.connect()` tells ShipNode what an app needs. ShipNode starts those things first and gives the app their addresses as environment variables.
 
-- **To a database:** the database is started before the app, the app gets `SHIPNODE_<NAME>_HOST` (for `postgres('database')`, `SHIPNODE_DATABASE_HOST`), and a URL:
-  - Postgres: `<NAME>_URL=postgres://postgres:<urlencoded password>@<host>:5432/postgres`. If the app connects to exactly one postgres, `DATABASE_URL` is set to the same value too.
-  - Redis: `<NAME>_URL=redis://<host>:6379`. If the app connects to exactly one redis, `REDIS_URL` is set to the same value too.
-- **To another backend:** on each server, the app deploys after the backend it connects to, and gets `<NAME>_URL`: `https://<domain>` if that backend has a domain, otherwise `http://<host>:<port>` from its port.
-- **To a worker or frontend:** adds nothing to the env.
-- **From a frontend:** the frontend is built on your machine and runs in the browser, so its build gets public addresses only: `<NAME>_URL=https://<domain>` for each connected backend with a domain, and `API_URL` when there is exactly one. Values set with the frontend's `.env()` win, which is how you rename one for a framework (`.env({ VITE_API_URL: '...' })`). Connecting a frontend to a database is reported as an issue.
+```ts
+const db = postgres('database').on(production).password(process.env.DB_PASSWORD);
+const cache = redis('cache').on(production);
 
-`<host>` is `127.0.0.1` when the target and the app run on the same single server, and otherwise the target server's private address if it has one (set with `.privateAddress()`), else its SSH host. Values you set with `.env({...})` always win over injected ones.
+const api = backend('api').on(production).domain('api.example.com').connect(db, cache);
+const web = frontend('web').on(production).domain('example.com').connect(api);
+```
 
-The compiled env, including database passwords, is written to `ecosystem*.config.cjs` inside each release with mode 600 (`umask 077` and `chmod 600`), so the password reaches the server only in mode-600 files owned by the deploy user.
+With this config:
+
+| App | Gets |
+|---|---|
+| `api` | `DATABASE_URL=postgres://postgres:…@127.0.0.1:5432/postgres` and `REDIS_URL=redis://127.0.0.1:6379` |
+| `web` (at build time) | `API_URL=https://api.example.com` |
+
+So in your code you only read `process.env.DATABASE_URL`, `process.env.REDIS_URL` or `process.env.API_URL`.
+
+More rules:
+
+- Each connection also gets a variable named after it: `DATABASE_URL` and `CACHE_URL` above, or `PAYMENTS_URL` for `backend('payments')`. Use these when an app connects to two databases or two backends.
+- A backend connected to another backend gets `https://<domain>`, or `http://<address>:<port>` if it has no domain.
+- A frontend runs in the browser, so it only gets backends that have a domain. To rename a variable for your framework, set it yourself: `.env({ VITE_API_URL: 'https://api.example.com' })`. Your own `.env()` values always win.
+- A frontend cannot connect to a database. ShipNode reports it as an error.
+
+Database passwords end up in a file on the server that only the deploy user can read.
 
 ## Sharing a database across servers
 
-A server can declare a private address for app-to-app and app-to-accessory traffic while SSH keeps using its `.ssh(host)` address:
+An app on one server can use a database on another:
+
+```ts
+const dbServer = server('db').ssh('203.0.113.5');
+const webServer = server('web').ssh('203.0.113.6');
+
+const db = postgres('database').on(dbServer).password(process.env.DB_PASSWORD);
+const api = backend('api').on(webServer).connect(db);
+```
+
+`api` gets a `DATABASE_URL` that points at the `db` server. ShipNode opens the database port to the `web` server only. Every other machine on the internet is blocked.
+
+If your provider gives servers a private network, add the private address. Traffic then stays off the public internet:
 
 ```ts
 const dbServer = server('db').ssh('203.0.113.5').privateAddress('10.0.0.5');
-const appServer = server('web').ssh('203.0.113.6').privateAddress('10.0.0.6');
+const webServer = server('web').ssh('203.0.113.6').privateAddress('10.0.0.6');
 ```
-
-When every app that connects to a `postgres()` or `redis()` runs on the accessory's own server, or nothing connects to it, the accessory binds to `127.0.0.1:<port>:<port>`. If an app on another server connects to it, the accessory binds to the accessory server's private address (`10.0.0.5:5432:5432`), or to `0.0.0.0:5432:5432` when that server has no `.privateAddress()`. Cross-server connection URLs and `SHIPNODE_<NAME>_HOST` use the target server's private address when set, else its SSH host.
-
-A `0.0.0.0` bind would be reachable from anywhere, and Docker's published ports skip `ufw`. So `shipnode deploy` adds `DOCKER-USER` rules right after the container starts that allow only the consuming servers (`privateAddress ?? host`), and saves them across reboots. `shipnode plan` says so, and suggests giving the server a `.privateAddress()` to keep the port off the public interface. Hand-written 3.x configs that publish an accessory only on loopback while another server depends on it are still rejected by the schema.
 
 ## Checking a config
 
@@ -224,12 +252,20 @@ accessory:database: needs a password. Call .password(process.env.DB_PASSWORD).
 
 ## Monorepos
 
-`.source('apps/api')` maps to the app's `appRoot`. For an app inside a workspace:
+Point each app at its folder with `.source()`:
 
-- **Package manager.** Detection starts in the app directory and walks up to the nearest lock file, stopping at the repository (`.git`) or a `pnpm-workspace.yaml`. A root `pnpm-lock.yaml` is found from `apps/web` without setting `pkgManager`.
-- **Workspace tool.** ShipNode detects `turbo.json` (Turborepo), `nx.json` (Nx), `pnpm-workspace.yaml` (pnpm), or a root `package.json` with `workspaces` (the lock file's manager). If the app's `package.json` has no `name`, the build falls back to the repository-root build.
-- **Builds.** The build is filtered to the app's package name: `turbo run build --filter=<name>`, `nx run <name>:build`, `pnpm --filter "<name>..." run build`, `npm run build --workspace <appRoot> --if-present`, `yarn workspace <name> run build` or `bun run --filter <name> build`. Backends still install once at the repository root and then run the filtered build there, skipping when the app has no `build` script. Frontends build locally from the repository root with the same filtered command.
-- **Output and transfer.** A frontend's build directory is detected inside `<appRoot>`, and `.buildDir()` is relative to `appRoot`. When several apps deploy to the same server, each rsync also passes `--copy-dest=../../../<sibling>/current` for sibling apps on that server, reusing files a sibling already uploaded.
+```ts
+const api = backend('api').on(production).source('apps/api');
+const web = frontend('web').on(production).source('apps/web');
+```
+
+ShipNode then:
+
+- finds your package manager from the lock file at the repository root;
+- builds just that app with your workspace tool (Turborepo, Nx, pnpm, npm, yarn or bun);
+- reuses files already uploaded for the other apps on the same server, so each deploy uploads less.
+
+Give each app's `package.json` a `name`. Without one, ShipNode builds the whole repository.
 
 ## Not covered yet
 

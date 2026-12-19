@@ -16,9 +16,9 @@ Applies a sensible baseline. Safe to re-run.
 | **fail2ban** | Enabled with the SSH jail (default ban window). |
 | **Updates** | `unattended-upgrades` enabled for security patches. |
 
-## Accessories on another server
+## Databases on another server
 
-When an app depends on an accessory (Postgres, Redis) on a different server, the accessory has to listen beyond `127.0.0.1`. Docker's published ports skip UFW, so `shipnode deploy` adds `DOCKER-USER` rules right after the accessory starts: only the servers whose apps depend on it can connect. You don't need to run `harden` for that. Give the server a private address (`.privateAddress()`) to keep the port off the public interface altogether.
+If an app uses a database on another server, `shipnode deploy` opens the database port to that app's server only. Every other machine is blocked. You don't need to run `harden` for this.
 
 ## Audit
 
