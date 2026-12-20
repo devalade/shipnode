@@ -98,7 +98,7 @@ export async function cmdInit(cwd: string, options: InitOptions): Promise<void> 
 
     await writeFile(configPath, config, { encoding: 'utf-8', flag: 'wx' });
     ui.success('Created shipnode.config.ts');
-    if (!options.host) ui.warn("Set your server's IP in server('...') before running shipnode setup.");
+    if (!options.host) ui.warn('Replace YOUR_SERVER_IP in shipnode.config.ts with your server address before running shipnode setup.');
     await generateShipnodeDir(cwd);
     if (firstDeployKey) {
       const { cmdSetup } = await import('./setup.js');
