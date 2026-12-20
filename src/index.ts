@@ -7,6 +7,7 @@ export {
   worker,
   postgres,
   redis,
+  accessory,
   isResource,
 } from './compose/resources.js';
 export type {
@@ -15,6 +16,7 @@ export type {
   FleetResource,
   AppResource,
   AccessoryResource,
+  CustomAccessoryResource,
 } from './compose/resources.js';
 export { isComposition } from './compose/compile.js';
 export type { Composition, CompositionOptions } from './compose/compile.js';

@@ -11,6 +11,7 @@ import type {
   OrangeConfig,
   Pm2App,
   PkgManager,
+  RegistryConfig,
   ShipnodeConfig,
   SshConfig,
 } from '../shared/types.js';
@@ -29,6 +30,8 @@ export const COMPOSITION_BRAND: unique symbol = Symbol.for('shipnode.composition
 export interface CompositionOptions {
   readonly remotePath?: string;
   readonly nodeVersion?: string;
+  readonly installCommand?: string;
+  readonly registry?: RegistryConfig;
   readonly environment?: string;
   readonly pkgManager?: PkgManager;
   readonly cloudflare?: CloudflareConfig;
@@ -244,6 +247,9 @@ function connectEnv(
         const value = `redis://${host}:6379`;
         injected[`${envPrefix(target.name)}_URL`] = value;
         redisUrls.push(value);
+      } else if (target.definition.service === 'custom' && target.definition.port !== undefined) {
+        injected[`${envPrefix(target.name)}_HOST`] = host;
+        injected[`${envPrefix(target.name)}_PORT`] = String(target.definition.port);
       }
       continue;
     }
@@ -392,6 +398,21 @@ function compileApp(
     if (def.domain !== undefined) {
       input.domain = def.domain;
     }
+    if (def.envFile !== undefined) {
+      input.envFile = def.envFile;
+    }
+    if (def.sharedDirs !== undefined) {
+      input.sharedDirs = [...def.sharedDirs];
+    }
+    if (def.sharedFiles !== undefined) {
+      input.sharedFiles = [...def.sharedFiles];
+    }
+    if (def.keepReleases !== undefined) {
+      input.keepReleases = def.keepReleases;
+    }
+    if (def.caddy !== undefined) {
+      input.caddy = { ...def.caddy };
+    }
     if (dependsOn.length > 0) {
       input.dependsOn = [...dependsOn];
     }
@@ -402,7 +423,18 @@ function compileApp(
     if (def.postDeploy !== undefined) {
       hooks.postDeploy = def.postDeploy;
     }
-    if (hooks.preDeploy !== undefined || hooks.postDeploy !== undefined) {
+    if (def.beforeFleet !== undefined) {
+      hooks.beforeFleet = def.beforeFleet;
+    }
+    if (def.afterFleet !== undefined) {
+      hooks.afterFleet = def.afterFleet;
+    }
+    if (
+      hooks.preDeploy !== undefined ||
+      hooks.postDeploy !== undefined ||
+      hooks.beforeFleet !== undefined ||
+      hooks.afterFleet !== undefined
+    ) {
       input.hooks = hooks;
     }
     return input;
@@ -421,16 +453,60 @@ function compileApp(
       if (def.instances !== undefined) {
         process.instances = def.instances;
       }
+      if (def.maxMemory !== undefined) {
+        process.maxMemory = def.maxMemory;
+      }
       const env = { ...injectedEnv, ...(def.env ?? {}) };
       if (Object.keys(env).length > 0) {
         process.env = env;
       }
-      input.pm2 = { apps: [process] };
+      const extraProcesses: Pm2App[] = (def.processes ?? []).map((item) => {
+        const extra: Pm2App = { name: item.name, command: item.command };
+        if (item.instances !== undefined) {
+          extra.instances = item.instances;
+        }
+        if (item.maxMemory !== undefined) {
+          extra.maxMemory = item.maxMemory;
+        }
+        const extraEnv = { ...injectedEnv, ...(item.env ?? {}) };
+        if (Object.keys(extraEnv).length > 0) {
+          extra.env = extraEnv;
+        }
+        if (item.placement !== undefined) {
+          extra.placement = item.placement;
+        }
+        return extra;
+      });
+      input.pm2 = { apps: [process, ...extraProcesses] };
       if (def.healthCheck !== undefined) {
-        input.healthCheck = { path: def.healthCheck };
+        if (def.healthCheck === false) {
+          input.healthCheck = { enabled: false };
+        } else if (typeof def.healthCheck === 'string') {
+          input.healthCheck = { path: def.healthCheck };
+        } else {
+          const healthCheck: {
+            path: string;
+            timeout?: number;
+            retries?: number;
+            startupDelay?: number;
+          } = { path: def.healthCheck.path };
+          if (def.healthCheck.timeout !== undefined) {
+            healthCheck.timeout = def.healthCheck.timeout;
+          }
+          if (def.healthCheck.retries !== undefined) {
+            healthCheck.retries = def.healthCheck.retries;
+          }
+          if (def.healthCheck.startupDelay !== undefined) {
+            healthCheck.startupDelay = def.healthCheck.startupDelay;
+          }
+          input.healthCheck = healthCheck;
+        }
       }
       if (def.zeroDowntime !== undefined) {
         input.zeroDowntime = def.zeroDowntime;
+      }
+      if (def.blueGreenRetention !== undefined) {
+        input.blueGreenRetention = def.blueGreenRetention;
       }
       if (def.runtime !== undefined) {
         input.runtime = def.runtime;
@@ -454,6 +530,12 @@ function compileApp(
       }
       if (def.instances !== undefined) {
         process.instances = def.instances;
+      }
+      if (def.maxMemory !== undefined) {
+        process.maxMemory = def.maxMemory;
+      }
+      if (def.placement !== undefined) {
+        process.placement = def.placement;
       }
       const env = { ...injectedEnv, ...(def.env ?? {}) };
       if (Object.keys(env).length > 0) {
@@ -537,6 +619,46 @@ function compileAccessory(
       }
       return config;
     }
+    case 'custom': {
+      if (def.image === undefined || def.image.length === 0) {
+        issues.push({
+          resource: accessory.id,
+          message: 'needs an image',
+          hint: 'call .image("mysql:8")',
+        });
+      }
+      const config: AccessoryConfig = { image: def.image ?? '' };
+      if (on !== undefined) {
+        config.on = on;
+      }
+      if (def.port !== undefined) {
+        config.port = `${bindAddress}:${def.port}:${def.port}`;
+      }
+      if (def.env !== undefined) {
+        config.env = { ...def.env };
+      }
+      if (def.directories !== undefined) {
+        config.directories = [...def.directories];
+      }
+      if (def.command !== undefined) {
+        config.command = typeof def.command === 'string' ? def.command : [...def.command];
+      }
+      if (def.healthCheck !== undefined) {
+        config.healthCheck = { command: def.healthCheck };
+      }
+      return config;
+    }
+  }
+}
+
+function accessoryPort(accessory: AccessoryResource): number | undefined {
+  switch (accessory.definition.service) {
+    case 'postgres':
+      return 5432;
+    case 'redis':
+      return 6379;
+    case 'custom':
+      return accessory.definition.port;
   }
 }
 
@@ -687,8 +809,8 @@ export function compileComposition(
         continue;
       }
       const on = resolveAccessoryOn(resource, serverResources, issues);
-      const port = resource.definition.service === 'postgres' ? 5432 : 6379;
-      if (on !== undefined) {
+      const port = accessoryPort(resource);
+      if (on !== undefined && port !== undefined) {
         const key = `${on}:${port}`;
         const existing = occupied.get(key);
         if (existing !== undefined) {
@@ -752,6 +874,12 @@ export function compileComposition(
     }
     if (compositionValue.options.nodeVersion !== undefined) {
       input.nodeVersion = compositionValue.options.nodeVersion;
+    }
+    if (compositionValue.options.installCommand !== undefined) {
+      input.installCommand = compositionValue.options.installCommand;
+    }
+    if (compositionValue.options.registry !== undefined) {
+      input.registry = compositionValue.options.registry;
     }
     if (compositionValue.options.environment !== undefined) {
       input.environment = compositionValue.options.environment;

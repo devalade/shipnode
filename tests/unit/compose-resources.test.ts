@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  accessory,
   backend,
   fleet,
   frontend,
@@ -300,6 +301,50 @@ describe('accessory builders', () => {
     expect(cache.definition.on).toBe(production);
     expect(redis('cache').definition.on).toBeUndefined();
   });
+
+  it('builds a custom accessory immutably and merges env across calls', () => {
+    const production = server('production');
+    const base = accessory('mysql');
+    const placed = base.image('mysql:8').port(3306).on(production);
+    const configured = placed
+      .env({ MYSQL_ROOT_PASSWORD: 'secret' })
+      .env({ MYSQL_DATABASE: 'app' })
+      .volumes(['mysql-data:/var/lib/mysql'])
+      .command('--default-authentication-plugin=mysql_native_password')
+      .healthCheck('mysqladmin ping');
+
+    expect(base).not.toBe(placed);
+    expect(placed).not.toBe(configured);
+    expect(placed.definition.service).toBe('custom');
+    expect(base.definition.image).toBeUndefined();
+    expect(base.definition.port).toBeUndefined();
+    expect(base.definition.env).toBeUndefined();
+    expect(placed.definition.image).toBe('mysql:8');
+    expect(placed.definition.port).toBe(3306);
+    expect(placed.definition.on).toBe(production);
+    expect(configured.definition.env).toEqual({
+      MYSQL_ROOT_PASSWORD: 'secret',
+      MYSQL_DATABASE: 'app',
+    });
+    expect(configured.definition.directories).toEqual(['mysql-data:/var/lib/mysql']);
+    expect(configured.definition.command).toBe(
+      '--default-authentication-plugin=mysql_native_password',
+    );
+    expect(configured.definition.healthCheck).toBe('mysqladmin ping');
+    expect(Object.isFrozen(configured.definition.env)).toBe(true);
+    expect(Object.isFrozen(configured.definition.directories)).toBe(true);
+  });
+
+  it('copies custom command and volume arrays', () => {
+    const mounts = ['data:/data'];
+    const cmd = ['--port=3306', '--bind-address=0.0.0.0'];
+    const custom = accessory('mysql').volumes(mounts).command(cmd);
+    mounts.push('mutated:/mutated');
+    cmd.push('--mutated');
+
+    expect(custom.definition.directories).toEqual(['data:/data']);
+    expect(custom.definition.command).toEqual(['--port=3306', '--bind-address=0.0.0.0']);
+  });
 });
 
 describe('runtime, prebuilt, Cloudflare and backup builders', () => {
@@ -359,6 +404,145 @@ describe('runtime, prebuilt, Cloudflare and backup builders', () => {
   });
 });
 
+describe('deployment setting builders', () => {
+  it('adds env, shared paths, releases and fleet hooks immutably on every app kind', () => {
+    const before = (): void => undefined;
+    const after = (): void => undefined;
+    const base = backend('api');
+    const web = frontend('web');
+    const jobs = worker('jobs');
+
+    for (const original of [base, web, jobs]) {
+      const steps = [
+        original.envFile('.env.production'),
+        original.sharedDirs(['storage']),
+        original.sharedFiles(['.env']),
+        original.keepReleases(10),
+        original.beforeFleet(before),
+        original.afterFleet(after),
+        original.caddy({ append: 'encode gzip' }),
+        original.plainHttp(),
+      ];
+      for (const step of steps) {
+        expect(step).not.toBe(original);
+      }
+      expect(original.definition.envFile).toBeUndefined();
+      expect(original.definition.sharedDirs).toBeUndefined();
+      expect(original.definition.sharedFiles).toBeUndefined();
+      expect(original.definition.keepReleases).toBeUndefined();
+      expect(original.definition.beforeFleet).toBeUndefined();
+      expect(original.definition.afterFleet).toBeUndefined();
+      expect(original.definition.caddy).toBeUndefined();
+    }
+
+    const dirs = ['storage'];
+    const files = ['.env'];
+    const configured = base
+      .envFile('.env.production')
+      .sharedDirs(dirs)
+      .sharedFiles(files)
+      .keepReleases(10)
+      .beforeFleet(before)
+      .afterFleet(after);
+    dirs.push('mutated');
+    files.push('.env.local');
+    expect(configured.definition.envFile).toBe('.env.production');
+    expect(configured.definition.sharedDirs).toEqual(['storage']);
+    expect(configured.definition.sharedFiles).toEqual(['.env']);
+    expect(configured.definition.keepReleases).toBe(10);
+    expect(configured.definition.beforeFleet).toBe(before);
+    expect(configured.definition.afterFleet).toBe(after);
+    expect(configured.definition.caddy).toBeUndefined();
+  });
+
+  it('merges caddy options and enables plain HTTP immutably', () => {
+    const base = backend('api');
+    const appended = base.caddy({ append: 'encode gzip' });
+    const merged = appended.caddy({ http: true });
+    const plain = appended.plainHttp();
+
+    expect(appended).not.toBe(base);
+    expect(merged).not.toBe(appended);
+    expect(base.definition.caddy).toBeUndefined();
+    expect(appended.definition.caddy).toEqual({ append: 'encode gzip' });
+    expect(merged.definition.caddy).toEqual({ append: 'encode gzip', http: true });
+    expect(plain.definition.caddy).toEqual({ append: 'encode gzip', http: true });
+    expect(frontend('web').plainHttp().definition.caddy).toEqual({ http: true });
+  });
+
+  it('sets health checks with options or disabled immutably', () => {
+    const base = backend('api');
+    const simple = base.healthCheck('/health');
+    const tuned = base.healthCheck('/up', { timeout: 60, retries: 5 });
+    const disabled = base.healthCheck(false);
+
+    expect(simple).not.toBe(base);
+    expect(tuned).not.toBe(base);
+    expect(disabled).not.toBe(base);
+    expect(base.definition.healthCheck).toBeUndefined();
+    expect(simple.definition.healthCheck).toBe('/health');
+    expect(tuned.definition.healthCheck).toEqual({ path: '/up', timeout: 60, retries: 5 });
+    expect(disabled.definition.healthCheck).toBe(false);
+  });
+
+  it('sets backend blue-green retention, max memory and extra processes immutably', () => {
+    const base = backend('api');
+    const retained = base.blueGreenRetention('none');
+    const memory = base.maxMemory('512M');
+    const env = { QUEUE: 'mail' };
+    const withQueue = base.process({
+      name: 'queue',
+      command: 'node queue.js',
+      instances: 2,
+      maxMemory: '256M',
+      env,
+      placement: 'primary',
+    });
+    const withCron = withQueue.process({ name: 'cron', command: 'node cron.js' });
+    const replaced = withCron.process({ name: 'queue', command: 'node queue-v2.js' });
+
+    expect(retained).not.toBe(base);
+    expect(memory).not.toBe(base);
+    expect(withQueue).not.toBe(base);
+    expect(base.definition.blueGreenRetention).toBeUndefined();
+    expect(base.definition.maxMemory).toBeUndefined();
+    expect(base.definition.processes).toBeUndefined();
+    expect(retained.definition.blueGreenRetention).toBe('none');
+    expect(memory.definition.maxMemory).toBe('512M');
+    expect(withQueue.definition.processes).toEqual([
+      {
+        name: 'queue',
+        command: 'node queue.js',
+        instances: 2,
+        maxMemory: '256M',
+        env: { QUEUE: 'mail' },
+        placement: 'primary',
+      },
+    ]);
+    env.QUEUE = 'mutated';
+    expect(withQueue.definition.processes?.[0]?.env).toEqual({ QUEUE: 'mail' });
+    expect(withCron.definition.processes).toHaveLength(2);
+    expect(replaced.definition.processes).toEqual([
+      { name: 'queue', command: 'node queue-v2.js' },
+      { name: 'cron', command: 'node cron.js' },
+    ]);
+    expect(withQueue.definition.processes).toHaveLength(1);
+  });
+
+  it('sets worker max memory and placement immutably', () => {
+    const base = worker('jobs');
+    const memory = base.maxMemory('256M');
+    const primary = memory.placement('primary');
+
+    expect(memory).not.toBe(base);
+    expect(primary).not.toBe(memory);
+    expect(base.definition.maxMemory).toBeUndefined();
+    expect(base.definition.placement).toBeUndefined();
+    expect(primary.definition.maxMemory).toBe('256M');
+    expect(primary.definition.placement).toBe('primary');
+  });
+});
+
 describe('isResource', () => {
   it('recognises every resource kind', () => {
     expect(isResource(server('production'))).toBe(true);
@@ -368,6 +552,7 @@ describe('isResource', () => {
     expect(isResource(worker('jobs'))).toBe(true);
     expect(isResource(postgres('database'))).toBe(true);
     expect(isResource(redis('cache'))).toBe(true);
+    expect(isResource(accessory('mysql'))).toBe(true);
   });
 
   it('rejects non-resource values', () => {

@@ -54,7 +54,7 @@ function sortedEdges(edges: ReadonlyArray<Edge>): GraphEdge[] {
     .map((edge) => ({ from: edge.from, to: edge.to, kind: edge.kind }));
 }
 
-function serviceOf(image: string): AccessoryService | undefined {
+function serviceOf(image: string): AccessoryService {
   const base = image.split('/').pop() ?? image;
   const name = base.split(':')[0];
   if (name === 'postgres') {
@@ -63,7 +63,7 @@ function serviceOf(image: string): AccessoryService | undefined {
   if (name === 'redis') {
     return 'redis';
   }
-  return undefined;
+  return 'custom';
 }
 
 function compositionPlacement(resource: Resource, config: ShipnodeConfig): string[] {
@@ -173,11 +173,7 @@ export function inspectConfig(config: ShipnodeConfig): GraphView {
     const id = `accessory:${name}`;
     const placement = expandTarget(config, accessory.on);
     const service = serviceOf(accessory.image);
-    if (service === undefined) {
-      resources.push({ id, kind: 'accessory', name, placement });
-    } else {
-      resources.push({ id, kind: 'accessory', name, service, placement });
-    }
+    resources.push({ id, kind: 'accessory', name, service, placement });
     for (const serverName of placement) {
       edges.push({ from: id, to: `server:${serverName}`, kind: 'on' });
     }

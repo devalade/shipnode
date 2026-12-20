@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  accessory,
   backend,
   fleet,
   frontend,
@@ -106,6 +107,7 @@ const factoryInstances: Record<CatalogFactory, () => object> = {
   worker: () => worker('probe'),
   postgres: () => postgres('probe'),
   redis: () => redis('probe'),
+  accessory: () => accessory('probe'),
 };
 
 describe('validate output', () => {

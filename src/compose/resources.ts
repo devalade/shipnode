@@ -1,8 +1,10 @@
 import type {
   AppRuntime,
   BackupConfig,
+  BlueGreenRetention,
   HookFn,
   OrangeConfig,
+  Pm2Placement,
   PrebuiltConfig,
   WattConfig,
 } from '../shared/types.js';
@@ -11,7 +13,7 @@ export const RESOURCE_BRAND: unique symbol = Symbol.for('shipnode.resource');
 
 export type ResourceKind = 'server' | 'fleet' | 'app' | 'accessory';
 export type AppKind = 'backend' | 'frontend' | 'worker';
-export type AccessoryService = 'postgres' | 'redis';
+export type AccessoryService = 'postgres' | 'redis' | 'custom';
 
 function deepFreeze<T>(value: T): T {
   if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
@@ -122,6 +124,59 @@ export class FleetResource {
   }
 }
 
+export interface HealthCheckOptions {
+  readonly timeout?: number;
+  readonly retries?: number;
+  readonly startupDelay?: number;
+}
+
+export interface HealthCheckSetting {
+  readonly path: string;
+  readonly timeout?: number;
+  readonly retries?: number;
+  readonly startupDelay?: number;
+}
+
+export type HealthCheckDefinition = string | false | HealthCheckSetting;
+
+export interface AppCaddyDefinition {
+  readonly append?: string;
+  readonly http?: boolean;
+}
+
+export interface ProcessOptions {
+  readonly name: string;
+  readonly command: string;
+  readonly instances?: number;
+  readonly maxMemory?: string;
+  readonly env?: Record<string, string>;
+  readonly placement?: Pm2Placement;
+}
+
+function copyProcess(options: ProcessOptions): ProcessOptions {
+  const process: {
+    name: string;
+    command: string;
+    instances?: number;
+    maxMemory?: string;
+    env?: Record<string, string>;
+    placement?: Pm2Placement;
+  } = { name: options.name, command: options.command };
+  if (options.instances !== undefined) {
+    process.instances = options.instances;
+  }
+  if (options.maxMemory !== undefined) {
+    process.maxMemory = options.maxMemory;
+  }
+  if (options.env !== undefined) {
+    process.env = { ...options.env };
+  }
+  if (options.placement !== undefined) {
+    process.placement = options.placement;
+  }
+  return process;
+}
+
 export interface AppDefinition {
   readonly appKind: AppKind;
   readonly source?: string;
@@ -130,12 +185,23 @@ export interface AppDefinition {
   readonly domain?: string;
   readonly preDeploy?: HookFn;
   readonly postDeploy?: HookFn;
+  readonly beforeFleet?: HookFn;
+  readonly afterFleet?: HookFn;
   readonly port?: number;
-  readonly healthCheck?: string;
+  readonly healthCheck?: HealthCheckDefinition;
   readonly zeroDowntime?: boolean;
+  readonly blueGreenRetention?: BlueGreenRetention;
+  readonly maxMemory?: string;
+  readonly processes?: readonly ProcessOptions[];
+  readonly placement?: Pm2Placement;
   readonly start?: string;
   readonly instances?: number;
   readonly env?: Readonly<Record<string, string>>;
+  readonly envFile?: string;
+  readonly sharedDirs?: readonly string[];
+  readonly sharedFiles?: readonly string[];
+  readonly keepReleases?: number;
+  readonly caddy?: AppCaddyDefinition;
   readonly buildDir?: string;
   readonly runtime?: AppRuntime;
   readonly watt?: WattConfig;
@@ -184,6 +250,45 @@ abstract class AppBase<Self> {
   postDeploy(fn: HookFn): Self {
     return this.withDefinition({ ...this.definition, postDeploy: fn });
   }
+
+  beforeFleet(fn: HookFn): Self {
+    return this.withDefinition({ ...this.definition, beforeFleet: fn });
+  }
+
+  afterFleet(fn: HookFn): Self {
+    return this.withDefinition({ ...this.definition, afterFleet: fn });
+  }
+
+  envFile(path: string): Self {
+    return this.withDefinition({ ...this.definition, envFile: path });
+  }
+
+  sharedDirs(dirs: string[]): Self {
+    return this.withDefinition({ ...this.definition, sharedDirs: [...dirs] });
+  }
+
+  sharedFiles(files: string[]): Self {
+    return this.withDefinition({ ...this.definition, sharedFiles: [...files] });
+  }
+
+  keepReleases(count: number): Self {
+    return this.withDefinition({ ...this.definition, keepReleases: count });
+  }
+
+  caddy(options: AppCaddyDefinition): Self {
+    const next: { append?: string; http?: boolean } = { ...this.definition.caddy };
+    if (options.append !== undefined) {
+      next.append = options.append;
+    }
+    if (options.http !== undefined) {
+      next.http = options.http;
+    }
+    return this.withDefinition({ ...this.definition, caddy: next });
+  }
+
+  plainHttp(): Self {
+    return this.caddy({ http: true });
+  }
 }
 
 export class BackendResource extends AppBase<BackendResource> {
@@ -199,8 +304,43 @@ export class BackendResource extends AppBase<BackendResource> {
     return this.withDefinition({ ...this.definition, port });
   }
 
-  healthCheck(path: string): BackendResource {
-    return this.withDefinition({ ...this.definition, healthCheck: path });
+  healthCheck(path: string | false, options?: HealthCheckOptions): BackendResource {
+    if (path === false) {
+      return this.withDefinition({ ...this.definition, healthCheck: false });
+    }
+    const timeout = options?.timeout;
+    const retries = options?.retries;
+    const startupDelay = options?.startupDelay;
+    if (timeout === undefined && retries === undefined && startupDelay === undefined) {
+      return this.withDefinition({ ...this.definition, healthCheck: path });
+    }
+    return this.withDefinition({
+      ...this.definition,
+      healthCheck: {
+        path,
+        ...(timeout !== undefined ? { timeout } : {}),
+        ...(retries !== undefined ? { retries } : {}),
+        ...(startupDelay !== undefined ? { startupDelay } : {}),
+      },
+    });
+  }
+
+  blueGreenRetention(mode: BlueGreenRetention): BackendResource {
+    return this.withDefinition({ ...this.definition, blueGreenRetention: mode });
+  }
+
+  maxMemory(limit: string): BackendResource {
+    return this.withDefinition({ ...this.definition, maxMemory: limit });
+  }
+
+  process(options: ProcessOptions): BackendResource {
+    const next = copyProcess(options);
+    const current = this.definition.processes ?? [];
+    const index = current.findIndex((item) => item.name === next.name);
+    const processes = index === -1
+      ? [...current, next]
+      : [...current.slice(0, index), next, ...current.slice(index + 1)];
+    return this.withDefinition({ ...this.definition, processes });
   }
 
   zeroDowntime(on = true): BackendResource {
@@ -293,32 +433,63 @@ export class WorkerResource extends AppBase<WorkerResource> {
       env: { ...this.definition.env, ...record },
     });
   }
+
+  maxMemory(limit: string): WorkerResource {
+    return this.withDefinition({ ...this.definition, maxMemory: limit });
+  }
+
+  placement(where: Pm2Placement): WorkerResource {
+    return this.withDefinition({ ...this.definition, placement: where });
+  }
 }
 
 export type AppResource = BackendResource | FrontendResource | WorkerResource;
 
-export interface AccessoryDefinition {
+export interface AccessoryDefinitionBase {
   readonly service: AccessoryService;
   readonly on?: ServerResource;
   readonly version: string;
+}
+
+export interface PostgresAccessoryDefinition extends AccessoryDefinitionBase {
+  readonly service: 'postgres';
   readonly password?: string;
   readonly backup?: BackupConfig;
 }
 
-abstract class AccessoryBase<Self> {
+export interface RedisAccessoryDefinition extends AccessoryDefinitionBase {
+  readonly service: 'redis';
+}
+
+export interface CustomAccessoryDefinition extends AccessoryDefinitionBase {
+  readonly service: 'custom';
+  readonly image?: string;
+  readonly port?: number;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly directories?: readonly string[];
+  readonly command?: string | readonly string[];
+  readonly healthCheck?: string;
+}
+
+export type AccessoryDefinition =
+  | PostgresAccessoryDefinition
+  | RedisAccessoryDefinition
+  | CustomAccessoryDefinition;
+
+abstract class AccessoryBase<Self, Definition extends AccessoryDefinitionBase> {
   readonly kind = 'accessory' as const;
   readonly name: string;
   readonly id: string;
-  readonly definition: AccessoryDefinition;
+  readonly definition: Definition;
   readonly [RESOURCE_BRAND] = true;
 
-  protected constructor(name: string, definition: AccessoryDefinition) {
+  protected constructor(name: string, definition: Definition) {
     this.name = name;
     this.id = `accessory:${name}`;
     this.definition = deepFreeze(definition);
   }
 
-  protected abstract withDefinition(definition: AccessoryDefinition): Self;
+  protected abstract withDefinition(definition: Definition): Self;
 
   on(server: ServerResource): Self {
     return this.withDefinition({ ...this.definition, on: server });
@@ -329,12 +500,15 @@ abstract class AccessoryBase<Self> {
   }
 }
 
-export class PostgresResource extends AccessoryBase<PostgresResource> {
-  constructor(name: string, definition: AccessoryDefinition = { service: 'postgres', version: '17' }) {
+export class PostgresResource extends AccessoryBase<PostgresResource, PostgresAccessoryDefinition> {
+  constructor(
+    name: string,
+    definition: PostgresAccessoryDefinition = { service: 'postgres', version: '17' },
+  ) {
     super(name, definition);
   }
 
-  protected withDefinition(definition: AccessoryDefinition): PostgresResource {
+  protected withDefinition(definition: PostgresAccessoryDefinition): PostgresResource {
     return new PostgresResource(this.name, definition);
   }
 
@@ -347,17 +521,66 @@ export class PostgresResource extends AccessoryBase<PostgresResource> {
   }
 }
 
-export class RedisResource extends AccessoryBase<RedisResource> {
-  constructor(name: string, definition: AccessoryDefinition = { service: 'redis', version: '7' }) {
+export class RedisResource extends AccessoryBase<RedisResource, RedisAccessoryDefinition> {
+  constructor(
+    name: string,
+    definition: RedisAccessoryDefinition = { service: 'redis', version: '7' },
+  ) {
     super(name, definition);
   }
 
-  protected withDefinition(definition: AccessoryDefinition): RedisResource {
+  protected withDefinition(definition: RedisAccessoryDefinition): RedisResource {
     return new RedisResource(this.name, definition);
   }
 }
 
-export type AccessoryResource = PostgresResource | RedisResource;
+export class CustomAccessoryResource extends AccessoryBase<
+  CustomAccessoryResource,
+  CustomAccessoryDefinition
+> {
+  constructor(
+    name: string,
+    definition: CustomAccessoryDefinition = { service: 'custom', version: 'latest' },
+  ) {
+    super(name, definition);
+  }
+
+  protected withDefinition(definition: CustomAccessoryDefinition): CustomAccessoryResource {
+    return new CustomAccessoryResource(this.name, definition);
+  }
+
+  image(image: string): CustomAccessoryResource {
+    return this.withDefinition({ ...this.definition, image });
+  }
+
+  port(port: number): CustomAccessoryResource {
+    return this.withDefinition({ ...this.definition, port });
+  }
+
+  env(record: Record<string, string>): CustomAccessoryResource {
+    return this.withDefinition({
+      ...this.definition,
+      env: { ...this.definition.env, ...record },
+    });
+  }
+
+  volumes(mounts: string[]): CustomAccessoryResource {
+    return this.withDefinition({ ...this.definition, directories: [...mounts] });
+  }
+
+  command(cmd: string | string[]): CustomAccessoryResource {
+    return this.withDefinition({
+      ...this.definition,
+      command: typeof cmd === 'string' ? cmd : [...cmd],
+    });
+  }
+
+  healthCheck(cmd: string): CustomAccessoryResource {
+    return this.withDefinition({ ...this.definition, healthCheck: cmd });
+  }
+}
+
+export type AccessoryResource = PostgresResource | RedisResource | CustomAccessoryResource;
 
 export type Resource = ServerResource | FleetResource | AppResource | AccessoryResource;
 
@@ -387,6 +610,10 @@ export function postgres(name: string): PostgresResource {
 
 export function redis(name: string): RedisResource {
   return new RedisResource(name);
+}
+
+export function accessory(name: string): CustomAccessoryResource {
+  return new CustomAccessoryResource(name);
 }
 
 export function isResource(value: unknown): value is Resource {

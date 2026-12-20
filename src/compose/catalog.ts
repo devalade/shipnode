@@ -7,7 +7,8 @@ export type CatalogFactory =
   | 'frontend'
   | 'worker'
   | 'postgres'
-  | 'redis';
+  | 'redis'
+  | 'accessory';
 
 export interface CatalogMethod {
   readonly name: string;
@@ -103,19 +104,74 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         summary: 'Run a hook after deployment.',
       },
       {
+        name: 'beforeFleet',
+        signature: 'beforeFleet(fn: HookFn): BackendResource',
+        summary: 'Run a hook once per roll on the first replica.',
+      },
+      {
+        name: 'afterFleet',
+        signature: 'afterFleet(fn: HookFn): BackendResource',
+        summary: 'Run a hook once per roll on the last replica, after its postDeploy.',
+      },
+      {
+        name: 'envFile',
+        signature: 'envFile(path: string): BackendResource',
+        summary: 'Set the dotenv file path read on the server.',
+      },
+      {
+        name: 'sharedDirs',
+        signature: 'sharedDirs(dirs: string[]): BackendResource',
+        summary: 'Share directories across releases.',
+      },
+      {
+        name: 'sharedFiles',
+        signature: 'sharedFiles(files: string[]): BackendResource',
+        summary: 'Share files across releases.',
+      },
+      {
+        name: 'keepReleases',
+        signature: 'keepReleases(count: number): BackendResource',
+        summary: 'Set how many releases to keep on the server.',
+      },
+      {
+        name: 'caddy',
+        signature: 'caddy(options: { append?: string; http?: boolean }): BackendResource',
+        summary: 'Configure the Caddy site, merging over previous options.',
+      },
+      {
+        name: 'plainHttp',
+        signature: 'plainHttp(): BackendResource',
+        summary: 'Serve the domain over plain HTTP; TLS terminates upstream.',
+      },
+      {
         name: 'port',
         signature: 'port(port: number): BackendResource',
         summary: 'Set the web process port.',
       },
       {
         name: 'healthCheck',
-        signature: 'healthCheck(path: string): BackendResource',
-        summary: 'Set the health check endpoint path.',
+        signature: 'healthCheck(path: string | false, options?: { timeout?: number; retries?: number; startupDelay?: number }): BackendResource',
+        summary: 'Set the health check endpoint path and options, or false to disable it.',
       },
       {
         name: 'zeroDowntime',
         signature: 'zeroDowntime(on?: boolean): BackendResource',
         summary: 'Enable or disable zero-downtime blue-green deploys.',
+      },
+      {
+        name: 'blueGreenRetention',
+        signature: 'blueGreenRetention(mode: BlueGreenRetention): BackendResource',
+        summary: 'Set what happens to the old colour after a blue-green switch.',
+      },
+      {
+        name: 'maxMemory',
+        signature: 'maxMemory(limit: string): BackendResource',
+        summary: 'Set the memory limit of the main PM2 process.',
+      },
+      {
+        name: 'process',
+        signature: 'process(options: { name: string; command: string; instances?: number; maxMemory?: string; env?: Record<string, string>; placement?: Pm2Placement }): BackendResource',
+        summary: 'Add an extra PM2 process after the main one, replacing one with the same name.',
       },
       {
         name: 'start',
@@ -185,6 +241,46 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         summary: 'Run a hook after deployment.',
       },
       {
+        name: 'beforeFleet',
+        signature: 'beforeFleet(fn: HookFn): FrontendResource',
+        summary: 'Run a hook once per roll on the first replica.',
+      },
+      {
+        name: 'afterFleet',
+        signature: 'afterFleet(fn: HookFn): FrontendResource',
+        summary: 'Run a hook once per roll on the last replica, after its postDeploy.',
+      },
+      {
+        name: 'envFile',
+        signature: 'envFile(path: string): FrontendResource',
+        summary: 'Set the dotenv file path read on the server.',
+      },
+      {
+        name: 'sharedDirs',
+        signature: 'sharedDirs(dirs: string[]): FrontendResource',
+        summary: 'Share directories across releases.',
+      },
+      {
+        name: 'sharedFiles',
+        signature: 'sharedFiles(files: string[]): FrontendResource',
+        summary: 'Share files across releases.',
+      },
+      {
+        name: 'keepReleases',
+        signature: 'keepReleases(count: number): FrontendResource',
+        summary: 'Set how many releases to keep on the server.',
+      },
+      {
+        name: 'caddy',
+        signature: 'caddy(options: { append?: string; http?: boolean }): FrontendResource',
+        summary: 'Configure the Caddy site, merging over previous options.',
+      },
+      {
+        name: 'plainHttp',
+        signature: 'plainHttp(): FrontendResource',
+        summary: 'Serve the domain over plain HTTP; TLS terminates upstream.',
+      },
+      {
         name: 'buildDir',
         signature: 'buildDir(dir: string): FrontendResource',
         summary: 'Set the static build output directory.',
@@ -232,6 +328,46 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         summary: 'Run a hook after deployment.',
       },
       {
+        name: 'beforeFleet',
+        signature: 'beforeFleet(fn: HookFn): WorkerResource',
+        summary: 'Run a hook once per roll on the first replica.',
+      },
+      {
+        name: 'afterFleet',
+        signature: 'afterFleet(fn: HookFn): WorkerResource',
+        summary: 'Run a hook once per roll on the last replica, after its postDeploy.',
+      },
+      {
+        name: 'envFile',
+        signature: 'envFile(path: string): WorkerResource',
+        summary: 'Set the dotenv file path read on the server.',
+      },
+      {
+        name: 'sharedDirs',
+        signature: 'sharedDirs(dirs: string[]): WorkerResource',
+        summary: 'Share directories across releases.',
+      },
+      {
+        name: 'sharedFiles',
+        signature: 'sharedFiles(files: string[]): WorkerResource',
+        summary: 'Share files across releases.',
+      },
+      {
+        name: 'keepReleases',
+        signature: 'keepReleases(count: number): WorkerResource',
+        summary: 'Set how many releases to keep on the server.',
+      },
+      {
+        name: 'caddy',
+        signature: 'caddy(options: { append?: string; http?: boolean }): WorkerResource',
+        summary: 'Configure the Caddy site, merging over previous options.',
+      },
+      {
+        name: 'plainHttp',
+        signature: 'plainHttp(): WorkerResource',
+        summary: 'Serve the domain over plain HTTP; TLS terminates upstream.',
+      },
+      {
         name: 'start',
         signature: 'start(cmd: string): WorkerResource',
         summary: 'Set the worker start command.',
@@ -240,6 +376,16 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         name: 'instances',
         signature: 'instances(count: number): WorkerResource',
         summary: 'Set the number of PM2 instances.',
+      },
+      {
+        name: 'maxMemory',
+        signature: 'maxMemory(limit: string): WorkerResource',
+        summary: 'Set the memory limit of the worker PM2 process.',
+      },
+      {
+        name: 'placement',
+        signature: 'placement(where: Pm2Placement): WorkerResource',
+        summary: 'Set whether the worker runs on all replicas or only the primary.',
       },
       {
         name: 'env',
@@ -289,6 +435,53 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         name: 'version',
         signature: 'version(version: string): RedisResource',
         summary: 'Set the Redis image version.',
+      },
+    ],
+  },
+  {
+    factory: 'accessory',
+    kind: 'accessory',
+    summary: 'Declare a custom Docker container accessory.',
+    methods: [
+      {
+        name: 'on',
+        signature: 'on(server: ServerResource): CustomAccessoryResource',
+        summary: 'Run the accessory on a server.',
+      },
+      {
+        name: 'version',
+        signature: 'version(version: string): CustomAccessoryResource',
+        summary: 'Ignored for custom accessories; set the image with .image() instead.',
+      },
+      {
+        name: 'image',
+        signature: 'image(image: string): CustomAccessoryResource',
+        summary: 'Set the full Docker image reference.',
+      },
+      {
+        name: 'port',
+        signature: 'port(port: number): CustomAccessoryResource',
+        summary: 'Publish the container port.',
+      },
+      {
+        name: 'env',
+        signature: 'env(record: Record<string, string>): CustomAccessoryResource',
+        summary: 'Merge environment variables for the container.',
+      },
+      {
+        name: 'volumes',
+        signature: 'volumes(mounts: string[]): CustomAccessoryResource',
+        summary: 'Set the Docker volume mounts.',
+      },
+      {
+        name: 'command',
+        signature: 'command(cmd: string | string[]): CustomAccessoryResource',
+        summary: 'Set the container command.',
+      },
+      {
+        name: 'healthCheck',
+        signature: 'healthCheck(cmd: string): CustomAccessoryResource',
+        summary: 'Set the container health check command.',
       },
     ],
   },

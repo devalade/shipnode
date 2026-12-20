@@ -13,6 +13,7 @@ import {
   type CompositionIssue,
 } from '../../src/compose/errors.js';
 import {
+  accessory,
   backend,
   fleet,
   frontend,
@@ -382,6 +383,103 @@ describe('compiling accessories', () => {
   });
 });
 
+describe('compiling custom accessories', () => {
+  it('compiles a custom accessory and injects host and port into a connected backend', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const mysql = accessory('mysql').image('mysql:8').port(3306).on(production);
+    const api = backend('api').on(production).port(3000).connect(mysql);
+
+    const config = runCompose(composition([api, mysql]));
+
+    expect(config.accessories?.mysql).toEqual({
+      image: 'mysql:8',
+      on: 'production',
+      port: '127.0.0.1:3306:3306',
+    });
+    expect(config.apps[0]?.dependsOn).toEqual(['mysql']);
+    expect(config.apps[0]?.pm2?.apps[0]?.env).toMatchObject({
+      MYSQL_HOST: '127.0.0.1',
+      MYSQL_PORT: '3306',
+    });
+    expect(config.apps[0]?.pm2?.apps[0]?.env?.MYSQL_URL).toBeUndefined();
+  });
+
+  it('maps custom env, volumes, command and health check when set', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const mysql = accessory('mysql')
+      .image('mysql:8')
+      .port(3306)
+      .on(production)
+      .env({ MYSQL_ROOT_PASSWORD: 'secret' })
+      .volumes(['mysql-data:/var/lib/mysql'])
+      .command(['mysqld', '--skip-name-resolve'])
+      .healthCheck('mysqladmin ping');
+
+    const config = runCompose(composition([mysql, backend('api').on(production).port(3000)]));
+
+    expect(config.accessories?.mysql).toEqual({
+      image: 'mysql:8',
+      on: 'production',
+      port: '127.0.0.1:3306:3306',
+      env: { MYSQL_ROOT_PASSWORD: 'secret' },
+      directories: ['mysql-data:/var/lib/mysql'],
+      command: ['mysqld', '--skip-name-resolve'],
+      healthCheck: { command: 'mysqladmin ping' },
+    });
+  });
+
+  it('reports a custom accessory without an image', async () => {
+    const production = server('production').ssh('203.0.113.10');
+    const mysql = accessory('mysql').port(3306).on(production);
+
+    const issues = await compileIssues(composition([mysql, backend('api').on(production).port(3000)]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'accessory:mysql',
+        message: 'needs an image',
+        hint: 'call .image("mysql:8")',
+      },
+    ]);
+  });
+
+  it('reports two custom accessories using the same port on one server', async () => {
+    const production = server('production').ssh('203.0.113.10');
+    const first = accessory('mysql').image('mysql:8').port(3306).on(production);
+    const second = accessory('mariadb').image('mariadb:11').port(3306).on(production);
+
+    const issues = await compileIssues(
+      composition([first, second, backend('api').on(production).port(3000)]),
+    );
+
+    expect(issues).toEqual([
+      {
+        resource: 'accessory:mysql',
+        message: 'uses port 3306 on server:production, already taken by accessory:mariadb',
+        hint: 'run it on another server',
+      },
+    ]);
+  });
+
+  it('skips the port clash check and env injection for a custom accessory without a port', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const first = accessory('worker-a').image('busybox:1').on(production);
+    const second = accessory('worker-b').image('busybox:1').on(production);
+    const api = backend('api').on(production).port(3000).connect(first);
+
+    const config = runCompose(composition([api, first, second]));
+
+    expect(config.accessories?.['worker-a']).toEqual({
+      image: 'busybox:1',
+      on: 'production',
+    });
+    expect(config.apps[0]?.dependsOn).toEqual(['worker-a']);
+    expect(config.apps[0]?.pm2?.apps[0]?.env).toEqual({ SHIPNODE_WORKER_A_HOST: '127.0.0.1' });
+    expect(config.apps[0]?.pm2?.apps[0]?.env?.WORKER_A_HOST).toBeUndefined();
+    expect(config.apps[0]?.pm2?.apps[0]?.env?.WORKER_A_PORT).toBeUndefined();
+  });
+});
+
 describe('connection variables', () => {
   it('injects connection URLs and lets .env() override them', () => {
     const production = server('production').ssh('203.0.113.10');
@@ -662,12 +760,28 @@ describe('compile checks and schema mapping', () => {
     const api = backend('api').on(production).port(3000);
 
     const config = runCompose(
-      composition([api], { remotePath: '/srv/app', nodeVersion: '22', pkgManager: 'pnpm' }),
+      composition([api], {
+        remotePath: '/srv/app',
+        nodeVersion: '22',
+        pkgManager: 'pnpm',
+        installCommand: 'pnpm install --frozen-lockfile',
+        registry: {
+          server: 'registry.example.com',
+          username: 'deploy',
+          passwordEnv: 'REGISTRY_PASSWORD',
+        },
+      }),
     );
 
     expect(config.remotePath).toBe('/srv/app');
     expect(config.nodeVersion).toBe('22');
     expect(config.pkgManager).toBe('pnpm');
+    expect(config.installCommand).toBe('pnpm install --frozen-lockfile');
+    expect(config.registry).toEqual({
+      server: 'registry.example.com',
+      username: 'deploy',
+      passwordEnv: 'REGISTRY_PASSWORD',
+    });
   });
 
   it('never mutates resources while compiling', () => {
@@ -825,5 +939,179 @@ describe('compiling runtime, prebuilt, Cloudflare and backup resources', () => {
         hint: 'remove .backup() from one of them',
       },
     ]);
+  });
+});
+
+describe('compiling deployment settings and processes', () => {
+  it('compiles env, shared paths, retention, caddy, hooks and backend settings', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const beforeFleet = (): void => undefined;
+    const afterFleet = (): void => undefined;
+    const api = backend('api')
+      .source('apps/api')
+      .on(production)
+      .port(3000)
+      .envFile('.env.production')
+      .sharedDirs(['storage/app'])
+      .sharedFiles(['.env'])
+      .keepReleases(10)
+      .beforeFleet(beforeFleet)
+      .afterFleet(afterFleet)
+      .caddy({ append: 'encode gzip' })
+      .plainHttp()
+      .blueGreenRetention('rollback')
+      .maxMemory('512M');
+
+    const config = runCompose(composition([api]));
+    const app = config.apps[0];
+
+    expect(app).toMatchObject({
+      name: 'api',
+      envFile: '.env.production',
+      sharedDirs: ['storage/app'],
+      sharedFiles: ['.env'],
+      keepReleases: 10,
+      caddy: { append: 'encode gzip', http: true },
+      blueGreenRetention: 'rollback',
+    });
+    expect(app?.hooks).toEqual({ beforeFleet, afterFleet });
+    expect(app?.pm2?.apps[0]).toMatchObject({
+      name: 'api',
+      port: 3000,
+      maxMemory: '512M',
+    });
+  });
+
+  it('compiles base settings on a frontend', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const web = frontend('web')
+      .source('apps/web')
+      .on(production)
+      .domain('example.com')
+      .envFile('.env.web')
+      .sharedDirs(['uploads'])
+      .sharedFiles(['robots.txt'])
+      .keepReleases(3)
+      .plainHttp();
+
+    const config = runCompose(composition([web]));
+
+    expect(config.apps[0]).toMatchObject({
+      name: 'web',
+      envFile: '.env.web',
+      sharedDirs: ['uploads'],
+      sharedFiles: ['robots.txt'],
+      keepReleases: 3,
+      caddy: { http: true },
+    });
+  });
+
+  it('compiles healthCheck(false) as disabled and keeps given options', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const off = backend('off').on(production).port(3000).healthCheck(false);
+    const tuned = backend('tuned').on(production).port(3001).healthCheck('/up', { timeout: 60 });
+
+    const config = runCompose(composition([off, tuned]));
+    const offApp = config.apps.find((app) => app.name === 'off');
+    const tunedApp = config.apps.find((app) => app.name === 'tuned');
+
+    expect(offApp?.healthCheck.enabled).toBe(false);
+    expect(tunedApp?.healthCheck).toMatchObject({
+      enabled: true,
+      path: '/up',
+      timeout: 60,
+      retries: 3,
+      startupDelay: 3,
+      strict: true,
+    });
+  });
+
+  it('appends extra processes after the main pm2 app and replaces by name', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const api = backend('api')
+      .on(production)
+      .port(3000)
+      .process({
+        name: 'queue',
+        command: 'node queue.js',
+        instances: 2,
+        maxMemory: '256M',
+        env: { QUEUE: 'mail' },
+        placement: 'primary',
+      })
+      .process({ name: 'cron', command: 'node cron.js' });
+
+    const config = runCompose(composition([api]));
+    const apps = config.apps[0]?.pm2?.apps;
+
+    expect(apps).toHaveLength(3);
+    expect(apps?.[0]).toMatchObject({ name: 'api', port: 3000 });
+    expect(apps?.[1]).toEqual({
+      name: 'queue',
+      command: 'node queue.js',
+      instances: 2,
+      maxMemory: '256M',
+      env: { QUEUE: 'mail' },
+      placement: 'primary',
+    });
+    expect(apps?.[2]).toEqual({ name: 'cron', command: 'node cron.js' });
+    expect(apps?.[1]).not.toHaveProperty('port');
+    expect(apps?.[2]).not.toHaveProperty('port');
+
+    const replaced = runCompose(
+      composition([api.process({ name: 'queue', command: 'node queue-v2.js' })]),
+    );
+    const replacedApps = replaced.apps[0]?.pm2?.apps;
+
+    expect(replacedApps).toHaveLength(3);
+    expect(replacedApps?.[1]).toEqual({ name: 'queue', command: 'node queue-v2.js' });
+    expect(replacedApps?.[2]).toEqual({ name: 'cron', command: 'node cron.js' });
+  });
+
+  it('gives an extra process the connection env, with its own env winning', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const db = postgres('database').on(production).password('secret');
+    const api = backend('api')
+      .on(production)
+      .port(3000)
+      .connect(db)
+      .process({
+        name: 'queue',
+        command: 'node queue.js',
+        env: { QUEUE: 'mail', DATABASE_URL: 'custom://override' },
+      })
+      .process({ name: 'cron', command: 'node cron.js' });
+
+    const config = runCompose(composition([api]));
+    const apps = config.apps[0]?.pm2?.apps;
+
+    expect(apps?.[1]?.env).toEqual({
+      DATABASE_URL: 'custom://override',
+      SHIPNODE_DATABASE_HOST: '127.0.0.1',
+      QUEUE: 'mail',
+    });
+    expect(apps?.[2]?.env).toEqual({
+      DATABASE_URL: 'postgres://postgres:secret@127.0.0.1:5432/postgres',
+      SHIPNODE_DATABASE_HOST: '127.0.0.1',
+    });
+  });
+
+  it('compiles worker maxMemory and placement onto its pm2 app', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const jobs = worker('jobs')
+      .on(production)
+      .start('node worker.js')
+      .maxMemory('256M')
+      .placement('primary');
+
+    const config = runCompose(composition([jobs]));
+
+    expect(config.apps[0]?.pm2?.apps[0]).toMatchObject({
+      name: 'jobs',
+      command: 'node worker.js',
+      maxMemory: '256M',
+      placement: 'primary',
+    });
+    expect(config.apps[0]?.healthCheck.enabled).toBe(false);
   });
 });
