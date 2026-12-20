@@ -1,6 +1,6 @@
 # ShipNode examples
 
-Small projects that deploy with `shipnode.config.ts` and the composition API. They deploy to the server at `SHIPNODE_HOST` (an IP), and each app gets an `sslip.io` hostname built from it. No example sets a port: shipnode picks a free one and passes it as `PORT`.
+Small projects that deploy with a short `shipnode.config.ts`: one `server()`, then the apps. They deploy to the server at `SHIPNODE_HOST` (an IP), and each app gets an `sslip.io` hostname built from it. No example sets a port: shipnode picks a free one and passes it as `PORT`.
 
 | Example | What it shows | URL |
 |---|---|---|
@@ -27,4 +27,4 @@ The server user is `deploy`; `shipnode setup` creates it the first time.
 
 - `pnpm-workspace.yaml` in nestjs-api and react-router-app allows the build scripts that pnpm 10+ blocks by default (`@nestjs/core`, `esbuild`). Without it, `pnpm install` fails with `ERR_PNPM_IGNORED_BUILDS`, on your machine and on the server.
 - The nextjs-app and nestjs-api tsconfigs leave `shipnode.config.ts` out. Otherwise Next.js type-checks it during `next build` and fails, and `nest build` moves its output to `dist/src/`.
-- The monorepo builds each app with `pnpm --filter "<package>..." run build` and installs once at the workspace root. Set `DB_PASSWORD` first: there is no fallback, so `validate` stops until it is set. The site's build gets `API_URL` from `.connect(api)`.
+- The monorepo builds each app with `pnpm --filter "<package>..." run build` and installs once at the workspace root. There is no database password to set: the server generates one on the first deploy. The site's build gets `API_URL` from `.connect(api)`.

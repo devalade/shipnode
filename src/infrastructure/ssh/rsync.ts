@@ -1,6 +1,7 @@
 import { execa } from 'execa';
 import type { SshConfig } from '../../shared/types.js';
 import type { FileTransport, SyncRequest, SyncResult } from '../../domain/remote/transport.js';
+import { hostForRsync } from '../../domain/validation/ip.js';
 
 /**
  * The `rsync -e` remote shell for a server. It carries the configured
@@ -49,7 +50,7 @@ export class RsyncTransport implements FileTransport {
     if (request.filesFrom !== undefined) args.push('--files-from', request.filesFrom);
 
     args.push(...request.sources);
-    args.push(`${this.ssh.user}@${this.ssh.host}:${request.destination}`);
+    args.push(`${this.ssh.user}@${hostForRsync(this.ssh.host)}:${request.destination}`);
     return args;
   }
 }

@@ -67,7 +67,7 @@ export default defineConfig([
 });
 ```
 
-With one server everything runs on it, so `.on()` is not needed. A backend without `.port()` gets a free port. `remotePath` defaults to `/var/www/<name in package.json>`. The server can be an IP address or a hostname such as `ssh.example.com` that points straight at it.
+With one server everything runs on it, so `.on()` is not needed. A backend without `.port()` gets a free port. `remotePath` defaults to `/var/www/<name in package.json>`. The server can be an IPv4 or IPv6 address, or a hostname such as `ssh.example.com` that points straight at it.
 
 Every method returns a new resource, so keep the result: `const api = backend('api').port(3000)`. Calling `api.port(3000)` on its own line changes nothing.
 
@@ -344,7 +344,7 @@ const api = backend('api').connect(search); // gets SEARCH_HOST and SEARCH_PORT
 | `.maxMemory(limit)` | backend, worker | — | Restart above this, e.g. `'512M'` |
 | `.healthCheck(path, opts?)` | backend | any response below 500 passes | Require 2xx/3xx from a path; `opts` are `timeout`, `retries`, `startupDelay` |
 | `.healthCheck(false)` | backend | — | Skip the health check |
-| `.zeroDowntime(on?)` | backend | automatic with a domain | Force blue-green on, or `false` to recreate processes |
+| `.zeroDowntime(on?)` | backend | automatic with a domain | Force blue-green on, `false` to recreate processes, or a number to choose the alternate port |
 | `.blueGreenRetention('warm' \| 'rollback' \| 'none')` | backend | `'warm'` | What happens to the old colour after the switch |
 | `.process({ name, command, … })` | backend | — | Extra process shipped with the backend |
 | `.prebuilt(paths?)` | backend | — | Upload a local build instead of building on the server |
@@ -609,7 +609,7 @@ const api = backend('api')
 
 Backends with a domain and a PM2 web port use blue-green releases automatically. Shipnode starts the new web process on the idle port, checks it, and reloads Caddy only after it is healthy. Apps without a domain and worker-only apps keep the PM2 recreate path. Use `.zeroDowntime(false)` to opt out explicitly.
 
-By default (`warm`) the old colour is stopped a few seconds after Caddy switches traffic, so only one copy of the web app is in memory. Its release stays on disk, and `shipnode rollback` starts it again, waits for its health check, then flips traffic — seconds, not a redeploy. This is the model Kamal uses. On an eligible Caddy backend, `.zeroDowntime()` forces the mode. For the idle colour, Shipnode uses a less commonly occupied port offset by 10,000 (`3000 → 13000`); near the top of the TCP range it subtracts 10,000 instead.
+By default (`warm`) the old colour is stopped a few seconds after Caddy switches traffic, so only one copy of the web app is in memory. Its release stays on disk, and `shipnode rollback` starts it again, waits for its health check, then flips traffic — seconds, not a redeploy. This is the model Kamal uses. On an eligible Caddy backend, `.zeroDowntime()` forces the mode and `.zeroDowntime(3100)` also chooses the alternate port. By default, Shipnode uses a less commonly occupied port offset by 10,000 (`3000 → 13000`); near the top of the TCP range it subtracts 10,000 instead.
 
 To trade memory for an instant rollback, keep the old colour running:
 

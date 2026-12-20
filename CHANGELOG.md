@@ -11,6 +11,8 @@ All notable changes to `@devalade/shipnode` will be documented here.
 
 ### Added
 - A one-server config is now a few lines: `defineConfig([server('1.2.3.4'), backend('shop').domain('api.example.com').connect(postgres())])`. `server()` takes an IP address or hostname directly, `postgres()` and `redis()` need no name, `.on()` and `.port()` are optional, and `shipnode init` writes this form.
+- `server()` accepts an IPv6 address. Reaching a database on another server still needs IPv4 addresses, and the config says so.
+- `backend.zeroDowntime(3100)` chooses the blue-green alternate port.
 - A frontend connected to a backend also receives each URL as `VITE_…`, `NEXT_PUBLIC_…` and `PUBLIC_…`.
 - Resources cover everything the builder did: `.envFile()`, `.sharedDirs()`, `.sharedFiles()`, `.keepReleases()`, `.beforeFleet()`, `.afterFleet()`, `.plainHttp()`, `.caddy()`, `.blueGreenRetention()`, `.maxMemory()`, `.healthCheck(path, options)` and `.healthCheck(false)`, extra processes with `backend.process()`, and `worker.placement()`.
 - `accessory(name)` runs any Docker image as a service. A connected app gets `<NAME>_HOST` and `<NAME>_PORT`.

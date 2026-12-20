@@ -1413,3 +1413,96 @@ describe('compiling deployment settings and processes', () => {
     expect(config.apps[0]?.healthCheck.enabled).toBe(false);
   });
 });
+
+describe('IPv6 servers and alternate blue-green port', () => {
+  it('uses an IPv6 server name as its SSH host', () => {
+    const ipv6 = server('2001:db8::1');
+    const api = backend('api').on(ipv6).port(3000);
+
+    const config = runCompose(composition([api]));
+
+    expect(config.servers['2001:db8::1']?.host).toBe('2001:db8::1');
+  });
+
+  it('keeps an IPv4 cross-server backend URL unchanged', () => {
+    const first = server('10.0.0.1');
+    const second = server('10.0.0.2');
+    const other = backend('other').on(second).port(3000);
+    const api = backend('api').on(first).port(3000).connect(other);
+
+    const config = runCompose(composition([api]));
+    const env = config.apps.find((app) => app.name === 'api')?.pm2?.apps[0]?.env;
+
+    expect(env).toMatchObject({ OTHER_URL: 'http://10.0.0.2:3000' });
+  });
+
+  it('brackets an IPv6 backend URL in a cross-server connection', () => {
+    const ipv6 = server('2001:db8::1');
+    const other = backend('other').on(ipv6).port(3000);
+    const api = backend('api').on(server('203.0.113.1')).port(3000).connect(other);
+
+    const config = runCompose(composition([api]));
+    const env = config.apps.find((app) => app.name === 'api')?.pm2?.apps[0]?.env;
+
+    expect(env).toMatchObject({ OTHER_URL: 'http://[2001:db8::1]:3000' });
+  });
+
+  it('reports cross-server accessory access that involves an IPv6 address', async () => {
+    const ipv6 = server('2001:db8::1');
+    const db = postgres('db').on(ipv6).password('secret');
+    const api = backend('api').on(server('203.0.113.1')).port(3000).connect(db);
+
+    const issues = await compileIssues(composition([api, db]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'accessory:db',
+        message: 'cross-server access needs an IPv4 address',
+        hint: 'give the servers an IPv4 .privateAddress()',
+      },
+    ]);
+  });
+
+  it('allows cross-server accessory access when the IPv6 server has an IPv4 private address', () => {
+    const ipv6 = server('2001:db8::1').privateAddress('10.0.0.5');
+    const db = postgres('db').on(ipv6).password('secret');
+    const api = backend('api').on(server('203.0.113.1')).port(3000).connect(db);
+
+    const config = runCompose(composition([api, db]));
+
+    expect(config.accessories?.db.port).toBe('10.0.0.5:5432:5432');
+    expect(config.apps[0]?.pm2?.apps[0]?.env).toMatchObject({
+      DB_URL: 'postgres://postgres:secret@10.0.0.5:5432/postgres',
+      DATABASE_URL: 'postgres://postgres:secret@10.0.0.5:5432/postgres',
+    });
+  });
+
+  it('compiles .zeroDowntime(number) to zeroDowntime with altPort', () => {
+    const box = server('production').ssh('203.0.113.10');
+    const api = backend('api')
+      .on(box)
+      .port(3000)
+      .domain('api.example.com')
+      .zeroDowntime(3100);
+
+    const config = runCompose(composition([api]));
+
+    expect(config.apps[0]?.zeroDowntime).toBe(true);
+    expect(config.apps[0]?.altPort).toBe(3100);
+  });
+
+  it('clears altPort when zeroDowntime is turned off afterwards', () => {
+    const box = server('production').ssh('203.0.113.10');
+    const api = backend('api')
+      .on(box)
+      .port(3000)
+      .domain('api.example.com')
+      .zeroDowntime(3100)
+      .zeroDowntime(false);
+
+    const config = runCompose(composition([api]));
+
+    expect(config.apps[0]?.zeroDowntime).toBe(false);
+    expect(config.apps[0]?.altPort).toBeUndefined();
+  });
+});

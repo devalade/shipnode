@@ -1,8 +1,24 @@
+import { isIP } from 'node:net';
+
 const IPV4_REGEX = /^([0-9]{1,3}\.){3}[0-9]{1,3}$/;
 const HOSTNAME_LABEL_REGEX = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
 
+export function isIPv6(input: string): boolean {
+  return isIP(input) === 6;
+}
+
+export function hostForUrl(host: string): string {
+  return isIPv6(host) ? `[${host}]` : host;
+}
+
+export function hostForRsync(host: string): string {
+  return isIPv6(host) ? `[${host}]` : host;
+}
+
 export function isValidIpOrHostname(input: string): boolean {
   if (!input) return false;
+
+  if (isIPv6(input)) return true;
 
   if (IPV4_REGEX.test(input)) {
     const octets = input.split('.').map(Number);

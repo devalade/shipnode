@@ -190,6 +190,7 @@ export interface AppDefinition {
   readonly port?: number;
   readonly healthCheck?: HealthCheckDefinition;
   readonly zeroDowntime?: boolean;
+  readonly altPort?: number;
   readonly blueGreenRetention?: BlueGreenRetention;
   readonly maxMemory?: string;
   readonly processes?: readonly ProcessOptions[];
@@ -343,8 +344,11 @@ export class BackendResource extends AppBase<BackendResource> {
     return this.withDefinition({ ...this.definition, processes });
   }
 
-  zeroDowntime(on = true): BackendResource {
-    return this.withDefinition({ ...this.definition, zeroDowntime: on });
+  zeroDowntime(on: boolean | number = true): BackendResource {
+    if (typeof on === 'number') {
+      return this.withDefinition({ ...this.definition, zeroDowntime: true, altPort: on });
+    }
+    return this.withDefinition({ ...this.definition, zeroDowntime: on, altPort: undefined });
   }
 
   start(cmd: string): BackendResource {

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OrangeNotInstalled, UnsupportedBinding } from './errors.js';
 import { Local } from './services.js';
+import { hostForRsync } from '../../validation/ip.js';
 
 /**
  * Bindings OpenOrange does not implement. `IMAGES` and `VECTORIZE` throw at
@@ -83,6 +84,6 @@ export const uploadRelease = (input: UploadInput) =>
       '-az', '--delete',
       '-e', input.remoteShell,
       `${input.release}/`,
-      `${input.user}@${input.host}:${input.workDir}/`,
+      `${input.user}@${hostForRsync(input.host)}:${input.workDir}/`,
     ], { cwd: input.release });
   });

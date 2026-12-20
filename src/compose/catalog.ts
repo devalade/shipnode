@@ -155,8 +155,8 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
       },
       {
         name: 'zeroDowntime',
-        signature: 'zeroDowntime(on?: boolean): BackendResource',
-        summary: 'Enable or disable zero-downtime blue-green deploys.',
+        signature: 'zeroDowntime(on?: boolean | number): BackendResource',
+        summary: 'Enable or disable zero-downtime blue-green deploys; a number turns it on with that alternate port.',
       },
       {
         name: 'blueGreenRetention',

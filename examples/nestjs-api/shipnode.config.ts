@@ -2,9 +2,9 @@ import { backend, defineConfig, server } from '@devalade/shipnode';
 
 // SHIPNODE_HOST is the example server's IP; sslip.io turns it into hostnames.
 const host = process.env.SHIPNODE_HOST ?? '95.217.10.236';
-const box = server('examples').ssh(host);
 
+// remotePath is set because every example shares one server folder.
 export default defineConfig(
-  [backend('nest').on(box).domain(`nest.${host}.sslip.io`).healthCheck('/health')],
+  [server(host), backend('nest').domain(`nest.${host}.sslip.io`).healthCheck('/health')],
   { remotePath: '/var/www/examples', nodeVersion: '22', pkgManager: 'pnpm' },
 );

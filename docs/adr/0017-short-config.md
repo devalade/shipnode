@@ -15,7 +15,7 @@ export default defineConfig([
 ]);
 ```
 
-- **`server(address)`.** When `.ssh()` is not called and the name is an IP address or contains a dot, the name is the SSH host (user `deploy`). A plain name such as `server('production')` without `.ssh()` is still the "has no address" error.
+- **`server(address)`.** When `.ssh()` is not called and the name is an IP address or contains a dot, the name is the SSH host (user `deploy`). A plain name such as `server('production')` without `.ssh()` is still the "has no address" error. IPv6 addresses are accepted as server addresses; rsync targets and URLs bracket them. Reaching a database on another server still needs IPv4 addresses (the deploy-time firewall rules are IPv4 only), and that is reported as a config error with a hint to set `.privateAddress()`.
 - **`postgres()` and `redis()`** default their names to `database` and `cache`.
 - **`remotePath`** defaults to `/var/www/<project name>`, where the project name is the `name` in the `package.json` next to the config (scope removed, unsafe characters replaced), and to `/var/www/app` when there is none. It is tied to the project, not to the app list, so adding a second app never moves the first.
 - **Frontend variables.** Every URL a frontend receives from `.connect()` is also set with the prefixes build tools require: `VITE_`, `NEXT_PUBLIC_` and `PUBLIC_`. `.env()` still wins.

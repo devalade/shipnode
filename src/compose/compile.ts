@@ -18,6 +18,7 @@ import type {
   SshConfig,
 } from '../shared/types.js';
 import { LOCAL_ACCESSORY_HOST } from '../domain/networking.js';
+import { hostForUrl, isIPv6 } from '../domain/validation/ip.js';
 import { CompositionInvalid, describeCompositionIssues, type CompositionIssue } from './errors.js';
 import { analyzeGraph, type ResourceInput } from './graph.js';
 import {
@@ -154,7 +155,7 @@ function accessoryServerName(
 }
 
 function isSshAddress(name: string): boolean {
-  return isIP(name) !== 0 || name.includes('.');
+  return isIPv6(name) || isIP(name) === 4 || name.includes('.');
 }
 
 /** The SSH host a server resolves to, falling back to an address-looking name. */
@@ -167,6 +168,17 @@ function effectiveSshHost(server: ServerResource | undefined): string | undefine
     return ssh.host;
   }
   return isSshAddress(server.name) ? server.name : undefined;
+}
+
+function effectiveAddress(server: ServerResource | undefined): string | undefined {
+  if (server === undefined) {
+    return undefined;
+  }
+  const ssh = server.definition.ssh;
+  if (ssh.privateAddress !== undefined) {
+    return ssh.privateAddress;
+  }
+  return effectiveSshHost(server);
 }
 
 function connectHost(
@@ -319,17 +331,17 @@ function connectEnv(
         let value: string;
         if (resolved.database !== undefined) {
           const name = resolved.database;
-          value = `postgres://${name}:${postgresRolePassword(resolved.password, name, resolved.unresolved)}@${host}:5432/${name}`;
+          value = `postgres://${name}:${postgresRolePassword(resolved.password, name, resolved.unresolved)}@${hostForUrl(host)}:5432/${name}`;
         } else if (resolved.databasePerApp) {
           const role = pgNameFor(app.name);
-          value = `postgres://${role}:${postgresRolePassword(resolved.password, role, resolved.unresolved)}@${host}:5432/${role}`;
+          value = `postgres://${role}:${postgresRolePassword(resolved.password, role, resolved.unresolved)}@${hostForUrl(host)}:5432/${role}`;
         } else {
-          value = `postgres://postgres:${encodeURIComponent(resolved.password)}@${host}:5432/postgres`;
+          value = `postgres://postgres:${encodeURIComponent(resolved.password)}@${hostForUrl(host)}:5432/postgres`;
         }
         injected[`${envPrefix(target.name)}_URL`] = value;
         postgresUrls.push(value);
       } else if (target.definition.service === 'redis') {
-        const value = `redis://${host}:6379`;
+        const value = `redis://${hostForUrl(host)}:6379`;
         injected[`${envPrefix(target.name)}_URL`] = value;
         redisUrls.push(value);
       } else if (target.definition.service === 'custom' && target.definition.port !== undefined) {
@@ -348,7 +360,7 @@ function connectEnv(
     } else if (port !== undefined) {
       const host = connectHost(appServerNames(target, servers), appServers, serversByName);
       if (host !== undefined) {
-        value = `http://${host}:${port}`;
+        value = `http://${hostForUrl(host)}:${port}`;
       }
     }
     if (value !== undefined) {
@@ -590,6 +602,9 @@ function compileApp(
       if (def.zeroDowntime !== undefined) {
         input.zeroDowntime = def.zeroDowntime;
       }
+      if (def.altPort !== undefined) {
+        input.altPort = def.altPort;
+      }
       if (def.blueGreenRetention !== undefined) {
         input.blueGreenRetention = def.blueGreenRetention;
       }
@@ -654,7 +669,7 @@ function bindAddressFor(
   }
   const privateAddress = on === undefined ? undefined : servers[on]?.privateAddress;
   if (privateAddress !== undefined && privateAddress.length > 0) {
-    return privateAddress.includes(':') ? `[${privateAddress}]` : privateAddress;
+    return hostForUrl(privateAddress);
   }
   return '0.0.0.0';
 }
@@ -908,7 +923,7 @@ export function compileComposition(
     const ports = allocatePorts(appResources, serverResources, issues);
     const apps: AppInput[] = [];
     const appIds: string[] = [];
-    const crossServerAccessories = new Set<string>();
+    const crossServerConsumers = new Map<string, Set<string>>();
     for (const resource of graph.resources) {
       if (resource.kind !== 'app') {
         continue;
@@ -926,7 +941,14 @@ export function compileComposition(
             appServers.length > 0 &&
             appServers.every((server) => server === targetServer);
           if (!localOnly && targetServer !== undefined && appServers !== undefined) {
-            crossServerAccessories.add(target.name);
+            const existing = crossServerConsumers.get(target.name);
+            const consumers = existing === undefined ? new Set<string>() : existing;
+            for (const consumer of appServers) {
+              if (consumer !== targetServer) {
+                consumers.add(consumer);
+              }
+            }
+            crossServerConsumers.set(target.name, consumers);
           }
         }
       }
@@ -971,11 +993,30 @@ export function compileComposition(
           occupied.set(key, resource);
         }
       }
+      const consumers = crossServerConsumers.get(resource.name);
       const bindAddress = bindAddressFor(
         on,
         servers,
-        crossServerAccessories.has(resource.name),
+        consumers !== undefined,
       );
+      if (consumers !== undefined) {
+        const accessoryServer = on === undefined ? undefined : serversByName.get(on);
+        const accessoryAddress = effectiveAddress(accessoryServer);
+        let needsIpv4 = accessoryAddress !== undefined && isIPv6(accessoryAddress);
+        for (const consumer of consumers) {
+          const consumerAddress = effectiveAddress(serversByName.get(consumer));
+          if (consumerAddress !== undefined && isIPv6(consumerAddress)) {
+            needsIpv4 = true;
+          }
+        }
+        if (needsIpv4) {
+          issues.push({
+            resource: resource.id,
+            message: 'cross-server access needs an IPv4 address',
+            hint: 'give the servers an IPv4 .privateAddress()',
+          });
+        }
+      }
       accessories[resource.name] = compileAccessory(
         resource,
         on,

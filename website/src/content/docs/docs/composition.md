@@ -16,7 +16,7 @@ export default defineConfig([
 ]);
 ```
 
-- `server(address)`: the address is the SSH host. Use a hostname such as `ssh.example.com` when it points straight at the server.
+- `server(address)`: the address is the SSH host. It can be an IPv4 or IPv6 address, or a hostname such as `ssh.example.com` that points straight at the server.
 - With one server, `.on()` is not needed. Everything runs on it.
 - `postgres()` and `redis()` default their names to `database` and `cache`.
 - `remotePath` defaults to `/var/www/<project name>`, the `name` in `package.json`.
@@ -299,7 +299,7 @@ Give each app's `package.json` a `name`. Without one, ShipNode builds the whole 
 | `.runtime('watt', { main })` | `.watt({ main })`; `.orange({...})` stays `.orange({...})` |
 | `.noHealthCheck()` | `.healthCheck(false)` |
 | `.noZeroDowntime()` | `.zeroDowntime(false)` |
-| `.zeroDowntime(altPort)` | `.zeroDowntime()` |
+| `.zeroDowntime(altPort)` | `.zeroDowntime(altPort)` |
 | `.appRoot(dir)` | `.source(dir)` |
 | `.apps([a, b])` | `defineConfig([a, b], options)` |
 | `.servers({ hosts: [...] })` + `.on('1.2.3.4', '1.2.3.5')` | `server('web-a').ssh('1.2.3.4')` ... and `.on(fleet('web').add(a, b))` |

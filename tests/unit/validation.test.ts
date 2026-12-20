@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isValidIpOrHostname, isValidPort, isValidDomain, isValidPm2Name } from '../../src/domain/validation/ip.js';
+import { isValidIpOrHostname, isValidPort, isValidDomain, isValidPm2Name, isIPv6, hostForUrl, hostForRsync } from '../../src/domain/validation/ip.js';
 
 describe('isValidIpOrHostname', () => {
   it('accepts valid IPv4 addresses', () => {
@@ -31,6 +31,30 @@ describe('isValidIpOrHostname', () => {
 
   it('rejects empty input', () => {
     expect(isValidIpOrHostname('')).toBe(false);
+  });
+
+  it('accepts IPv6 addresses and rejects malformed or bracketed forms', () => {
+    expect(isValidIpOrHostname('2001:db8::1')).toBe(true);
+    expect(isValidIpOrHostname('::1')).toBe(true);
+    expect(isValidIpOrHostname('2001:db8::zz')).toBe(false);
+    expect(isValidIpOrHostname('[::1]')).toBe(false);
+    expect(isValidIpOrHostname('1:2')).toBe(false);
+  });
+});
+
+describe('isIPv6 and host formatting', () => {
+  it('detects IPv6 addresses only', () => {
+    expect(isIPv6('2001:db8::1')).toBe(true);
+    expect(isIPv6('::1')).toBe(true);
+    expect(isIPv6('10.0.0.1')).toBe(false);
+    expect(isIPv6('example.com')).toBe(false);
+  });
+
+  it('brackets IPv6 hosts for URLs and rsync and leaves others unchanged', () => {
+    expect(hostForUrl('2001:db8::1')).toBe('[2001:db8::1]');
+    expect(hostForUrl('10.0.0.1')).toBe('10.0.0.1');
+    expect(hostForRsync('2001:db8::1')).toBe('[2001:db8::1]');
+    expect(hostForRsync('10.0.0.1')).toBe('10.0.0.1');
   });
 });
 

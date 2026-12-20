@@ -242,4 +242,19 @@ describe('RsyncTransport arg equivalence', () => {
     expect(args).toContain('--itemize-changes');
     expect(args).not.toContain('--progress');
   });
+
+  it('brackets an IPv6 host in the rsync target and keeps IPv4 unchanged', async () => {
+    const ipv6 = new RsyncTransport({ host: '2001:db8::1', user: 'deploy', port: 22 });
+    await ipv6.sync({ sources: ['/local/project/'], destination: '/var/www/app/' });
+
+    const ipv6Args = mockedExeca.mock.calls[0]?.[1] ?? [];
+    expect(ipv6Args[ipv6Args.length - 1]).toBe('deploy@[2001:db8::1]:/var/www/app/');
+
+    vi.clearAllMocks();
+    const ipv4 = new RsyncTransport(SSH);
+    await ipv4.sync({ sources: ['/local/project/'], destination: '/var/www/app/' });
+
+    const ipv4Args = mockedExeca.mock.calls[0]?.[1] ?? [];
+    expect(ipv4Args[ipv4Args.length - 1]).toBe('deploy@1.2.3.4:/var/www/app/');
+  });
 });

@@ -261,6 +261,23 @@ describe('app placement and edges', () => {
     expect(api.definition.zeroDowntime).toBe(true);
     expect(sync.definition.zeroDowntime).toBe(false);
   });
+
+  it('supports zeroDowntime with an alternate port immutably', () => {
+    const base = backend('api');
+    const withAlt = base.zeroDowntime(3100);
+    const disabled = withAlt.zeroDowntime(false);
+    const plain = withAlt.zeroDowntime(true);
+
+    expect(withAlt).not.toBe(base);
+    expect(withAlt.definition.zeroDowntime).toBe(true);
+    expect(withAlt.definition.altPort).toBe(3100);
+    expect(base.definition.altPort).toBeUndefined();
+    expect(disabled.definition.zeroDowntime).toBe(false);
+    expect(disabled.definition.altPort).toBeUndefined();
+    expect(plain.definition.zeroDowntime).toBe(true);
+    expect(plain.definition.altPort).toBeUndefined();
+    expect(withAlt.definition.altPort).toBe(3100);
+  });
 });
 
 describe('accessory builders', () => {
