@@ -46,9 +46,9 @@ describe('init — generated config', () => {
     expect(source).not.toContain('healthCheck');
   });
 
-  it('writes a backend with a domain, a database and Redis', async () => {
+  it('writes a backend with a domain, a generated-password database and Redis', async () => {
     const previousPassword = process.env.DB_PASSWORD;
-    process.env.DB_PASSWORD = 'secret';
+    delete process.env.DB_PASSWORD;
     try {
       const source = generateConfig({
         app: 'backend', appName: 'shop', sshHost: '1.2.3.4', backendPort: 3000,
@@ -56,13 +56,15 @@ describe('init — generated config', () => {
       });
       const config = await load(source, 'full.config.ts');
 
+      expect(source).not.toContain('DB_PASSWORD');
+      expect(source).toContain("const database = postgres('database').on(production);");
       expect(config.apps[0].domain).toBe('api.example.com');
       expect(config.accessories).toBeDefined();
       expect(Object.keys(config.accessories ?? {}).sort()).toEqual(['cache', 'database']);
       expect(config.apps[0].dependsOn).toEqual(['database', 'cache']);
       const databaseUrl = config.apps[0].pm2?.apps[0].env?.DATABASE_URL ?? '';
-      expect(databaseUrl).toContain('@127.0.0.1:5432/shop');
-      expect(databaseUrl.startsWith('postgres://shop:')).toBe(true);
+      expect(databaseUrl.startsWith('postgres://database:')).toBe(true);
+      expect(databaseUrl.endsWith('@127.0.0.1:5432/database')).toBe(true);
       expect(config.apps[0].pm2?.apps[0].env?.REDIS_URL).toBe('redis://127.0.0.1:6379');
     } finally {
       if (previousPassword === undefined) {

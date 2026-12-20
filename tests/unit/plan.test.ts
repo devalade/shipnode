@@ -380,7 +380,7 @@ import { composition } from '${compilePath}';
 import { backend, postgres, server } from '${resourcesPath}';
 
 const production = server('production').ssh('203.0.113.10');
-const db = postgres('database').on(production);
+const db = postgres('database').on(production).password(undefined);
 const api = backend('api').on(production).port(3000).connect(db);
 
 export default composition([api, db, production]);

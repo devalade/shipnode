@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AccessoryService, buildAccessoryRunCommand } from '../../src/services/accessory.service.js';
 import { FakeRemoteExecutor } from '../testing/fake-executor.js';
+import { UNRESOLVED_SECRET } from '../../src/shared/secrets.js';
 import type { ShipnodeConfig } from '../../src/shared/types.js';
 
 describe('buildAccessoryRunCommand', () => {
@@ -170,6 +171,28 @@ describe('buildAccessoryRunCommand', () => {
     const commands = executor.getHistory().map((entry) => entry.command);
     expect(commands.at(-1)).toBe('iptables -I DOCKER-USER 1');
     expect(commands.findIndex((cmd) => cmd.includes('docker run'))).toBeLessThan(commands.length - 1);
+  });
+
+  it('refuses to start an accessory with an unresolved generated secret', async () => {
+    const executor = new FakeRemoteExecutor();
+    const config: ShipnodeConfig = {
+      ssh: { host: '1.2.3.4', user: 'deploy', port: 22 },
+      servers: { default: { host: '1.2.3.4', user: 'deploy', port: 22 } },
+      remotePath: '/var/www/app',
+      nodeVersion: 'lts',
+      apps: [],
+      accessories: {
+        database: {
+          image: 'postgres:17',
+          env: { POSTGRES_PASSWORD: UNRESOLVED_SECRET },
+        },
+      },
+    };
+
+    await expect(new AccessoryService(executor, config).ensureAll()).rejects.toThrow(
+      "Accessory 'database' has an unresolved generated secret. Run shipnode deploy.",
+    );
+    expect(executor.getHistory()).toHaveLength(0);
   });
 
   it('returns a Result error when a health check is not configured', async () => {

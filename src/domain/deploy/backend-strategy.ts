@@ -11,6 +11,7 @@ import { resolveFilteredBuildCommand } from '../framework/monorepo.js';
 import { expandTarget } from '../servers.js';
 import { RSYNC_DEFAULT_EXCLUDES, resolveNodeVersion } from '../../shared/constants.js';
 import { DeployError } from '../../shared/errors.js';
+import { containsUnresolvedSecret } from '../../shared/secrets.js';
 import type { DeploymentStrategy, StrategyContext } from './strategy.js';
 import { runWithDotenv, uploadEnvironmentFile } from './dotenv.js';
 import { envSymlinkCommand } from './env-links.js';
@@ -549,6 +550,9 @@ export class BackendStrategy implements DeploymentStrategy {
   }
 
   private async writeEcosystem(ctx: StrategyContext, writePath: string, content: string): Promise<void> {
+    if (containsUnresolvedSecret(content)) {
+      throw new DeployError('A generated secret was not resolved before writing the process file. Run shipnode deploy.');
+    }
     const escaped = content.replace(/'/g, "'\"'\"'");
     await ctx.executor.execOrThrow(
       `(umask 077 && echo '${escaped}' > "${writePath}" && chmod 600 "${writePath}")`,

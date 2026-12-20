@@ -2,6 +2,7 @@ import { Result, type Result as ResultType } from 'better-result';
 import type { AccessoryConfig, RegistryConfig, ShipnodeConfig } from '../shared/types.js';
 import type { RemoteExecutor } from '../domain/remote/executor.js';
 import { MissingAccessoryHealthCheckError, type AccessoryCommandError } from '../shared/result-errors.js';
+import { containsUnresolvedSecret } from '../shared/secrets.js';
 
 function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\"'\"'")}'`;
@@ -103,6 +104,12 @@ export class AccessoryService {
 
   async ensureAll(): Promise<void> {
     for (const [name, accessory] of Object.entries(this.config.accessories ?? {})) {
+      const hasUnresolvedSecret = Object.values(accessory.env ?? {}).some((value) =>
+        containsUnresolvedSecret(value),
+      );
+      if (hasUnresolvedSecret) {
+        throw new Error(`Accessory '${name}' has an unresolved generated secret. Run shipnode deploy.`);
+      }
       await this.executor.execOrThrow(buildAccessoryRunCommand(name, accessory, this.config.registry));
       if (accessory.healthCheck) {
         await this.executor.execOrThrow(

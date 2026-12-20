@@ -1,5 +1,6 @@
 import chalk from 'chalk';
 import { loadConfig } from '../../config/loader.js';
+import { loadResolvedConfig } from '../../services/generated-secrets.js';
 import { DeployService } from '../../services/deploy.service.js';
 import { LoggingExecutor } from '../../infrastructure/ssh/logging-executor.js';
 import { runRemoteCommandForTargets } from '../runner.js';
@@ -40,7 +41,9 @@ export async function cmdDeploy(cwd: string, options: { dryRun?: boolean; skipBu
   let config: ShipnodeConfig;
   let targetConfig: ShipnodeConfig;
   try {
-    config = await loadConfig(cwd, options.config);
+    config = options.dryRun
+      ? await loadConfig(cwd, options.config)
+      : await loadResolvedConfig(cwd, options.config);
     if (options.app) {
       const selected = configForAppResult(config, options.app);
       if (selected.isErr()) {
@@ -149,7 +152,7 @@ export async function cmdDeploy(cwd: string, options: { dryRun?: boolean; skipBu
 
       ui.note(lines.join('\n'), 'Done');
     },
-    { configPath: options.config, serverName: options.on, appName: options.app },
+    { configPath: options.config, serverName: options.on, appName: options.app, secrets: 'resolve' },
   );
 
   for (const fleetApp of fleetApps) {

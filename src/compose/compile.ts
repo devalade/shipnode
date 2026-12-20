@@ -2,7 +2,7 @@ import { Cause, Effect, Exit } from 'effect';
 import { ZodError, type ZodIssue } from 'zod';
 import { assembleConfig, type AppInput, type AssembleInput } from '../config/assembly.js';
 import { ConfigError } from '../shared/errors.js';
-import type { SecretsMode } from '../shared/secrets.js';
+import { UNRESOLVED_SECRET, type SecretsMode } from '../shared/secrets.js';
 import type {
   AccessoryConfig,
   BackupConfig,
@@ -29,6 +29,7 @@ import {
   isResource,
   type AccessoryResource,
   type AppResource,
+  type PostgresAccessoryDefinition,
   type ServerResource,
 } from './resources.js';
 
@@ -218,12 +219,54 @@ function frontendBuildEnv(app: AppResource, issues: CompositionIssue[]): Record<
   return injected;
 }
 
+interface ResolvedPostgresAccessory {
+  readonly password: string;
+  readonly unresolved: boolean;
+  readonly database: string | undefined;
+  readonly databasePerApp: boolean;
+}
+
+function generatedDefaultDatabase(accessoryName: string): string {
+  const candidate = pgNameFor(accessoryName);
+  return isValidPgName(candidate) ? candidate : 'app';
+}
+
+function resolvePostgresAccessory(
+  name: string,
+  def: PostgresAccessoryDefinition,
+  passwords: Readonly<Record<string, string>> | undefined,
+): ResolvedPostgresAccessory {
+  if (def.passwordDeclared === true) {
+    return {
+      password: def.password ?? '',
+      unresolved: false,
+      database: def.database,
+      databasePerApp: def.databasePerApp === true,
+    };
+  }
+  const supplied = passwords?.[name];
+  const password = supplied !== undefined && supplied.length > 0 ? supplied : UNRESOLVED_SECRET;
+  const unresolved = password === UNRESOLVED_SECRET;
+  const perApp = def.databasePerApp === true;
+  return {
+    password,
+    unresolved,
+    database: def.database ?? (perApp ? undefined : generatedDefaultDatabase(name)),
+    databasePerApp: perApp,
+  };
+}
+
+function postgresRolePassword(password: string, role: string, unresolved: boolean): string {
+  return unresolved ? password : rolePassword(password, role);
+}
+
 function connectEnv(
   app: AppResource,
   servers: ReadonlyArray<ServerResource>,
   serversByName: ReadonlyMap<string, ServerResource>,
   issues: CompositionIssue[],
   ports: ReadonlyMap<string, number>,
+  passwords: Readonly<Record<string, string>> | undefined,
 ): Record<string, string> {
   const injected: Record<string, string> = {};
   if (app.definition.appKind === 'frontend') {
@@ -248,16 +291,16 @@ function connectEnv(
         continue;
       }
       if (target.definition.service === 'postgres') {
-        const password = target.definition.password ?? '';
+        const resolved = resolvePostgresAccessory(target.name, target.definition, passwords);
         let value: string;
-        if (target.definition.database !== undefined) {
-          const name = target.definition.database;
-          value = `postgres://${name}:${rolePassword(password, name)}@${host}:5432/${name}`;
-        } else if (target.definition.databasePerApp === true) {
+        if (resolved.database !== undefined) {
+          const name = resolved.database;
+          value = `postgres://${name}:${postgresRolePassword(resolved.password, name, resolved.unresolved)}@${host}:5432/${name}`;
+        } else if (resolved.databasePerApp) {
           const role = pgNameFor(app.name);
-          value = `postgres://${role}:${rolePassword(password, role)}@${host}:5432/${role}`;
+          value = `postgres://${role}:${postgresRolePassword(resolved.password, role, resolved.unresolved)}@${host}:5432/${role}`;
         } else {
-          value = `postgres://postgres:${encodeURIComponent(password)}@${host}:5432/postgres`;
+          value = `postgres://postgres:${encodeURIComponent(resolved.password)}@${host}:5432/postgres`;
         }
         injected[`${envPrefix(target.name)}_URL`] = value;
         postgresUrls.push(value);
@@ -621,19 +664,21 @@ function compileAccessory(
   bindAddress: string,
   secrets: SecretsMode,
   apps: ReadonlyArray<AppResource>,
+  passwords: Readonly<Record<string, string>> | undefined,
 ): AccessoryConfig {
   const def = accessory.definition;
   switch (def.service) {
     case 'postgres': {
-      const password = def.password;
-      if (secrets === 'required' && (password === undefined || password.length === 0)) {
+      const passwordDeclared = def.passwordDeclared === true;
+      const resolved = resolvePostgresAccessory(accessory.name, def, passwords);
+      if (passwordDeclared && secrets === 'required' && resolved.password.length === 0) {
         issues.push({
           resource: accessory.id,
           message: 'needs a password',
           hint: 'call .password(process.env.DB_PASSWORD)',
         });
       }
-      if (def.database !== undefined && !isValidPgName(def.database)) {
+      if (resolved.database !== undefined && !isValidPgName(resolved.database)) {
         issues.push({
           resource: accessory.id,
           message: 'database name must be lowercase letters, digits and underscores',
@@ -655,17 +700,17 @@ function compileAccessory(
         image: `postgres:${def.version}`,
         port: `${bindAddress}:5432:5432`,
         directories: [`shipnode-${accessory.name}-data:${dataDir}`],
-        env: { POSTGRES_PASSWORD: password ?? '' },
+        env: { POSTGRES_PASSWORD: resolved.password },
         healthCheck: { command: 'pg_isready -U postgres' },
       };
-      if (password !== undefined && password.length > 0) {
-        const roles = def.database !== undefined
-          ? [def.database]
-          : def.databasePerApp === true
+      if (!resolved.unresolved && resolved.password.length > 0) {
+        const roles = resolved.database !== undefined
+          ? [resolved.database]
+          : resolved.databasePerApp
             ? [...new Set(connectedAppNames(accessory.name, apps).map((name) => pgNameFor(name)))].sort()
             : [];
         config.init = {
-          command: postgresInitCommand(`shipnode-${accessory.name}`, password, roles),
+          command: postgresInitCommand(`shipnode-${accessory.name}`, resolved.password, roles),
         };
       }
       if (on !== undefined) {
@@ -781,6 +826,7 @@ function assembleEffect(
 
 export interface CompileCompositionOptions {
   readonly secrets?: SecretsMode;
+  readonly passwords?: Readonly<Record<string, string>>;
 }
 
 export function compileComposition(
@@ -788,6 +834,7 @@ export function compileComposition(
   options: CompileCompositionOptions = {},
 ): Effect.Effect<ShipnodeConfig, CompositionInvalid> {
   const secrets = options.secrets ?? 'required';
+  const passwords = options.passwords;
   return Effect.gen(function* () {
     const { graph, issues: graphIssues } = analyzeGraph(compositionValue.resources);
     const issues: CompositionIssue[] = [...graphIssues];
@@ -862,6 +909,7 @@ export function compileComposition(
         serversByName,
         issues,
         ports,
+        passwords,
       );
       apps.push(compileApp(resource, on, dependsOn, injectedEnv, ports.get(resource.id)));
       appIds.push(resource.id);
@@ -908,6 +956,7 @@ export function compileComposition(
         bindAddress,
         secrets,
         appResources,
+        passwords,
       );
       if (resource.definition.service === 'postgres' && resource.definition.backup !== undefined) {
         if (backedUp !== undefined) {
@@ -917,11 +966,12 @@ export function compileComposition(
             hint: 'remove .backup() from one of them',
           });
         } else {
+          const resolved = resolvePostgresAccessory(resource.name, resource.definition, passwords);
           backedUp = {
             backup: resource.definition.backup,
             on,
-            password: resource.definition.password,
-            database: resource.definition.database,
+            password: resolved.password,
+            database: resolved.database,
           };
         }
       }

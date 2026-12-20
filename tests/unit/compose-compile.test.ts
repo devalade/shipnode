@@ -23,6 +23,7 @@ import {
   worker,
 } from '../../src/compose/resources.js';
 import { ConfigError } from '../../src/shared/errors.js';
+import { UNRESOLVED_SECRET } from '../../src/shared/secrets.js';
 import { rolePassword } from '../../src/compose/postgres-init.js';
 
 async function compileIssues(value: Composition): Promise<ReadonlyArray<CompositionIssue>> {
@@ -399,9 +400,9 @@ describe('compiling accessories', () => {
     expect(config.apps[0]?.dependsOn).toEqual(['cache']);
   });
 
-  it('reports a missing postgres password', async () => {
+  it('reports a missing postgres password when .password(undefined) was declared', async () => {
     const production = server('production').ssh('203.0.113.10');
-    const db = postgres('database').on(production);
+    const db = postgres('database').on(production).password(undefined);
 
     const issues = await compileIssues(composition([db]));
 
@@ -414,9 +415,9 @@ describe('compiling accessories', () => {
     ]);
   });
 
-  it('allows a missing postgres password when secrets are optional', () => {
+  it('allows a declared missing postgres password when secrets are optional', () => {
     const box = server('box').ssh('203.0.113.10');
-    const db = postgres('db').on(box);
+    const db = postgres('db').on(box).password(undefined);
     const api = backend('api').on(box).port(3000).connect(db);
     const value = composition([api, db]);
 
@@ -424,6 +425,68 @@ describe('compiling accessories', () => {
     const config = runCompose(value, { secrets: 'optional' });
     expect(config.accessories?.db).toBeDefined();
     expect(config.accessories?.db.env).toEqual({ POSTGRES_PASSWORD: '' });
+  });
+
+  it('uses a supplied generated password and gives apps a non-superuser role by default', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const db = postgres('database').on(production);
+    const api = backend('api').on(production).port(3000).connect(db);
+
+    const config = runCompose(composition([api, db]), { passwords: { database: 'abc' } });
+
+    expect(config.apps[0]?.pm2?.apps[0]?.env?.DATABASE_URL).toBe(
+      `postgres://database:${rolePassword('abc', 'database')}@127.0.0.1:5432/database`,
+    );
+    expect(config.accessories?.database.env).toEqual({ POSTGRES_PASSWORD: 'abc' });
+    expect(config.accessories?.database.init).toBeDefined();
+  });
+
+  it('compiles an unresolved generated password with the marker and no init in required mode', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const db = postgres('database').on(production);
+    const api = backend('api').on(production).port(3000).connect(db);
+
+    const config = runCompose(composition([api, db]));
+
+    expect(config.apps[0]?.pm2?.apps[0]?.env?.DATABASE_URL).toBe(
+      `postgres://database:${UNRESOLVED_SECRET}@127.0.0.1:5432/database`,
+    );
+    expect(config.accessories?.database.env).toEqual({ POSTGRES_PASSWORD: UNRESOLVED_SECRET });
+    expect(config.accessories?.database.init).toBeUndefined();
+  });
+
+  it('gives a generated postgres accessory named postgres the app role and database', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const db = postgres('postgres').on(production);
+    const api = backend('api').on(production).port(3000).connect(db);
+
+    const config = runCompose(composition([api, db]), { passwords: { postgres: 'abc' } });
+
+    expect(config.apps[0]?.pm2?.apps[0]?.env?.DATABASE_URL).toBe(
+      `postgres://app:${rolePassword('abc', 'app')}@127.0.0.1:5432/app`,
+    );
+    expect(config.accessories?.postgres.init).toBeDefined();
+  });
+
+  it('keeps databasePerApp() in generated password mode', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const db = postgres('database').on(production).databasePerApp();
+    const api = backend('api').on(production).port(3000).connect(db);
+    const jobs = worker('jobs').on(production).connect(db);
+
+    const config = runCompose(composition([api, jobs, db]), { passwords: { database: 'abc' } });
+
+    expect(config.apps.find((app) => app.name === 'api')?.pm2?.apps[0]?.env?.DATABASE_URL).toBe(
+      `postgres://api:${rolePassword('abc', 'api')}@127.0.0.1:5432/api`,
+    );
+    expect(config.apps.find((app) => app.name === 'jobs')?.pm2?.apps[0]?.env?.DATABASE_URL).toBe(
+      `postgres://jobs:${rolePassword('abc', 'jobs')}@127.0.0.1:5432/jobs`,
+    );
+
+    const unresolved = runCompose(composition([api, jobs, db]));
+    expect(unresolved.apps.find((app) => app.name === 'api')?.pm2?.apps[0]?.env?.DATABASE_URL).toBe(
+      `postgres://api:${UNRESOLVED_SECRET}@127.0.0.1:5432/api`,
+    );
   });
 
   it('binds a cross-server postgres to the accessory server private address', () => {
@@ -810,7 +873,7 @@ describe('compile checks and schema mapping', () => {
   it('throws a ConfigError listing all issues', () => {
     const broken = server('broken');
     const second = server('second').ssh('203.0.113.11');
-    const db = postgres('database').on(broken);
+    const db = postgres('database').on(broken).password(undefined);
     const orphan = backend('orphan');
 
     const value = composition([broken, second, db, orphan, backend('api').on(broken)]);
@@ -837,7 +900,7 @@ describe('compile checks and schema mapping', () => {
   it('reports graph and compile issues together in one failure', async () => {
     const a = server('a').ssh('10.0.0.1');
     const b = server('b');
-    const db = postgres('database').on(a);
+    const db = postgres('database').on(a).password(undefined);
     const x = backend('x').on(a).connect(db);
     const y = backend('y').connect(x);
     const x2 = backend('x').on(a).port(4000);

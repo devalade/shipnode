@@ -79,7 +79,7 @@ import { backend, defineConfig, frontend, postgres, redis, server, worker } from
 
 const production = server('production').ssh('1.2.3.4');
 
-const db = postgres('database').on(production).password(process.env.DB_PASSWORD);
+const db = postgres('database').on(production);
 const cache = redis('cache').on(production);
 
 const api = backend('api')
@@ -238,7 +238,7 @@ const a = server('web-a').ssh('1.2.3.4');
 const b = server('web-b').ssh('1.2.3.5');
 const dbServer = server('db').ssh('1.2.3.6');
 
-const db = postgres('database').on(dbServer).password(process.env.DB_PASSWORD);
+const db = postgres('database').on(dbServer);
 
 const api = backend('api')
   .on(fleet('web').add(a, b))
@@ -370,8 +370,8 @@ const api = backend('api').on(production).connect(search); // gets SEARCH_HOST a
 |---|---|---|
 | `.on(server)` | all | Where it runs |
 | `.version(v)` | postgres, redis | Image tag |
-| `.password(value)` | postgres | Required to deploy. Change it and the next deploy rotates it |
-| `.database(name)` | postgres | Give connected apps a non-superuser role and database of this name |
+| `.password(value)` | postgres | Optional. Without it the server generates and keeps the password. With it, change the value and the next deploy rotates it |
+| `.database(name)` | postgres | Name of the role and database apps get (default: the resource name) |
 | `.databasePerApp()` | postgres | Give each connected app its own role and database |
 | `.backup(opts)` | postgres | S3 / R2 backups (snapshot or incremental restic) |
 | `.image(ref)`, `.port(n)`, `.env(record)`, `.volumes(mounts)`, `.command(cmd)`, `.healthCheck(cmd)` | accessory | Docker settings |
@@ -486,7 +486,6 @@ Two strategies are supported:
 ```ts
 const db = postgres('database')
   .on(production)
-  .password(process.env.DB_PASSWORD)
   .backup({
     s3Bucket: 'my-backups',
     s3Prefix: 'myapp/',
@@ -504,7 +503,6 @@ Cloudflare R2 pairs well with restic — S3-compatible API, zero egress fees, so
 ```ts
 const db = postgres('database')
   .on(production)
-  .password(process.env.DB_PASSWORD)
   .backup({
     strategy: 'restic',
     s3Bucket: 'my-backups',

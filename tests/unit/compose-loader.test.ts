@@ -26,7 +26,7 @@ const passwordlessCompositionConfig = `
 import { defineConfig, server, postgres, backend } from '${srcIndex}';
 
 const box = server('production').ssh('203.0.113.10');
-const db = postgres('database').on(box);
+const db = postgres('database').on(box).password(undefined);
 const api = backend('api')
   .source('apps/api')
   .on(box)

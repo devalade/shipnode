@@ -31,8 +31,7 @@ import { server, postgres, backend, frontend, worker, defineConfig } from '@deva
 const production = server('production').ssh('203.0.113.10');
 
 const db = postgres('database')
-  .on(production)
-  .password(process.env.DB_PASSWORD);
+  .on(production);
 
 const api = backend('api')
   .source('apps/api')
@@ -165,7 +164,6 @@ export default defineConfig([api], {
 ```ts
 const db = postgres('database')
   .on(production)
-  .password(process.env.DB_PASSWORD)
   .backup({
     s3Bucket: 'my-backups',
     s3Endpoint: 'https://<account-id>.r2.cloudflarestorage.com',
@@ -193,7 +191,7 @@ If you do set ports, ShipNode checks them before it connects to anything. Two ap
 `.connect()` tells ShipNode what an app needs. ShipNode starts those things first and gives the app their addresses as environment variables.
 
 ```ts
-const db = postgres('database').on(production).password(process.env.DB_PASSWORD);
+const db = postgres('database').on(production);
 const cache = redis('cache').on(production);
 
 const api = backend('api').on(production).domain('api.example.com').connect(db, cache);
@@ -204,7 +202,7 @@ With this config:
 
 | App | Gets |
 |---|---|
-| `api` | `DATABASE_URL=postgres://postgres:…@127.0.0.1:5432/postgres` and `REDIS_URL=redis://127.0.0.1:6379` |
+| `api` | `DATABASE_URL=postgres://database:…@127.0.0.1:5432/database` and `REDIS_URL=redis://127.0.0.1:6379` |
 | `web` (at build time) | `API_URL=https://api.example.com` |
 
 So in your code you only read `process.env.DATABASE_URL`, `process.env.REDIS_URL` or `process.env.API_URL`.
@@ -216,27 +214,26 @@ More rules:
 - A frontend runs in the browser, so it only gets backends that have a domain. To rename a variable for your framework, set it yourself: `.env({ VITE_API_URL: 'https://api.example.com' })`. Your own `.env()` values always win.
 - A frontend cannot connect to a database. ShipNode reports it as an error.
 
-Database passwords end up in a file on the server that only the deploy user can read.
-
 ## Database passwords and roles
 
-- **Only deploys need the password.** `logs`, `status`, `graph`, `monitor` and other read-only commands work without `DB_PASSWORD`. `validate`, `plan`, `deploy` and `setup` still require it.
+You do not set a database password. `postgres('database')` is complete:
+
+- **The server makes the password.** The first deploy creates a random one on the database's server and keeps it in `/etc/shipnode/secrets/database`, readable by root only. Every later deploy, from any laptop or CI runner, reads it over SSH. Nothing to invent, store or share.
+- **Apps are not superuser.** Connected apps log in as a normal role named after the resource (`database` here), which owns a database of the same name and cannot touch anything else.
+- **Nothing else needs it.** `validate`, `plan`, `logs`, `status` and every command except `deploy` and `backup setup` run without reading the password.
 - **`shipnode config show` hides secrets.** Add `--reveal` to print them.
-- **Changing the password is safe.** Change the value you pass to `.password()` and deploy. ShipNode updates the password inside Postgres on every deploy, so the database and the app's `DATABASE_URL` never drift apart.
-- **Give apps their own role.** By default a connected app logs in as the `postgres` superuser. Add `.database()` and it gets a normal role instead:
 
-```ts
-const db = postgres('database')
-  .on(production)
-  .password(process.env.DB_PASSWORD)
-  .database('shop');
-```
+To read the password yourself, run `sudo cat /etc/shipnode/secrets/database` on the server.
 
-`api` now gets `DATABASE_URL=postgres://shop:…@127.0.0.1:5432/shop`. The role `shop` owns the database `shop` and cannot touch anything else. Its password is derived from yours, so there is nothing extra to store.
+Options when you need them:
 
-Use `.databasePerApp()` when several apps share one Postgres but must not see each other's data. Each connected app gets a role and a database named after it.
+| Call | What it does |
+|---|---|
+| `.database('shop')` | Name the role and database `shop` instead of the resource name |
+| `.databasePerApp()` | Give each connected app its own role and database, named after the app |
+| `.password(process.env.DB_PASSWORD)` | Use your own password. Apps then log in as the `postgres` superuser unless you also call `.database()`. Change the value and the next deploy rotates it |
 
-Adding `.database()` to a Postgres that already holds data in the default `postgres` database does not move that data. Dump and restore it into the new database first.
+Switching an existing database from `.password()` to the short form changes the role and database apps use. Data in the old `postgres` database is not moved; dump and restore it first.
 
 ## Sharing a database across servers
 
@@ -246,7 +243,7 @@ An app on one server can use a database on another:
 const dbServer = server('db').ssh('203.0.113.5');
 const webServer = server('web').ssh('203.0.113.6');
 
-const db = postgres('database').on(dbServer).password(process.env.DB_PASSWORD);
+const db = postgres('database').on(dbServer);
 const api = backend('api').on(webServer).connect(db);
 ```
 
@@ -266,7 +263,7 @@ Run `shipnode graph` to see every resource, where it runs, what it depends on, a
 ```text
 server:b: has no address. Call .ssh("203.0.113.10").
 app:y: does not say where it runs. Call .on(server) or .on(fleet).
-accessory:database: needs a password. Call .password(process.env.DB_PASSWORD).
+accessory:database: needs a password. Call .
 ```
 
 ## Monorepos
@@ -304,6 +301,6 @@ Give each app's `package.json` a `name`. Without one, ShipNode builds the whole 
 | `.appRoot(dir)` | `.source(dir)` |
 | `.apps([a, b])` | `defineConfig([a, b], options)` |
 | `.servers({ hosts: [...] })` + `.on('1.2.3.4', '1.2.3.5')` | `server('web-a').ssh('1.2.3.4')` ... and `.on(fleet('web').add(a, b))` |
-| `.accessories({ postgres: {...} })` + `.dependsOn(['postgres'])` | `postgres('database').on(server).password(process.env.DB_PASSWORD)` and `.connect(db)`; `redis('cache')`; any other image: `accessory('name').image('...').port(n)` |
+| `.accessories({ postgres: {...} })` + `.dependsOn(['postgres'])` | `postgres('database').on(server)` and `.connect(db)`; `redis('cache')`; any other image: `accessory('name').image('...').port(n)` |
 | `.database({...})` + `.backup({...})` | `postgres('database')...backup({...})` |
 | `.build()` | Removed; the file ends with `export default defineConfig([...], { ... });` |

@@ -16,7 +16,6 @@ const production = server('production').ssh('203.0.113.10');
 
 const db = postgres('database')
   .on(production)
-  .password(process.env.DB_PASSWORD)
   .backup({
     s3Bucket: 'my-backups',
     s3Endpoint: 'https://<account>.r2.cloudflarestorage.com',

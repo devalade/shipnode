@@ -454,6 +454,7 @@ export interface AccessoryDefinitionBase {
 export interface PostgresAccessoryDefinition extends AccessoryDefinitionBase {
   readonly service: 'postgres';
   readonly password?: string;
+  readonly passwordDeclared?: boolean;
   readonly backup?: BackupConfig;
   readonly database?: string;
   readonly databasePerApp?: boolean;
@@ -515,7 +516,7 @@ export class PostgresResource extends AccessoryBase<PostgresResource, PostgresAc
   }
 
   password(password: string | undefined): PostgresResource {
-    return this.withDefinition({ ...this.definition, password });
+    return this.withDefinition({ ...this.definition, password, passwordDeclared: true });
   }
 
   backup(options: BackupConfig): PostgresResource {

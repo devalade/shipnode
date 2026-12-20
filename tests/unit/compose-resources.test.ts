@@ -280,16 +280,20 @@ describe('accessory builders', () => {
 
   it('sets postgres placement and password immutably', () => {
     const production = server('production');
-    const db = postgres('database')
+    const generated = postgres('database');
+    const db = generated
       .on(production)
       .version('16')
       .password('secret');
     const cleared = db.password(undefined);
 
+    expect(generated.definition.passwordDeclared).toBeUndefined();
     expect(db.definition.on).toBe(production);
     expect(db.definition.version).toBe('16');
     expect(db.definition.password).toBe('secret');
+    expect(db.definition.passwordDeclared).toBe(true);
     expect(cleared.definition.password).toBeUndefined();
+    expect(cleared.definition.passwordDeclared).toBe(true);
     expect(cleared.definition.on).toBe(production);
     expect(db.definition.password).toBe('secret');
   });

@@ -369,7 +369,7 @@ export async function cmdBackupSetup(
         ui.info(`Retention:  daily=${backup.keepDaily ?? 7} weekly=${backup.keepWeekly ?? 4} monthly=${backup.keepMonthly ?? 6}`);
       }
     },
-    { configPath: options.config },
+    { configPath: options.config, secrets: 'resolve' },
   );
 }
 

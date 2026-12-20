@@ -14,6 +14,7 @@ All notable changes to `@devalade/shipnode` will be documented here.
 - `defineConfig` options accept `installCommand`, `registry` and `aliases`.
 
 ### Security
+- `postgres('database')` needs no password. The server generates one on the first deploy and keeps it in `/etc/shipnode/secrets`; deploys read it over SSH. Connected apps get a non-superuser role and database named after the resource. `shipnode init` writes this short form.
 - `shipnode config show` masks passwords, tokens and keys. `--reveal` prints them.
 - `postgres().database(name)` and `.databasePerApp()` give connected apps a non-superuser role and their own database. `shipnode init` writes `.database()` for new projects.
 

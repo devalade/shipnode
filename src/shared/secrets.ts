@@ -1,6 +1,13 @@
 export type SecretsMode = 'required' | 'optional';
 
+export const UNRESOLVED_SECRET = '__SHIPNODE_UNRESOLVED_SECRET__';
+
+export function containsUnresolvedSecret(text: string): boolean {
+  return text.includes(UNRESOLVED_SECRET);
+}
+
 const MASK = '********';
+const GENERATED_MASK = '(generated on the server)';
 
 function looksLikeSecretKey(key: string): boolean {
   const upper = key.toUpperCase();
@@ -14,6 +21,9 @@ function looksLikeSecretKey(key: string): boolean {
 }
 
 export function maskSecret(key: string, value: string): string {
+  if (containsUnresolvedSecret(value)) {
+    return GENERATED_MASK;
+  }
   if (looksLikeSecretKey(key)) {
     return MASK;
   }

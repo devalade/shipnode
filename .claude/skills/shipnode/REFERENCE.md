@@ -158,7 +158,9 @@ Configs are written with `defineConfig([...resources], options)`. Every method r
 |---|---|---|
 | `.on(server)` | all | Where it runs |
 | `.version(v)` | postgres, redis | Image tag |
-| `.password(value)` | postgres | Required |
+| `.password(value)` | postgres | Optional. Without it the server generates and keeps the password. With it, change the value and the next deploy rotates it |
+| `.database(name)` | postgres | Name of the role and database apps get (default: the resource name) |
+| `.databasePerApp()` | postgres | Give each connected app its own role and database |
 | `.backup(opts)` | postgres | S3 / R2 backups (snapshot or incremental restic) |
 | `.image(ref)`, `.port(n)`, `.env(record)`, `.volumes(mounts)`, `.command(cmd)`, `.healthCheck(cmd)` | accessory | Docker settings |
 

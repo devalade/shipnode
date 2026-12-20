@@ -2,6 +2,7 @@ import type { ShipnodeConfig, SshConfig } from '../shared/types.js';
 import { SshConnection } from '../infrastructure/ssh/connection.js';
 import type { RemoteExecutor } from '../domain/remote/executor.js';
 import { loadConfig } from '../config/loader.js';
+import { loadResolvedConfig } from '../services/generated-secrets.js';
 import { ui } from './ui.js';
 import { configForServer, configForAppResult, getServerTargets } from '../domain/servers.js';
 import type { SecretsMode } from '../shared/secrets.js';
@@ -23,14 +24,23 @@ export interface RemoteCommand {
  * command, and guarantees cleanup. If the command throws, the error
  * is presented and the process exits with code 1.
  */
+async function loadRunnerConfig(
+  cwd: string,
+  configPath: string | undefined,
+  secrets: SecretsMode | 'resolve' | undefined,
+): Promise<ShipnodeConfig> {
+  if (secrets === 'resolve') {
+    return loadResolvedConfig(cwd, configPath);
+  }
+  return loadConfig(cwd, configPath, { secrets: secrets ?? 'required' });
+}
+
 export async function runRemoteCommand(
   cwd: string,
   command: RemoteCommand,
-  options: { configPath?: string; secrets?: SecretsMode } = {},
+  options: { configPath?: string; secrets?: SecretsMode | 'resolve' } = {},
 ): Promise<void> {
-  const config = await loadConfig(cwd, options.configPath, {
-    secrets: options.secrets ?? 'required',
-  });
+  const config = await loadRunnerConfig(cwd, options.configPath, options.secrets);
   const ssh = new SshConnection();
 
   try {
@@ -65,14 +75,12 @@ export async function runRemoteCommandForTargets(
     includeEmpty?: boolean;
     appName?: string;
     serverName?: string;
-    secrets?: SecretsMode;
+    secrets?: SecretsMode | 'resolve';
     /** Who to log in as when the server refuses the configured user. See `connectWithFallback`. */
     sshFallback?: (ssh: SshConfig) => SshConfig | undefined;
   } = {},
 ): Promise<void> {
-  const workspace = await loadConfig(cwd, options.configPath, {
-    secrets: options.secrets ?? 'required',
-  });
+  const workspace = await loadRunnerConfig(cwd, options.configPath, options.secrets);
 
   let config = workspace;
   if (options.appName) {
@@ -191,11 +199,9 @@ export async function runRemoteCommandForConfig(
 export async function runLocalCommand(
   cwd: string,
   command: (config: ShipnodeConfig) => Promise<void>,
-  options: { configPath?: string; secrets?: SecretsMode } = {},
+  options: { configPath?: string; secrets?: SecretsMode | 'resolve' } = {},
 ): Promise<void> {
-  const config = await loadConfig(cwd, options.configPath, {
-    secrets: options.secrets ?? 'required',
-  });
+  const config = await loadRunnerConfig(cwd, options.configPath, options.secrets);
 
   try {
     await command(config);

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { maskSecret } from '../../src/shared/secrets.js';
+import {
+  UNRESOLVED_SECRET,
+  containsUnresolvedSecret,
+  maskSecret,
+} from '../../src/shared/secrets.js';
 
 describe('maskSecret', () => {
   it('masks the password part of a database URL', () => {
@@ -23,5 +27,14 @@ describe('maskSecret', () => {
     expect(
       maskSecret('DATABASE_URL', 'postgres://postgres:p%40ss@127.0.0.1:5432/postgres'),
     ).toBe('postgres://postgres:********@127.0.0.1:5432/postgres');
+  });
+
+  it('marks values with an unresolved generated secret as generated on the server', () => {
+    expect(
+      maskSecret('DATABASE_URL', `postgres://database:${UNRESOLVED_SECRET}@127.0.0.1:5432/database`),
+    ).toBe('(generated on the server)');
+    expect(maskSecret('POSTGRES_PASSWORD', UNRESOLVED_SECRET)).toBe('(generated on the server)');
+    expect(containsUnresolvedSecret(`prefix-${UNRESOLVED_SECRET}-suffix`)).toBe(true);
+    expect(containsUnresolvedSecret('postgres://database:secret@127.0.0.1:5432/database')).toBe(false);
   });
 });

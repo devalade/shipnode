@@ -39,7 +39,7 @@ import { defineConfig, server, postgres, backend } from '${srcIndex}';
 
 const a = server('a').ssh('10.0.0.1');
 const b = server('b');
-const database = postgres('database').on(a);
+const database = postgres('database').on(a).password(undefined);
 const api = backend('api').on(a).port(3000).connect(database);
 
 export default defineConfig([api, database, a, b]);

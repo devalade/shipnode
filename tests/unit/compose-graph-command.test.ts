@@ -75,7 +75,7 @@ describe('inspectComposition', () => {
 
   it('returns issues when the composition is invalid', () => {
     const production = server('production').ssh('203.0.113.10');
-    const db = postgres('database').on(production);
+    const db = postgres('database').on(production).password(undefined);
     const api = backend('api').on(production).port(3000).connect(db);
 
     const view = inspectComposition(composition([api, db, production]));
@@ -94,7 +94,7 @@ describe('inspectComposition', () => {
   it('returns the full list of graph and compile issues', () => {
     const a = server('a').ssh('10.0.0.1');
     const b = server('b');
-    const db = postgres('database').on(a);
+    const db = postgres('database').on(a).password(undefined);
     const x = backend('x').on(a).connect(db);
     const y = backend('y').connect(x);
     const x2 = backend('x').on(a).port(4000);

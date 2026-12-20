@@ -124,8 +124,7 @@ const api = backend('api')
 ### Accessories (Docker sidecars)
 ```ts
 const db = postgres('database')
-  .on(production)
-  .password(process.env.DB_PASSWORD);
+  .on(production);
 
 const search = accessory('search')
   .on(production)
@@ -146,7 +145,6 @@ shipnode secret set POSTGRES_PASSWORD
 ```ts
 const db = postgres('database')
   .on(production)
-  .password(process.env.DB_PASSWORD)
   .backup({
     s3Bucket: 'my-backups',
     s3Endpoint: 'https://<account>.r2.cloudflarestorage.com',
