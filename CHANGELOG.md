@@ -4,6 +4,18 @@ All notable changes to `@devalade/shipnode` will be documented here.
 
 ## [Unreleased]
 
+### Changed
+- Configs are now written with `defineConfig([...resources])`. `shipnode init` and `shipnode up` generate this form, and the README and docs teach only it. A database or Redis chosen during `init` now runs in Docker and is connected to the app with `.connect()`.
+- The 3.x builder (`shipnode.backend()…build()`, `app()`) is deprecated. Existing configs keep working. See the mapping in the [composition docs](https://shipnode.dev/docs/composition/).
+
+### Added
+- Resources cover everything the builder did: `.envFile()`, `.sharedDirs()`, `.sharedFiles()`, `.keepReleases()`, `.beforeFleet()`, `.afterFleet()`, `.plainHttp()`, `.caddy()`, `.blueGreenRetention()`, `.maxMemory()`, `.healthCheck(path, options)` and `.healthCheck(false)`, extra processes with `backend.process()`, and `worker.placement()`.
+- `accessory(name)` runs any Docker image as a service. A connected app gets `<NAME>_HOST` and `<NAME>_PORT`.
+- `defineConfig` options accept `installCommand`, `registry` and `aliases`.
+
+### Fixed
+- `shipnode init` no longer writes an app name containing a dot, which the config then rejected.
+
 ## [3.2.0-rc.2] - 2026-12-16
 
 ### Fixed

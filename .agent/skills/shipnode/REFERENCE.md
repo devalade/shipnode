@@ -95,28 +95,85 @@ Most commands accept `--config <path>` and `--app <name>` (multi-app). `rollback
 
 ---
 
-## Workspace builder (root)
+## Composition resources
+
+Configs are written with `defineConfig([...resources], options)`. Every method returns a new resource, so chain or assign the result: `const api = backend('api').port(3000)`. Builder configs from 3.x still load but are deprecated.
+
+### All options
+
+**Resources**
+
+| Resource | What it is |
+|---|---|
+| `server(name)` | A machine reached over SSH |
+| `fleet(name).add(server, …)` | Several servers running the same app |
+| `backend(name)` | A Node.js web app |
+| `frontend(name)` | A static site, built locally |
+| `worker(name)` | A long-running process with no port |
+| `postgres(name)`, `redis(name)` | A database or cache in Docker |
+| `accessory(name)` | Any other Docker image |
+
+**Server**
 
 | Method | Default | Description |
 |---|---|---|
-| `.ssh({ host, user, port?, identityFile? })` | port 22 | Default SSH connection |
-| `.servers({ name: SshConfig })` | — | Named server targets |
-| `.cloudflareAccess(proxyCommand?)` | — | SSH via Cloudflare Access |
-| `.deployTo(path)` | `/var/www/app` | Workspace remote base path |
-| `.nodeVersion(v)` | `lts` | Node via mise |
-| `.pkgManager(pm, { installCommand? })` | auto | `npm` \| `yarn` \| `pnpm` \| `bun` |
-| `.installCommand(cmd)` | pkg default | Override remote install |
-| `.database(opts)` | — | Postgres/MySQL/SQLite provisioning hints |
-| `.redis(opts)` | — | Redis connection |
-| `.backup(opts)` | — | S3 / restic backup config |
-| `.cloudflare(opts)` | — | Tunnel zone / name / lockdown |
-| `.aliases(map)` | — | Named `shipnode run` shortcuts |
-| `.registry({ server, username, passwordEnv })` | — | Default Docker registry |
-| `.accessories(map)` | — | Docker sidecar definitions |
-| `.app()` | — | Start a per-app sub-builder |
-| `.apps([appBuilders])` | — | Compose multi-app workspace (wins over top-level per-app methods) |
-| `.backend()` / `.frontend()` … | — | Legacy single-app shortcuts → `apps[0]` |
-| `.build()` | — | Assemble + validate → `ShipnodeConfig` |
+| `.ssh(host, user?)` | user `deploy` | SSH address and login user |
+| `.port(n)` | `22` | SSH port |
+| `.identityFile(path)` | your default key | SSH private key |
+| `.privateAddress(address)` | — | Address other servers use to reach this one |
+| `.cloudflareAccess(proxyCommand?)` | — | Connect through Cloudflare Access |
+
+**Apps**
+
+| Method | On | Default | Description |
+|---|---|---|---|
+| `.on(server \| fleet)` | all | the only server | Where it runs |
+| `.source(dir)` | all | repository root | The app's folder in a monorepo |
+| `.connect(...resources)` | all | — | Deploy after these and receive their addresses |
+| `.domain(d)` | all | — | Domain for the Caddy site (HTTPS is automatic) |
+| `.envFile(f)` | all | `.env` | Local .env file to upload (automatically on the first deploy) |
+| `.env(record)` | all | — | Extra variables; a frontend gets them at build time |
+| `.sharedDirs(dirs)` / `.sharedFiles(files)` | all | — | Paths kept across releases |
+| `.keepReleases(n)` | all | `5` | Releases kept on the server |
+| `.preDeploy(fn)` / `.postDeploy(fn)` | all | — | Hooks around the release switch |
+| `.beforeFleet(fn)` / `.afterFleet(fn)` | all | — | Hooks that run once per roll |
+| `.plainHttp()` / `.caddy({ append })` | all | — | Serve HTTP only; add raw Caddy directives |
+| `.port(n)` | backend | a free port | Port the web process listens on |
+| `.start(cmd)` | backend, worker | from `package.json` | Start command |
+| `.instances(n)` | backend, worker | `1` | Process count |
+| `.maxMemory(limit)` | backend, worker | — | Restart above this, e.g. `'512M'` |
+| `.healthCheck(path, opts?)` | backend | any response below 500 passes | Require 2xx/3xx from a path; `opts` are `timeout`, `retries`, `startupDelay` |
+| `.healthCheck(false)` | backend | — | Skip the health check |
+| `.zeroDowntime(on?)` | backend | automatic with a domain | Force blue-green on, or `false` to recreate processes |
+| `.blueGreenRetention('warm' \| 'rollback' \| 'none')` | backend | `'warm'` | What happens to the old colour after the switch |
+| `.process({ name, command, … })` | backend | — | Extra process shipped with the backend |
+| `.prebuilt(paths?)` | backend | — | Upload a local build instead of building on the server |
+| `.watt({ main })` / `.orange({ config })` | backend | PM2 | Alternative runtimes |
+| `.placement('primary')` | worker | `'all'` | Run on the first fleet server only |
+| `.buildDir(dir)` | frontend | auto-detected | Build output folder |
+
+**Services**
+
+| Method | On | Description |
+|---|---|---|
+| `.on(server)` | all | Where it runs |
+| `.version(v)` | postgres, redis | Image tag |
+| `.password(value)` | postgres | Required |
+| `.backup(opts)` | postgres | S3 / R2 backups (snapshot or incremental restic) |
+| `.image(ref)`, `.port(n)`, `.env(record)`, `.volumes(mounts)`, `.command(cmd)`, `.healthCheck(cmd)` | accessory | Docker settings |
+
+**Workspace** — the second argument of `defineConfig`
+
+| Option | Default | Description |
+|---|---|---|
+| `remotePath` | `/var/www/app` | Remote deploy path |
+| `nodeVersion` | `lts` | Node version (via mise) |
+| `pkgManager` | auto-detected | `npm` \| `yarn` \| `pnpm` \| `bun` |
+| `installCommand` | from the package manager | Install command run on the server |
+| `environment` | `production` | Name passed to hooks as `env` |
+| `cloudflare` | — | Cloudflare Tunnel config |
+| `registry` | — | Private Docker registry login |
+| `aliases` | — | Short names for `shipnode run` |
 
 ### Backup options
 ```ts
@@ -151,32 +208,6 @@ Most commands accept `--config <path>` and `--app <name>` (multi-app). `rollback
 
 ---
 
-## Per-app builder (`app()` / `shipnode.app()`)
-
-| Method | Default | Description |
-|---|---|---|
-| `.backend()` / `.frontend()` | — | App type (required) |
-| `.name(n)` | inferred | App id → release dir + CLI `--app` |
-| `.on(serverName)` | default ssh | Target from `.servers()` |
-| `.appRoot(dir)` | `.` | Monorepo package path |
-| `.pm2(name, { instances?, maxMemory? })` | — | Primary PM2 process |
-| `.port(n)` | — | Web port (marks the HTTP app; sets `PORT`) |
-| `.worker({ name, command, … })` | — | Extra PM2 process (no port) |
-| `.domain(d)` | — | Caddy + Cloudflare ingress |
-| `.caddy({ append })` | — | Extra Caddy directives |
-| `.buildDir(dir)` | auto | Frontend output dir |
-| `.envFile(f)` | `.env` | Uploaded to `shared/`, symlinked as `.env` |
-| `.keepReleases(n)` | `5` | Releases to retain |
-| `.zeroDowntime(altPort?)` | automatic when eligible | Force blue-green or choose the alternate port; default offset is 10,000 |
-| `.noZeroDowntime()` | — | Opt out of automatic blue-green |
-| `.sharedDirs(dirs)` / `.sharedFiles(files)` | — | Persist across releases |
-| `.healthCheck(path, opts?)` | `/health`, 30s, 3 retries, 3s delay | Post-deploy probe |
-| `.noHealthCheck()` | — | Skip health check |
-| `.preDeploy(fn)` / `.postDeploy(fn)` | — | Deploy hooks |
-| `.dependsOn(['accessory'])` | — | Ensure accessories before deploy |
-
----
-
 ## Deploy lifecycle
 
 ```
@@ -201,8 +232,10 @@ On failure after symlink: revert `current` (if previous exists), record `failed`
 ## Deploy hook API
 
 ```ts
-.preDeploy(async ({ exec, config }) => { ... })
-.postDeploy(async ({ exec, config }) => { ... })
+const api = backend('api')
+  .on(production)
+  .preDeploy(async ({ exec, config }) => { ... })
+  .postDeploy(async ({ exec, config }) => { ... });
 ```
 
 `exec(cmd)` runs on the remote in the new release dir (or `<release>/<appRoot>`). Env file sourced when configured. Throws on non-zero exit.
@@ -212,10 +245,12 @@ On failure after symlink: revert `current` (if previous exists), record `failed`
 ## Run aliases
 
 ```ts
-.aliases({
-  migrate: 'pnpm db:apply',
-  seed: 'pnpm db:seed',
-})
+export default defineConfig([api], {
+  aliases: {
+    migrate: 'pnpm db:apply',
+    seed: 'pnpm db:seed',
+  },
+});
 ```
 
 ```bash

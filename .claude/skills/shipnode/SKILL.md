@@ -7,6 +7,8 @@ description: Deploy Node.js apps to a single VPS with the shipnode CLI v3 (multi
 
 Package: `@devalade/shipnode` (v3 line; alpha tag may be newer than `latest`).
 
+Configs written with the 3.x builder (shipnode.backend()...) still load but are deprecated; write new configs with defineConfig([...resources]).
+
 ## Quick start
 
 ```bash
@@ -16,46 +18,53 @@ shipnode env         # upload .env → shared/
 shipnode deploy      # first deploy
 ```
 
-## Config models
+## Config
 
-**Workspace** (shared): `ssh`, `servers`, `deployTo`, `nodeVersion`, `pkgManager`, `installCommand`, `database`, `redis`, `backup`, `cloudflare`, `aliases`, `registry`, `accessories`.
+A config is a list of **resources** passed to `defineConfig([...resources], options)`. Each resource is a plain value you name, pass around and connect. Every method returns a new resource, so keep the result: `const api = backend('api').port(3000)`.
 
-**Per-app**: `name`, `appType`, `appRoot`, `domain`, `port` / `pm2` / `worker`, `healthCheck`, `envFile`, `keepReleases`, `zeroDowntime`, `sharedDirs`/`sharedFiles`, `hooks`, `dependsOn`, `on` (server target), `caddy`.
+**Workspace options** (second argument of `defineConfig`): `remotePath`, `nodeVersion`, `pkgManager`, `installCommand`, `environment`, `cloudflare`, `registry`, `aliases`.
 
-Single-app 2.x style still works (top-level `.backend()` etc. → synthesized as `apps[0]`). Prefer explicit `.apps([...])` for monorepos.
+**Resources**: `server(name)`, `fleet(name).add(...servers)`, `backend(name)`, `frontend(name)`, `worker(name)`, `postgres(name)`, `redis(name)`, `accessory(name)`.
+
+Resources reached through `.on()` and `.connect()` are included without listing them. `shipnode graph` prints every resource, where it runs and the deploy order; `shipnode config show --app api` narrows to one app.
 
 ### Single app
 
 ```ts
-import { shipnode } from '@devalade/shipnode';
+import { backend, defineConfig, server } from '@devalade/shipnode';
 
-export default shipnode
-  .backend()
-  .ssh({ host: '1.2.3.4', user: 'deploy' })
-  .deployTo('/var/www/myapp')
-  .pm2('myapp', { instances: 2 })
+const production = server('production').ssh('1.2.3.4');
+
+const api = backend('api')
+  .on(production)
   .port(3000)
-  .worker({ name: 'worker', command: 'node dist/worker.js' })
+  .instances(2)
+  .maxMemory('512M')
+  .process({ name: 'worker', command: 'node dist/worker.js' })
   .domain('api.example.com')
-  .healthCheck('/health')
-  .nodeVersion('22')
-  .pkgManager('pnpm')
-  .build();
+  .healthCheck('/health');
+
+export default defineConfig([api], {
+  remotePath: '/var/www/myapp',
+  nodeVersion: '22',
+  pkgManager: 'pnpm',
+});
 ```
 
-Frontend: `.frontend()`, `.buildDir('dist')`, no `.pm2()` / `.port()`.
+Frontend: `frontend('site').on(production).domain('example.com').buildDir('dist')`, no `.process()` / `.port()`.
 
 ### Multi-app workspace
 
 Layout on server: `<remotePath>/<app-name>/releases/<ts>/` + `current` symlink.
 
 ```ts
-import { shipnode, app } from '@devalade/shipnode';
+import { backend, defineConfig, frontend, server } from '@devalade/shipnode';
 
-const api = app()
-  .backend()
-  .name('api')
-  .appRoot('apps/backend')
+const production = server('production').ssh('1.2.3.4');
+
+const api = backend('api')
+  .source('apps/backend')
+  .on(production)
   .domain('api.example.com')
   .port(3333)
   .envFile('apps/backend/.env.production')
@@ -63,21 +72,18 @@ const api = app()
     await exec('pnpm db:apply');
   });
 
-const web = app()
-  .frontend()
-  .name('web')
-  .appRoot('apps/web')
+const web = frontend('web')
+  .source('apps/web')
+  .on(production)
   .domain('example.com')
   .buildDir('dist')
   .envFile('apps/web/.env.production');
 
-export default shipnode
-  .ssh({ host: '1.2.3.4', user: 'deploy' })
-  .deployTo('/var/www/example')
-  .nodeVersion('24')
-  .pkgManager('pnpm')
-  .apps([api, web])
-  .build();
+export default defineConfig([api, web], {
+  remotePath: '/var/www/example',
+  nodeVersion: '24',
+  pkgManager: 'pnpm',
+});
 ```
 
 Target one app: `shipnode deploy --app api`, `shipnode logs --app web`. `rollback` requires `--app`.
@@ -98,7 +104,7 @@ Runtime env stays on the VPS by default: upload it with `shipnode env`, then gen
 ### Releases
 Every deploy uses release dirs + atomic `current` symlink. Failed deploys revert `current` (when a previous release exists) and record `status: 'failed'`.
 
-**Blue-green (automatic):** backends with a domain and web `.port()` boot the idle colour → health (web only) → reload workers → flip Caddy. The green port defaults to an uncommon port offset by 10,000 (`3000 → 13000`), subtracting 10,000 above 55535. Use `.zeroDowntime(altPort?)` to force the mode or choose the alternate port, and `.noZeroDowntime()` to opt out. Rollback is an instant Caddy flip to the previous colour (one step).
+**Blue-green (automatic):** backends with a domain and `.port()` boot the idle colour → health (web only) → reload workers → flip Caddy. The green port defaults to an uncommon port offset by 10,000 (`3000 → 13000`), subtracting 10,000 above 55535. Use `.zeroDowntime()` to force the mode, and `.zeroDowntime(false)` to opt out. Rollback is an instant Caddy flip to the previous colour (one step).
 
 ### Rollback
 ```bash
@@ -108,23 +114,27 @@ shipnode rollback --app api --steps 3
 
 ### Migrations
 ```ts
-.preDeploy(async ({ exec }) => {
-  await exec('pnpm db:apply'); // after remote build, before go-live
-})
+const api = backend('api')
+  .on(production)
+  .preDeploy(async ({ exec }) => {
+    await exec('pnpm db:apply'); // after remote build, before go-live
+  });
 ```
 `prisma generate` belongs in `package.json` `"build"`, not `preDeploy`.
 
 ### Accessories (Docker sidecars)
 ```ts
-.accessories({
-  postgres: {
-    image: 'postgres:16',
-    port: '5432:5432',
-    env: { POSTGRES_PASSWORD: '${POSTGRES_PASSWORD}' },
-    volumes: ['pgdata:/var/lib/postgresql/data'],
-  },
-})
-// per-app: .dependsOn(['postgres'])
+const db = postgres('database')
+  .on(production)
+  .password(process.env.DB_PASSWORD);
+
+const search = accessory('search')
+  .on(production)
+  .image('getmeili/meilisearch:v1.11')
+  .port(7700)
+  .volumes(['shipnode-search-data:/meili_data']);
+
+const api = backend('api').on(production).connect(db, search);
 ```
 ```bash
 shipnode accessory status
@@ -135,14 +145,16 @@ shipnode secret set POSTGRES_PASSWORD
 
 ### Backups
 ```ts
-.database({ type: 'sqlite', name: 'storage/db.sqlite3' }) // or postgres / mysql
-.backup({
-  s3Bucket: 'my-backups',
-  s3Endpoint: 'https://<account>.r2.cloudflarestorage.com',
-  strategy: 'restic',       // or 'snapshot' (default)
-  schedule: 'daily',
-  keepDaily: 7,
-})
+const db = postgres('database')
+  .on(production)
+  .password(process.env.DB_PASSWORD)
+  .backup({
+    s3Bucket: 'my-backups',
+    s3Endpoint: 'https://<account>.r2.cloudflarestorage.com',
+    strategy: 'restic',       // or 'snapshot' (default)
+    schedule: 'daily',
+    keepDaily: 7,
+  });
 ```
 ```bash
 shipnode backup setup
@@ -195,7 +207,7 @@ shipnode config show [--app name]
 shipnode user add alice --key ~/.ssh/alice.pub --sudo
 ```
 
-See [REFERENCE.md](REFERENCE.md) for the full v3 command & builder tables.
+See [REFERENCE.md](REFERENCE.md) for the full v3 command & resource tables.
 Still on 2.x / reading an old config? See [REFERENCE-v2.md](REFERENCE-v2.md).
 
 

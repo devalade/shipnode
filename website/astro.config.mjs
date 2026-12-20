@@ -88,7 +88,7 @@ export default defineConfig({
           collapsed: true,
           items: [
             { label: 'shipnode.config.ts', slug: 'docs/configuration' },
-            { label: 'Composition (preview)', slug: 'docs/composition' },
+            { label: 'Composition', slug: 'docs/composition' },
             { label: 'Multi-environment', slug: 'docs/environments' },
             { label: 'Workers', slug: 'docs/workers' },
           ],
