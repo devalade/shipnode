@@ -1,11 +1,9 @@
 ---
-title: Composition (preview)
+title: Composition
 description: Describe servers, apps and databases as separate values and compose them into a deployment.
 ---
 
-The composition API describes infrastructure as separate values: a server, a database, a backend. You connect them, pass them to `defineConfig`, and ShipNode works out what runs where and in which order. It compiles to the same configuration the [builder](/docs/configuration/) produces, so deploys, rollbacks, fleets and health checks behave exactly as they do today.
-
-It is a preview. The builder stays supported, and features not listed on this page still need it.
+The composition API describes infrastructure as separate values: a server, a database, a backend. You connect them, pass them to `defineConfig`, and ShipNode works out what runs where and in which order. It is the config API: deploys, rollbacks, fleets and health checks are driven by the resources you declare.
 
 ## A single backend
 
@@ -74,7 +72,7 @@ const api = backend('api').on(web).port(3000).domain('api.example.com');
 export default defineConfig([api]);
 ```
 
-A fleet rolls one server at a time with blue-green on each, the same as `.servers()` and `.on([...])` in the builder. See [Load balancer](/docs/load-balancer/).
+A fleet rolls one server at a time with blue-green on each. See [Load balancer](/docs/load-balancer/).
 
 ## Reusable components
 
@@ -103,13 +101,14 @@ Every method returns a new value and leaves the one it was called on unchanged, 
 |---|---|---|
 | `server(name)` | A machine you reach over SSH | `.ssh(host, user?)`, `.privateAddress(address)`, `.port(n)`, `.identityFile(path)`, `.cloudflareAccess(proxyCommand?)` |
 | `fleet(name)` | Servers that run the same apps, rolled one at a time | `.add(...servers)` |
-| `backend(name)` | A Node.js app supervised by PM2, watt or orange | `.source`, `.on`, `.connect`, `.port`, `.domain`, `.healthCheck`, `.zeroDowntime`, `.start`, `.instances`, `.env`, `.prebuilt`, `.watt`, `.orange`, `.preDeploy`, `.postDeploy` |
-| `frontend(name)` | Static files served by Caddy | `.source`, `.on`, `.connect`, `.domain`, `.buildDir`, `.env`, `.preDeploy`, `.postDeploy` |
-| `worker(name)` | A long-running process without a port | `.source`, `.on`, `.connect`, `.start`, `.instances`, `.env`, `.preDeploy`, `.postDeploy` |
+| `backend(name)` | A Node.js app supervised by PM2, watt or orange | `.source`, `.on`, `.connect`, `.port`, `.domain`, `.healthCheck`, `.zeroDowntime`, `.blueGreenRetention`, `.start`, `.instances`, `.maxMemory`, `.process`, `.env`, `.prebuilt`, `.watt`, `.orange`, `.caddy`, `.plainHttp`, `.envFile`, `.sharedDirs`, `.sharedFiles`, `.keepReleases`, `.preDeploy`, `.postDeploy`, `.beforeFleet`, `.afterFleet` |
+| `frontend(name)` | Static files served by Caddy | `.source`, `.on`, `.connect`, `.domain`, `.buildDir`, `.env`, `.caddy`, `.plainHttp`, `.envFile`, `.sharedDirs`, `.sharedFiles`, `.keepReleases`, `.preDeploy`, `.postDeploy`, `.beforeFleet`, `.afterFleet` |
+| `worker(name)` | A long-running process without a port | `.source`, `.on`, `.connect`, `.start`, `.instances`, `.maxMemory`, `.placement`, `.env`, `.envFile`, `.sharedDirs`, `.sharedFiles`, `.keepReleases`, `.preDeploy`, `.postDeploy`, `.beforeFleet`, `.afterFleet` |
 | `postgres(name)` | PostgreSQL in Docker on one server | `.on`, `.version` (default 17), `.password` (required), `.backup` |
 | `redis(name)` | Redis in Docker on one server | `.on`, `.version` (default 7) |
+| `accessory(name)` | Any other Docker image | `.on`, `.version`, `.image`, `.port`, `.env`, `.volumes`, `.command`, `.healthCheck` |
 
-`.source(dir)` is the app's directory inside the repository. `defineConfig` takes workspace-wide settings as a second argument: `remotePath`, `nodeVersion`, `pkgManager` and `cloudflare`.
+`.source(dir)` is the app's directory inside the repository. `defineConfig` takes workspace-wide settings as a second argument: `remotePath`, `nodeVersion`, `pkgManager`, `installCommand`, `environment`, `cloudflare` and `registry`.
 
 ## Runtimes
 
@@ -267,6 +266,24 @@ ShipNode then:
 
 Give each app's `package.json` a `name`. Without one, ShipNode builds the whole repository.
 
-## Not covered yet
+## Coming from the 3.x builder
 
-Use the builder for these for now: custom accessories and extra PM2 processes inside one app.
+3.x builder configs keep working, but the builder is deprecated.
+
+| 3.x builder | Composition |
+| --- | --- |
+| `shipnode.backend()` / `.frontend()` | `backend('name')` / `frontend('name')` |
+| `.ssh({ host, user })` | `server('production').ssh(host)`, then `.on(production)`; `.ssh(host, 'root')` changes the user, and `.port(n)` / `.identityFile(path)` set the rest |
+| `.deployTo(path)`, `.nodeVersion(v)`, `.pkgManager(pm)`, `.installCommand(cmd)`, `.cloudflare(opts)`, `.environment(name)` | Options object, the second argument of `defineConfig`: `{ remotePath, nodeVersion, pkgManager, installCommand, cloudflare, environment }` |
+| `.pm2('name', { instances, maxMemory })` | The name goes in `backend('name')`; use `.instances(n)` and `.maxMemory('512M')` |
+| `.worker({ name, command })` | `backend.process({ name, command })` or a separate `worker('name').start(command)` |
+| `.runtime('watt', { main })` | `.watt({ main })`; `.orange({...})` stays `.orange({...})` |
+| `.noHealthCheck()` | `.healthCheck(false)` |
+| `.noZeroDowntime()` | `.zeroDowntime(false)` |
+| `.zeroDowntime(altPort)` | `.zeroDowntime()` |
+| `.appRoot(dir)` | `.source(dir)` |
+| `.apps([a, b])` | `defineConfig([a, b], options)` |
+| `.servers({ hosts: [...] })` + `.on('1.2.3.4', '1.2.3.5')` | `server('web-a').ssh('1.2.3.4')` ... and `.on(fleet('web').add(a, b))` |
+| `.accessories({ postgres: {...} })` + `.dependsOn(['postgres'])` | `postgres('database').on(server).password(process.env.DB_PASSWORD)` and `.connect(db)`; `redis('cache')`; any other image: `accessory('name').image('...').port(n)` |
+| `.database({...})` + `.backup({...})` | `postgres('database')...backup({...})` |
+| `.build()` | Removed; the file ends with `export default defineConfig([...], { ... });` |

@@ -22,26 +22,27 @@ pnpm add -D open-orange
 Save this as `shipnode.config.ts`. Replace the server IP, domain and Wrangler file with your own values. Make sure the Worker answers `/health` or choose another route.
 
 ```ts
-import { shipnode } from '@devalade/shipnode';
+import { backend, defineConfig, server } from '@devalade/shipnode';
 
-export default shipnode
-  .orange({ config: 'wrangler.jsonc' })
-  .ssh({ host: '203.0.113.10', user: 'deploy' })
-  .deployTo('/var/www/game')
-  .pm2('game')
+const production = server('production').ssh('203.0.113.10');
+
+const game = backend('game')
+  .on(production)
   .port(3010)
   .domain('game.example.com')
   .healthCheck('/health')
-  .build();
+  .orange({ config: 'wrangler.jsonc' });
+
+export default defineConfig([game], { remotePath: '/var/www/game' });
 ```
 
 | Option | Default | Description |
 |---|---|---|
-| `orange.config` | `wrangler.jsonc` | Wrangler config that `orange deploy` packages. |
-| `orange.build` | the app's `build` script, run locally | Local build command run before packaging. |
-| `orange.engineImage` | `rivetdev/engine:3.1.1` | Rivet engine image started on the server. |
+| `config` | `wrangler.jsonc` | Wrangler config that `orange deploy` packages. |
+| `build` | the app's `build` script, run locally | Local build command run before packaging. |
+| `engineImage` | `rivetdev/engine:3.1.1` | Rivet engine image started on the server. |
 
-`plainHttp()` serves `http://<domain>` from Caddy. Use it only when TLS ends in front of the server, such as Cloudflare's Flexible mode, where Caddy's HTTPS redirect would loop.
+`.plainHttp()` on the backend serves `http://<domain>` from Caddy. Use it only when TLS ends in front of the server, such as Cloudflare's Flexible mode, where Caddy's HTTPS redirect would loop.
 
 ## Deploy and verify
 

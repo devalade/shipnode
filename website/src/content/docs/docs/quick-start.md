@@ -64,17 +64,19 @@ npx shipnode init
 What it writes for a typical API:
 
 ```ts
-import { shipnode } from '@devalade/shipnode';
+import { backend, defineConfig, server } from '@devalade/shipnode';
 
-export default shipnode
-  .backend()
-  .ssh({ host: '203.0.113.10', user: 'deploy' })
-  .deployTo('/var/www/api')
-  .pm2('api')
+const production = server('production').ssh('203.0.113.10');
+
+const api = backend('api')
+  .on(production)
   .port(3000)
-  .domain('api.example.com')
-  .pkgManager('pnpm')
-  .build();
+  .domain('api.example.com');
+
+export default defineConfig([api], {
+  remotePath: '/var/www/api',
+  pkgManager: 'pnpm',
+});
 ```
 
 ## 3. Provision the server
@@ -114,7 +116,7 @@ What this does, step by step:
 This separation matters: secrets live in `shared/`, code lives in `releases/<timestamp>/`. Rolling back a release does **not** roll back your secrets, and rotating a secret does **not** require a redeploy.
 
 :::tip
-If you only have one env file called `.env`, you can omit `--file` and shipnode will use whatever the `env` block in `shipnode.config.ts` points at.
+If you only have one env file called `.env`, you can omit `--file` and shipnode will use whatever the `envFile` setting in `shipnode.config.ts` points at.
 :::
 
 ## 5. Deploy

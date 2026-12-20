@@ -385,6 +385,7 @@ const api = backend('api').on(production).connect(search); // gets SEARCH_HOST a
 | `environment` | `production` | Name passed to hooks as `env` |
 | `cloudflare` | — | Cloudflare Tunnel config |
 | `registry` | — | Private Docker registry login |
+| `aliases` | — | Short names for `shipnode run` |
 
 ### Coming from the 3.x builder
 

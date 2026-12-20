@@ -9,7 +9,7 @@ npx shipnode schema --json
 ```
 
 Prints the composition factories (`server`, `fleet`, `backend`, `frontend`,
-`worker`, `postgres`, `redis`) and their builder methods. Without `--json` it
+`worker`, `postgres`, `redis`, `accessory`) and their methods. Without `--json` it
 prints a short human-readable list.
 
 | Option | Purpose |

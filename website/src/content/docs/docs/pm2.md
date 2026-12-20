@@ -10,17 +10,18 @@ ShipNode uses PM2 by default for Node.js backends. Start here if your applicatio
 Save this as `shipnode.config.ts`. Replace the example IP and domain, and use a health route your app actually serves.
 
 ```ts
-import { shipnode } from '@devalade/shipnode';
+import { backend, defineConfig, server } from '@devalade/shipnode';
 
-export default shipnode
-  .backend()
-  .ssh({ host: '203.0.113.10', user: 'deploy' })
-  .deployTo('/var/www/api')
-  .pm2('api', { instances: 2 })
+const production = server('production').ssh('203.0.113.10');
+
+const api = backend('api')
+  .on(production)
   .port(3000)
   .domain('api.example.com')
   .healthCheck('/health')
-  .build();
+  .instances(2);
+
+export default defineConfig([api], { remotePath: '/var/www/api' });
 ```
 
 Follow the [quick start](/docs/quick-start/) to provision the server. Run `shipnode deploy` from your project directory and check the result with `shipnode status`.
@@ -29,7 +30,7 @@ With a domain and a web port, ShipNode starts a new release on the alternate por
 
 ## Run background jobs
 
-Add a [worker](/docs/workers/) before `.build()` for each long-running process. For example, `.worker({ name: 'mailer', command: 'node dist/mailer.js' })` runs a mail queue consumer alongside the API. A worker-only backend can omit the domain and port.
+Add a [process](/docs/workers/) to the backend for each long-running job. For example, `.process({ name: 'mailer', command: 'node dist/mailer.js' })` runs a mail queue consumer alongside the API. For a job with no web server, use `worker()`.
 
 ## Other workloads
 

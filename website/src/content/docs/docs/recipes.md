@@ -8,16 +8,18 @@ A growing set of [`preDeploy` / `postDeploy`](/docs/configuration/#hooks) snippe
 All recipes assume:
 
 ```ts
-import { shipnode } from '@devalade/shipnode';
+import { backend, defineConfig, server } from '@devalade/shipnode';
 
-export default shipnode
-  .backend()
-  .ssh({ host: '203.0.113.10', user: 'root' })
-  .deployTo('/var/www/api')
-  .pm2('api')
+const production = server('production').ssh('203.0.113.10', 'root');
+
+const api = backend('api')
+  .on(production)
   .port(3000)
-  // ...recipe goes here
-  .build();
+  .preDeploy(async (ctx) => {
+    // ...recipe goes here
+  });
+
+export default defineConfig([api], { remotePath: '/var/www/api' });
 ```
 
 ## Run database migrations

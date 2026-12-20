@@ -35,6 +35,8 @@ export interface CompositionOptions {
   readonly environment?: string;
   readonly pkgManager?: PkgManager;
   readonly cloudflare?: CloudflareConfig;
+  /** Short names for `shipnode run`, e.g. `{ migrate: 'pnpm prisma migrate deploy' }`. */
+  readonly aliases?: Readonly<Record<string, string>>;
 }
 
 export interface Composition {
@@ -889,6 +891,9 @@ export function compileComposition(
     }
     if (compositionValue.options.cloudflare !== undefined) {
       input.cloudflare = compositionValue.options.cloudflare;
+    }
+    if (compositionValue.options.aliases !== undefined) {
+      input.aliases = { ...compositionValue.options.aliases };
     }
 
     return yield* assembleEffect(input, appIds);

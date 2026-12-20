@@ -10,7 +10,7 @@ ADR 0012 added the composition API next to the 3.x builder. The README, `shipnod
 
 - `shipnode init` and `shipnode up` generate a composition config.
 - The README, the website docs and the examples show composition only.
-- Composition gains every setting the builder had: `envFile`, `sharedDirs`, `sharedFiles`, `keepReleases`, `blueGreenRetention`, health check options and off, `maxMemory`, `plainHttp`, `caddy`, `beforeFleet`, `afterFleet`, extra processes inside a backend with `placement`, a custom Docker `accessory()`, and `installCommand` and `registry` in the options.
+- Composition gains every setting the builder had: `envFile`, `sharedDirs`, `sharedFiles`, `keepReleases`, `blueGreenRetention`, health check options and off, `maxMemory`, `plainHttp`, `caddy`, `beforeFleet`, `afterFleet`, extra processes inside a backend with `placement`, a custom Docker `accessory()`, and `installCommand`, `registry` and `aliases` in the options.
 - The builder (`shipnode`, `app()`, `ShipnodeBuilder`, `ShipnodeAppBuilder`, `defineConfig(builder)`) is deprecated, not removed. Existing 3.x configs keep loading and deploying unchanged. It leaves the public API in the next major version.
 - New settings land on composition only.
 

@@ -15,19 +15,22 @@ shipnode.staging.config.ts    # staging
 ## Staging config
 
 ```ts
-import { shipnode } from '@devalade/shipnode';
+import { backend, defineConfig, server } from '@devalade/shipnode';
 
-export default shipnode
-  .backend()
-  .ssh({ host: 'staging.example.com', user: 'deploy' })
-  .deployTo('/var/www/api-staging')
-  .environment('staging')
-  .pm2('api-staging', { instances: 1 })
+const staging = server('staging').ssh('staging.example.com');
+
+const api = backend('api-staging')
+  .on(staging)
   .port(3000)
   .domain('staging-api.example.com')
-  .nodeVersion('22')
-  .pkgManager('pnpm')
-  .build();
+  .instances(1);
+
+export default defineConfig([api], {
+  remotePath: '/var/www/api-staging',
+  environment: 'staging',
+  nodeVersion: '22',
+  pkgManager: 'pnpm',
+});
 ```
 
 ## Run a command against staging

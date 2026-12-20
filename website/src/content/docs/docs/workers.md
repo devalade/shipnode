@@ -6,15 +6,18 @@ description: Long-running PM2 processes deployed alongside the web app.
 A backend can run additional long-running processes alongside the web server. PM2 supervises all of them under one deployment.
 
 ```ts
-export default shipnode
-  .backend()
-  .ssh({ host: '203.0.113.10', user: 'deploy' })
-  .deployTo('/var/www/api')
-  .pm2('api', { instances: 2 })
+import { backend, defineConfig, server } from '@devalade/shipnode';
+
+const production = server('production').ssh('203.0.113.10');
+
+const api = backend('api')
+  .on(production)
   .port(3000)
-  .worker({ name: 'mailer', command: 'node dist/worker.js' })
-  .worker({ name: 'cron',   command: 'node dist/cron.js', env: { JOB: 'cleanup' } })
-  .build();
+  .instances(2)
+  .process({ name: 'mailer', command: 'node dist/worker.js' })
+  .process({ name: 'cron', command: 'node dist/cron.js', env: { JOB: 'cleanup' } });
+
+export default defineConfig([api], { remotePath: '/var/www/api' });
 ```
 
 ## Targeting one process
@@ -28,19 +31,20 @@ npx shipnode restart --process cron
 
 ## PM2 naming
 
-PM2 has a flat global namespace, so two deployments with a `worker` named `mailer` on the same host would collide. ShipNode prefixes worker names with the deployment namespace when registering with PM2.
+PM2 has a flat global namespace, so two deployments with a process named `mailer` on the same host would collide. ShipNode prefixes extra process names with the app name when registering with PM2.
 
-A config with `.pm2('api')` + `.worker({ name: 'mailer' })` appears in `pm2 list` as `api` and `api-mailer`. You always use the short name (`mailer`) in shipnode commands.
+`backend('api')` with `.process({ name: 'mailer' })` appears in `pm2 list` as `api` and `api-mailer`. You always use the short name (`mailer`) in shipnode commands.
 
 ## Worker-only deployments
 
-Omit `.port()` and `.domain()` to deploy a worker-only app — useful for queue consumers or cron runners:
+Use `worker()` for an app with no web server — useful for queue consumers or cron runners. It has its own releases and deploys:
 
 ```ts
-export default shipnode
-  .backend()
-  .ssh({ host: '203.0.113.10', user: 'deploy' })
-  .deployTo('/var/www/queue-runner')
-  .worker({ name: 'jobs', command: 'node dist/worker.js' })
-  .build();
+import { defineConfig, server, worker } from '@devalade/shipnode';
+
+const production = server('production').ssh('203.0.113.10');
+
+const jobs = worker('jobs').on(production).start('node dist/worker.js');
+
+export default defineConfig([jobs], { remotePath: '/var/www/queue-runner' });
 ```

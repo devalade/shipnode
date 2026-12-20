@@ -9,7 +9,7 @@ npx shipnode graph --json
 npx shipnode graph --config shipnode.staging.config.ts
 ```
 
-Evaluates `shipnode.config.ts` and prints every resource in deploy order: servers, databases and other accessories, then apps. It never connects to a server. It works with both the [composition API](/docs/composition/) and builder configs.
+Evaluates `shipnode.config.ts` and prints every resource in deploy order: servers, databases and other accessories, then apps. It never connects to a server. See [Composition](/docs/composition/) for how resources are declared.
 
 | Option | Purpose |
 |---|---|

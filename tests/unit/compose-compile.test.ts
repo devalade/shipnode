@@ -765,6 +765,7 @@ describe('compile checks and schema mapping', () => {
         nodeVersion: '22',
         pkgManager: 'pnpm',
         installCommand: 'pnpm install --frozen-lockfile',
+        aliases: { migrate: 'pnpm prisma migrate deploy' },
         registry: {
           server: 'registry.example.com',
           username: 'deploy',
@@ -777,6 +778,7 @@ describe('compile checks and schema mapping', () => {
     expect(config.nodeVersion).toBe('22');
     expect(config.pkgManager).toBe('pnpm');
     expect(config.installCommand).toBe('pnpm install --frozen-lockfile');
+    expect(config.aliases).toEqual({ migrate: 'pnpm prisma migrate deploy' });
     expect(config.registry).toEqual({
       server: 'registry.example.com',
       username: 'deploy',

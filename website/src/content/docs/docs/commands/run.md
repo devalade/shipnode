@@ -13,10 +13,12 @@ Runs from the `current` release directory with the deployment's environment load
 
 ## Aliases
 
-If your `shipnode.config.ts` defines `.aliases({ ... })`, the first word of the command is matched against the alias map and expanded. Anything after it is appended.
+If your `shipnode.config.ts` sets `aliases` in the `defineConfig` options, the first word of the command is matched against the alias map and expanded. Anything after it is appended.
 
 ```ts
-.aliases({ migrate: 'pnpm prisma migrate deploy' })
+export default defineConfig([api], {
+  aliases: { migrate: 'pnpm prisma migrate deploy' },
+});
 ```
 
 ```bash
