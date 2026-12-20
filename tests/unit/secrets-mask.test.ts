@@ -1,0 +1,27 @@
+import { describe, expect, it } from 'vitest';
+import { maskSecret } from '../../src/shared/secrets.js';
+
+describe('maskSecret', () => {
+  it('masks the password part of a database URL', () => {
+    expect(
+      maskSecret('DATABASE_URL', 'postgres://postgres:s3cr3t@127.0.0.1:5432/postgres'),
+    ).toBe('postgres://postgres:********@127.0.0.1:5432/postgres');
+  });
+
+  it('masks values whose key looks like a secret', () => {
+    expect(maskSecret('POSTGRES_PASSWORD', 's3cr3t')).toBe('********');
+    expect(maskSecret('API_TOKEN', 'token-value')).toBe('********');
+    expect(maskSecret('STRIPE_KEY', 'key-value')).toBe('********');
+  });
+
+  it('leaves ordinary values unchanged', () => {
+    expect(maskSecret('NODE_ENV', 'production')).toBe('production');
+    expect(maskSecret('REDIS_URL', 'redis://127.0.0.1:6379')).toBe('redis://127.0.0.1:6379');
+  });
+
+  it('fully hides a password containing an encoded @', () => {
+    expect(
+      maskSecret('DATABASE_URL', 'postgres://postgres:p%40ss@127.0.0.1:5432/postgres'),
+    ).toBe('postgres://postgres:********@127.0.0.1:5432/postgres');
+  });
+});

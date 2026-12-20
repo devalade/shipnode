@@ -17,7 +17,7 @@ export async function cmdDoctor(cwd: string, options: { config?: string; securit
         await checkSecurity(config, executor);
       }
     },
-    { configPath: options.config, includeEmpty: true },
+    { configPath: options.config, includeEmpty: true, secrets: 'optional' },
   );
 }
 

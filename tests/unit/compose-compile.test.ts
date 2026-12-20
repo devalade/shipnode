@@ -307,6 +307,18 @@ describe('compiling accessories', () => {
     ]);
   });
 
+  it('allows a missing postgres password when secrets are optional', () => {
+    const box = server('box').ssh('203.0.113.10');
+    const db = postgres('db').on(box);
+    const api = backend('api').on(box).port(3000).connect(db);
+    const value = composition([api, db]);
+
+    expect(() => runCompose(value)).toThrow(/needs a password/);
+    const config = runCompose(value, { secrets: 'optional' });
+    expect(config.accessories?.db).toBeDefined();
+    expect(config.accessories?.db.env).toEqual({ POSTGRES_PASSWORD: '' });
+  });
+
   it('binds a cross-server postgres to the accessory server private address', () => {
     const databaseServer = server('db').ssh('203.0.113.5').privateAddress('10.0.0.5');
     const webServer = server('web').ssh('203.0.113.6').privateAddress('10.0.0.6');

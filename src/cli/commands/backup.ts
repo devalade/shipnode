@@ -419,7 +419,7 @@ export async function cmdBackupStatus(
       );
       console.log(lastResult.stdout);
     },
-    { configPath: options.config },
+    { configPath: options.config, secrets: 'optional' },
   );
 }
 
@@ -521,6 +521,6 @@ export async function cmdBackupList(
       }
       console.log(result.stdout);
     },
-    { configPath: options.config },
+    { configPath: options.config, secrets: 'optional' },
   );
 }

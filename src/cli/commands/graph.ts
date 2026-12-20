@@ -35,9 +35,15 @@ export async function cmdGraph(
   try {
     const raw = await importConfigModule(cwd, options.config);
     if (isComposition(raw)) {
-      view = inspectComposition(raw);
+      const inspected = inspectComposition(raw);
+      if (inspected.ok) {
+        view = inspected;
+      } else {
+        const config = await loadConfig(cwd, options.config, { secrets: 'optional' });
+        view = inspectConfig(config);
+      }
     } else {
-      const config = await loadConfig(cwd, options.config);
+      const config = await loadConfig(cwd, options.config, { secrets: 'optional' });
       view = inspectConfig(config);
     }
   } catch (error) {

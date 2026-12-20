@@ -252,6 +252,7 @@ const config = program.command('config').description('Manage configuration');
 config.command('show')
   .description('Show resolved configuration')
   .option('--app <name>', 'Show only a specific app (default: all)')
+  .option('--reveal', 'Print secret values')
   .option('--config <path>', 'Use a specific config file')
   .action(async (opts) => (await import('./commands/config.js')).cmdConfigShow(process.cwd(), opts));
 

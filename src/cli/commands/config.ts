@@ -7,6 +7,7 @@ import { isComposition, runCompose } from '../../compose/compile.js';
 import { describeCompositionIssues, type CompositionIssue } from '../../compose/errors.js';
 import { configErrorIssues, inspectComposition } from '../../compose/inspect.js';
 import { getActiveApp } from '../../domain/workspace.js';
+import { maskSecret } from '../../shared/secrets.js';
 import type { ShipnodeApp, ShipnodeConfig } from '../../shared/types.js';
 
 export type ValidateResult =
@@ -49,7 +50,11 @@ function printValidateIssues(issues: CompositionIssue[]): void {
   ui.error(describeCompositionIssues(issues));
 }
 
-function showApp(app: ShipnodeApp, nodeVersion: string): void {
+function showValue(key: string, value: string, reveal: boolean): string {
+  return reveal ? value : maskSecret(key, value);
+}
+
+function showApp(app: ShipnodeApp, nodeVersion: string, reveal: boolean): void {
   ui.section(`App: ${app.name}`, [
     ['type', app.appType],
     ['nodeVersion', nodeVersion],
@@ -75,7 +80,7 @@ function showApp(app: ShipnodeApp, nodeVersion: string): void {
       if (pm2App.instances !== undefined) rows.push([watt && pm2App.port !== undefined ? 'threads' : 'instances', String(pm2App.instances)]);
       if (pm2App.maxMemory !== undefined) rows.push(['maxMemory', pm2App.maxMemory]);
       if (pm2App.env) {
-        for (const [k, v] of Object.entries(pm2App.env)) rows.push([`env.${k}`, v]);
+        for (const [k, v] of Object.entries(pm2App.env)) rows.push([`env.${k}`, showValue(k, v, reveal)]);
       }
       const label = watt ? 'Process' : 'PM2 process';
       ui.section(pm2App.port !== undefined ? `${label}: ${pm2App.name} (web)` : `${label}: ${pm2App.name}`, rows);
@@ -107,8 +112,9 @@ function showApp(app: ShipnodeApp, nodeVersion: string): void {
 
 export async function cmdConfigShow(
   cwd: string,
-  options: { config?: string; app?: string },
+  options: { config?: string; app?: string; reveal?: boolean },
 ): Promise<void> {
+  const reveal = options.reveal === true;
   await runLocalCommand(
     cwd,
     async (config) => {
@@ -150,10 +156,10 @@ export async function cmdConfigShow(
         : config.apps;
 
       for (const app of apps) {
-        showApp(app, config.nodeVersion);
+        showApp(app, config.nodeVersion, reveal);
       }
     },
-    { configPath: options.config },
+    { configPath: options.config, secrets: 'optional' },
   );
 }
 

@@ -133,7 +133,7 @@ export async function cmdLogs(cwd: string, options: LogsOptions): Promise<void> 
         if (result.stderr) process.stderr.write(`${prefixLines(result.stderr, label, keep())}\n`);
       }
     },
-    { configPath: options.config, appName: options.app, serverName: options.on },
+    { configPath: options.config, appName: options.app, serverName: options.on, secrets: 'optional' },
   );
 }
 
@@ -148,7 +148,7 @@ const SERVER_COLORS = [chalk.cyan, chalk.magenta, chalk.blue, chalk.greenBright,
  */
 async function followLogs(cwd: string, options: LogsOptions, initialFilter: LogFilter): Promise<void> {
   let filter = initialFilter;
-  const config = await loadConfig(cwd, options.config);
+  const config = await loadConfig(cwd, options.config, { secrets: 'optional' });
   const plan = planObserveHosts(config, { app: options.app, on: options.on });
   if (plan.isErr()) {
     ui.error(plan.error.message);

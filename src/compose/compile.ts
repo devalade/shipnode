@@ -2,6 +2,7 @@ import { Cause, Effect, Exit } from 'effect';
 import { ZodError, type ZodIssue } from 'zod';
 import { assembleConfig, type AppInput, type AssembleInput } from '../config/assembly.js';
 import { ConfigError } from '../shared/errors.js';
+import type { SecretsMode } from '../shared/secrets.js';
 import type {
   AccessoryConfig,
   BackupConfig,
@@ -581,12 +582,13 @@ function compileAccessory(
   on: string | undefined,
   issues: CompositionIssue[],
   bindAddress: string,
+  secrets: SecretsMode,
 ): AccessoryConfig {
   const def = accessory.definition;
   switch (def.service) {
     case 'postgres': {
       const password = def.password;
-      if (password === undefined || password.length === 0) {
+      if (secrets === 'required' && (password === undefined || password.length === 0)) {
         issues.push({
           resource: accessory.id,
           message: 'needs a password',
@@ -715,9 +717,15 @@ function assembleEffect(
   );
 }
 
+export interface CompileCompositionOptions {
+  readonly secrets?: SecretsMode;
+}
+
 export function compileComposition(
   compositionValue: Composition,
+  options: CompileCompositionOptions = {},
 ): Effect.Effect<ShipnodeConfig, CompositionInvalid> {
+  const secrets = options.secrets ?? 'required';
   return Effect.gen(function* () {
     const { graph, issues: graphIssues } = analyzeGraph(compositionValue.resources);
     const issues: CompositionIssue[] = [...graphIssues];
@@ -830,7 +838,7 @@ export function compileComposition(
         servers,
         crossServerAccessories.has(resource.name),
       );
-      accessories[resource.name] = compileAccessory(resource, on, issues, bindAddress);
+      accessories[resource.name] = compileAccessory(resource, on, issues, bindAddress, secrets);
       if (resource.definition.service === 'postgres' && resource.definition.backup !== undefined) {
         if (backedUp !== undefined) {
           issues.push({
@@ -900,8 +908,11 @@ export function compileComposition(
   });
 }
 
-export function runCompose(compositionValue: Composition): ShipnodeConfig {
-  const exit = Effect.runSyncExit(compileComposition(compositionValue));
+export function runCompose(
+  compositionValue: Composition,
+  options: CompileCompositionOptions = {},
+): ShipnodeConfig {
+  const exit = Effect.runSyncExit(compileComposition(compositionValue, options));
   if (Exit.isSuccess(exit)) {
     return exit.value;
   }

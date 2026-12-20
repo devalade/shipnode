@@ -22,6 +22,20 @@ const api = backend('api')
 export default defineConfig([api, db, production]);
 `;
 
+const passwordlessCompositionConfig = `
+import { defineConfig, server, postgres, backend } from '${srcIndex}';
+
+const box = server('production').ssh('203.0.113.10');
+const db = postgres('database').on(box);
+const api = backend('api')
+  .source('apps/api')
+  .on(box)
+  .port(3000)
+  .connect(db);
+
+export default defineConfig([api, db, box]);
+`;
+
 const builderConfig = `
 import { defineConfig, ShipnodeBuilder } from '${join(process.cwd(), 'src/config/builder.ts').replace(/\\/g, '/')}';
 
@@ -51,6 +65,7 @@ describe('loadConfig — compositions and 3.x configs', () => {
     await writeFile(join(dir, 'shipnode.config.ts'), compositionConfig);
     await writeFile(join(dir, 'shipnode.builder.config.ts'), builderConfig);
     await writeFile(join(dir, 'shipnode.invalid.config.ts'), invalidCompositionConfig);
+    await writeFile(join(dir, 'shipnode.passwordless.config.ts'), passwordlessCompositionConfig);
   });
 
   afterAll(async () => {
@@ -94,5 +109,18 @@ describe('loadConfig — compositions and 3.x configs', () => {
 
     expect(error).toBeInstanceOf(ConfigError);
     expect((error as Error).message).toContain('server:production');
+  });
+
+  it('loads a passwordless composition with optional secrets and rejects it by default', async () => {
+    const config = await loadConfig(dir, 'shipnode.passwordless.config.ts', {
+      secrets: 'optional',
+    });
+    expect(config.accessories?.database).toBeDefined();
+
+    const error = await loadConfig(dir, 'shipnode.passwordless.config.ts').catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(ConfigError);
+    expect((error as Error).message).toContain('needs a password');
   });
 });

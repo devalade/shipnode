@@ -6,7 +6,7 @@ import { ui } from '../ui.js';
 import { isWatt } from '../../domain/runtime/watt.js';
 
 export async function cmdMetrics(cwd: string, options: { config?: string; app?: string; on?: string }): Promise<void> {
-  const config = await loadConfig(cwd, options.config);
+  const config = await loadConfig(cwd, options.config, { secrets: 'optional' });
   const app = options.app ? getActiveApp(config, options.app) : config.apps[0];
   const target = getServerTargetResult(
     config,

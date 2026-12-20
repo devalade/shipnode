@@ -8,6 +8,7 @@ import { assembleConfig } from './assembly.js';
 import { ConfigError } from '../shared/errors.js';
 import type { ShipnodeBuilder } from './builder.js';
 import { isComposition, runCompose } from '../compose/compile.js';
+import type { SecretsMode } from '../shared/secrets.js';
 
 async function loadEnvIntoProcess(envFilePath: string): Promise<void> {
   let raw: string;
@@ -68,11 +69,15 @@ export async function importConfigModule(cwd: string, configPath?: string): Prom
   return (mod as { default?: unknown }).default ?? mod;
 }
 
-export async function loadConfig(cwd: string, configPath?: string): Promise<ShipnodeConfig> {
+export async function loadConfig(
+  cwd: string,
+  configPath?: string,
+  options: { secrets?: SecretsMode } = {},
+): Promise<ShipnodeConfig> {
   const raw = await importConfigModule(cwd, configPath);
 
   if (isComposition(raw)) {
-    return runCompose(raw);
+    return runCompose(raw, { secrets: options.secrets ?? 'required' });
   }
 
   if (raw && typeof raw === 'object' && 'build' in raw && typeof (raw as ShipnodeBuilder).build === 'function') {

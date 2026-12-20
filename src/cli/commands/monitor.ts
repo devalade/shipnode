@@ -9,7 +9,7 @@ export async function cmdMonitor(
   options: { interval?: string; app?: string; config?: string; on?: string; once?: boolean; json?: boolean },
 ): Promise<void> {
   const interval = Math.max(1, parseInt(options.interval ?? '2', 10) || 2);
-  const config = await loadConfig(cwd, options.config);
+  const config = await loadConfig(cwd, options.config, { secrets: 'optional' });
 
   if (options.once === true || options.json === true) {
     await printSnapshot(config, options, interval);

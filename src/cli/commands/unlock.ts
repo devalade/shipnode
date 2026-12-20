@@ -42,6 +42,6 @@ export async function cmdUnlock(
       await executor.exec(`rm -rf "${lockPath}"`);
       ui.success('Deployment lock cleared.');
     },
-    { configPath: options.config, includeEmpty: true, serverName: options.on },
+    { configPath: options.config, includeEmpty: true, serverName: options.on, secrets: 'optional' },
   );
 }

@@ -189,7 +189,7 @@ export async function cmdUserList(
         console.log(`  ${u}`);
       }
     },
-    { configPath: options.config },
+    { configPath: options.config, secrets: 'optional' },
   );
 }
 

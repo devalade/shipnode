@@ -4,6 +4,7 @@ import type { RemoteExecutor } from '../domain/remote/executor.js';
 import { loadConfig } from '../config/loader.js';
 import { ui } from './ui.js';
 import { configForServer, configForAppResult, getServerTargets } from '../domain/servers.js';
+import type { SecretsMode } from '../shared/secrets.js';
 
 /**
  * A command that operates against a remote host through an executor.
@@ -25,9 +26,11 @@ export interface RemoteCommand {
 export async function runRemoteCommand(
   cwd: string,
   command: RemoteCommand,
-  options: { configPath?: string } = {},
+  options: { configPath?: string; secrets?: SecretsMode } = {},
 ): Promise<void> {
-  const config = await loadConfig(cwd, options.configPath);
+  const config = await loadConfig(cwd, options.configPath, {
+    secrets: options.secrets ?? 'required',
+  });
   const ssh = new SshConnection();
 
   try {
@@ -62,11 +65,14 @@ export async function runRemoteCommandForTargets(
     includeEmpty?: boolean;
     appName?: string;
     serverName?: string;
+    secrets?: SecretsMode;
     /** Who to log in as when the server refuses the configured user. See `connectWithFallback`. */
     sshFallback?: (ssh: SshConfig) => SshConfig | undefined;
   } = {},
 ): Promise<void> {
-  const workspace = await loadConfig(cwd, options.configPath);
+  const workspace = await loadConfig(cwd, options.configPath, {
+    secrets: options.secrets ?? 'required',
+  });
 
   let config = workspace;
   if (options.appName) {
@@ -185,9 +191,11 @@ export async function runRemoteCommandForConfig(
 export async function runLocalCommand(
   cwd: string,
   command: (config: ShipnodeConfig) => Promise<void>,
-  options: { configPath?: string } = {},
+  options: { configPath?: string; secrets?: SecretsMode } = {},
 ): Promise<void> {
-  const config = await loadConfig(cwd, options.configPath);
+  const config = await loadConfig(cwd, options.configPath, {
+    secrets: options.secrets ?? 'required',
+  });
 
   try {
     await command(config);

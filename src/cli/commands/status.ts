@@ -17,7 +17,7 @@ export async function cmdStatus(
 ): Promise<void> {
   if (options.json === true) {
     try {
-      const config = await loadConfig(cwd, options.config);
+      const config = await loadConfig(cwd, options.config, { secrets: 'optional' });
       const snapshot = await takeSnapshot(config, { app: options.app, on: options.on });
       if (snapshot.isErr()) {
         writeStatusErrorJson(snapshot.error.message);
@@ -30,7 +30,7 @@ export async function cmdStatus(
     return;
   }
 
-  const config = await loadConfig(cwd, options.config);
+  const config = await loadConfig(cwd, options.config, { secrets: 'optional' });
   const snapshot = await takeSnapshot(config, { app: options.app, on: options.on });
   if (snapshot.isErr()) {
     ui.error(snapshot.error.message);
