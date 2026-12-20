@@ -615,11 +615,11 @@ export function worker(name: string): WorkerResource {
   return new WorkerResource(name);
 }
 
-export function postgres(name: string): PostgresResource {
+export function postgres(name = 'database'): PostgresResource {
   return new PostgresResource(name);
 }
 
-export function redis(name: string): RedisResource {
+export function redis(name = 'cache'): RedisResource {
   return new RedisResource(name);
 }
 

@@ -93,6 +93,76 @@ describe('compiling apps and servers', () => {
     });
   });
 
+  it('uses an address-looking server name as its SSH host', () => {
+    const ip = server('203.0.113.10');
+    const hostname = server('db.example.com');
+    const api = backend('api').on(ip).port(3000);
+    const web = backend('web').on(hostname).port(3001);
+
+    const config = runCompose(composition([api, web]));
+
+    expect(config.servers['203.0.113.10']).toEqual({
+      host: '203.0.113.10',
+      user: 'deploy',
+      port: 22,
+    });
+    expect(config.servers['db.example.com']).toEqual({
+      host: 'db.example.com',
+      user: 'deploy',
+      port: 22,
+    });
+  });
+
+  it('keeps an explicit ssh host over an address-looking server name', () => {
+    const box = server('203.0.113.10').ssh('10.0.0.1');
+    const api = backend('api').on(box).port(3000);
+
+    const config = runCompose(composition([api]));
+
+    expect(config.servers['203.0.113.10']).toEqual({
+      host: '10.0.0.1',
+      user: 'deploy',
+      port: 22,
+    });
+  });
+
+  it('applies other server settings to an address-named server and treats a plain name as addressless', async () => {
+    const box = server('203.0.113.10').port(2222).identityFile('~/.ssh/id_ed25519').privateAddress('10.0.0.10');
+    const api = backend('api').on(box).port(3000);
+    const config = runCompose(composition([api]));
+
+    expect(config.servers['203.0.113.10']).toEqual({
+      host: '203.0.113.10',
+      user: 'deploy',
+      port: 2222,
+      identityFile: '~/.ssh/id_ed25519',
+      privateAddress: '10.0.0.10',
+    });
+
+    const plain = server('production');
+    const issues = await compileIssues(composition([backend('other').on(plain)]));
+    expect(issues).toEqual([
+      {
+        resource: 'server:production',
+        message: 'has no address',
+        hint: 'call .ssh("203.0.113.10")',
+      },
+    ]);
+  });
+
+  it('uses an address-named accessory server host for a cross-server connection', () => {
+    const databaseServer = server('203.0.113.20');
+    const webServer = server('web').ssh('203.0.113.6');
+    const db = postgres().on(databaseServer).password('secret');
+    const api = backend('api').on(webServer).port(3000).connect(db);
+
+    const config = runCompose(composition([api]));
+
+    expect(config.apps[0]?.pm2?.apps[0]?.env?.DATABASE_URL).toBe(
+      'postgres://postgres:secret@203.0.113.20:5432/postgres',
+    );
+  });
+
   it('compiles a server private address alongside its ssh host', () => {
     const databaseServer = server('db').ssh('203.0.113.5').privateAddress('10.0.0.5');
     const api = backend('api').on(databaseServer).port(3000);
@@ -805,7 +875,7 @@ describe('connection variables', () => {
     expect(config.apps.find((app) => app.name === 'api')?.pm2?.apps[0]?.env).toBeUndefined();
   });
 
-  it('passes connected backend URLs to the frontend build, with .env() winning', () => {
+  it('passes connected backend URLs to the frontend build with all prefixes, with .env() winning', () => {
     const production = server('production').ssh('203.0.113.10');
     const api = backend('core').on(production).port(3000).domain('core.example.com');
     const web = frontend('web').on(production).domain('example.com').connect(api);
@@ -813,16 +883,44 @@ describe('connection variables', () => {
       .env({ API_URL: 'https://override.example.com', VITE_MODE: 'prod' });
 
     const config = runCompose(composition([web, vite]));
+    const core = 'https://core.example.com';
 
     expect(config.apps.find((app) => app.name === 'web')?.buildEnv).toEqual({
-      CORE_URL: 'https://core.example.com',
-      API_URL: 'https://core.example.com',
+      CORE_URL: core,
+      VITE_CORE_URL: core,
+      NEXT_PUBLIC_CORE_URL: core,
+      PUBLIC_CORE_URL: core,
+      API_URL: core,
+      VITE_API_URL: core,
+      NEXT_PUBLIC_API_URL: core,
+      PUBLIC_API_URL: core,
     });
     expect(config.apps.find((app) => app.name === 'vite')?.buildEnv).toEqual({
-      CORE_URL: 'https://core.example.com',
+      CORE_URL: core,
+      VITE_CORE_URL: core,
+      NEXT_PUBLIC_CORE_URL: core,
+      PUBLIC_CORE_URL: core,
       API_URL: 'https://override.example.com',
+      VITE_API_URL: core,
+      NEXT_PUBLIC_API_URL: core,
+      PUBLIC_API_URL: core,
       VITE_MODE: 'prod',
     });
+  });
+
+  it('lets .env() override a prefixed frontend URL variable', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const api = backend('core').on(production).port(3000).domain('core.example.com');
+    const web = frontend('web').on(production).domain('example.com').connect(api)
+      .env({ VITE_API_URL: 'x' });
+
+    const buildEnv = runCompose(composition([web]))
+      .apps.find((app) => app.name === 'web')?.buildEnv;
+
+    expect(buildEnv?.VITE_API_URL).toBe('x');
+    expect(buildEnv?.API_URL).toBe('https://core.example.com');
+    expect(buildEnv?.NEXT_PUBLIC_API_URL).toBe('https://core.example.com');
+    expect(buildEnv?.PUBLIC_API_URL).toBe('https://core.example.com');
   });
 
   it('rejects a frontend that connects to a database', async () => {
@@ -935,6 +1033,22 @@ describe('compile checks and schema mapping', () => {
         hint: 'call .password(process.env.DB_PASSWORD)',
       },
     ]);
+  });
+
+  it('uses defaultRemotePath when the composition has no remotePath', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const api = backend('api').on(production).port(3000);
+
+    const defaulted = runCompose(composition([api]), { defaultRemotePath: '/var/www/shop' });
+    const explicit = runCompose(
+      composition([api], { remotePath: '/srv/shop' }),
+      { defaultRemotePath: '/var/www/shop' },
+    );
+    const schemaDefault = runCompose(composition([api]));
+
+    expect(defaulted.remotePath).toBe('/var/www/shop');
+    expect(explicit.remotePath).toBe('/srv/shop');
+    expect(schemaDefault.remotePath).toBe('/var/www/app');
   });
 
   it('passes workspace options through', () => {

@@ -3,6 +3,7 @@ import type { ShipnodeConfig, SshConfig } from '../shared/types.js';
 import { UNRESOLVED_SECRET } from '../shared/secrets.js';
 import { importConfigModule, loadConfig } from '../config/loader.js';
 import { isComposition, runCompose } from '../compose/compile.js';
+import { readProjectName } from '../config/project-name.js';
 import { SshConnection } from '../infrastructure/ssh/connection.js';
 import { ui } from '../cli/ui.js';
 
@@ -103,13 +104,14 @@ async function resolveConfig(cwd: string, configPath?: string): Promise<Shipnode
   if (!isComposition(raw)) {
     return loadConfig(cwd, configPath);
   }
-  const first = runCompose(raw, { secrets: 'required' });
+  const defaultRemotePath = '/var/www/' + (await readProjectName(cwd));
+  const first = runCompose(raw, { secrets: 'required', defaultRemotePath });
   const pending = pendingGeneratedSecrets(first);
   if (pending.length === 0) {
     return first;
   }
   const passwords = await resolveGeneratedSecrets(first, sshConnect);
-  return runCompose(raw, { secrets: 'required', passwords });
+  return runCompose(raw, { secrets: 'required', passwords, defaultRemotePath });
 }
 
 const resolvedConfigCache = new Map<string, Promise<ShipnodeConfig>>();

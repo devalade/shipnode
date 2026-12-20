@@ -1,10 +1,11 @@
-import { writeFile, readFile as readFileNode } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { ensureDir, pathExists } from 'fs-extra';
 import { resolve } from 'path';
 import { text, select, confirm, isCancel } from '@clack/prompts';
 import { detectFramework, detectPkgManager } from '../../domain/framework/detector.js';
 import { isValidIpOrHostname, isValidPort } from '../../domain/validation/ip.js';
 import { ui } from '../ui.js';
+import { readProjectName } from '../../config/project-name.js';
 import type { DatabaseType } from '../../shared/types.js';
 
 function cancelIfNeeded(v: unknown): asserts v is string | boolean | number {
@@ -43,7 +44,7 @@ export async function cmdInit(cwd: string, options: InitOptions): Promise<void> 
 
   const detection = await detectFramework(cwd);
   const pkgManager = await detectPkgManager(cwd);
-  const appName = await getAppName(cwd);
+  const appName = await readProjectName(cwd);
   const defaultPort = detection.port ?? 3000;
 
   if (options.host !== undefined && !isValidIpOrHostname(options.host)) {
@@ -97,7 +98,7 @@ export async function cmdInit(cwd: string, options: InitOptions): Promise<void> 
 
     await writeFile(configPath, config, { encoding: 'utf-8', flag: 'wx' });
     ui.success('Created shipnode.config.ts');
-    if (!options.host) ui.warn("Set your server's IP in server('production').ssh('...') before running shipnode setup.");
+    if (!options.host) ui.warn("Set your server's IP in server('...') before running shipnode setup.");
     await generateShipnodeDir(cwd);
     if (firstDeployKey) {
       const { cmdSetup } = await import('./setup.js');
@@ -200,20 +201,6 @@ export async function cmdInit(cwd: string, options: InitOptions): Promise<void> 
   ui.outro('Ready!');
 }
 
-async function getAppName(cwd: string): Promise<string> {
-  try {
-    const pkgPath = resolve(cwd, 'package.json');
-    const content = await readFileNode(pkgPath, 'utf-8');
-    const pkg = JSON.parse(content);
-    if (pkg.name) {
-      return pkg.name.replace(/^@[^/]+\//, '').replace(/[^a-zA-Z0-9_-]/g, '-');
-    }
-  } catch {
-    // ignore
-  }
-  return cwd.split('/').pop()?.replace(/[^a-zA-Z0-9_-]/g, '-') || 'myapp';
-}
-
 interface ConfigOptions {
   app: 'backend' | 'frontend';
   appName: string;
@@ -250,94 +237,90 @@ coverage/
 }
 
 export function generateConfig(opts: ConfigOptions): string {
-  const host = opts.sshHost ?? 'YOUR_SERVER_IP';
-  const imports: string[] = [];
+  const used = new Set<string>([
+    opts.app === 'backend' ? 'backend' : 'frontend',
+    'defineConfig',
+    'server',
+  ]);
   if (opts.dbType === 'mysql' || opts.dbType === 'mongodb') {
-    imports.push('accessory');
+    used.add('accessory');
   }
-  imports.push(opts.app === 'backend' ? 'backend' : 'frontend');
-  imports.push('defineConfig');
   if (opts.dbType === 'postgres') {
-    imports.push('postgres');
+    used.add('postgres');
   }
   if (opts.redis === true) {
-    imports.push('redis');
+    used.add('redis');
   }
-  imports.push('server');
-
-  const lines = [
-    `import { ${imports.join(', ')} } from '@devalade/shipnode';`,
-    '',
-    // `shipnode setup` creates the 'deploy' user. Setup itself logs in as root
-    // the first time, while that user does not exist yet.
-    "// `shipnode setup` creates the 'deploy' user this logs in as.",
-    `const production = server('production').ssh('${host}');`,
-  ];
 
   const connected: string[] = [];
   if (opts.dbType === 'postgres') {
-    lines.push('');
-    lines.push("const database = postgres('database').on(production);");
-    connected.push('database');
+    connected.push('postgres()');
   } else if (opts.dbType === 'mysql') {
-    lines.push('');
-    lines.push('// Set DB_PASSWORD in .env before running shipnode deploy.');
-    lines.push(
-      `const database = accessory('mysql').on(production).image('mysql:8').port(3306)` +
+    connected.push(
+      "accessory('mysql').image('mysql:8').port(3306)" +
       `.env({ MYSQL_ROOT_PASSWORD: process.env.DB_PASSWORD ?? '', MYSQL_DATABASE: '${opts.appName}' })` +
-      ".volumes(['shipnode-mysql-data:/var/lib/mysql']);",
+      ".volumes(['shipnode-mysql-data:/var/lib/mysql'])",
     );
-    connected.push('database');
   } else if (opts.dbType === 'mongodb') {
-    lines.push('');
-    lines.push('// Set DB_PASSWORD in .env before running shipnode deploy.');
-    lines.push(
-      "const database = accessory('mongodb').on(production).image('mongo:7').port(27017)" +
+    connected.push(
+      "accessory('mongodb').image('mongo:7').port(27017)" +
       ".env({ MONGO_INITDB_ROOT_USERNAME: 'root', MONGO_INITDB_ROOT_PASSWORD: process.env.DB_PASSWORD ?? '' })" +
-      ".volumes(['shipnode-mongodb-data:/data/db']);",
+      ".volumes(['shipnode-mongodb-data:/data/db'])",
     );
-    connected.push('database');
   }
-
   if (opts.redis === true) {
-    if (connected.length === 0) {
-      lines.push('');
-    }
-    lines.push("const cache = redis('cache').on(production);");
-    connected.push('cache');
+    connected.push('redis()');
   }
 
-  lines.push('');
-  if (opts.dbType === 'sqlite') {
-    lines.push('// Keep the SQLite file in ./data: that folder is shared across releases.');
-  }
-
-  const chains = ['  .on(production)'];
+  const chains: string[] = [];
   if (opts.app === 'backend') {
-    chains.push(`  .port(${opts.backendPort ?? 3000})`);
+    chains.push(`.port(${opts.backendPort ?? 3000})`);
   }
   if (opts.domain) {
-    chains.push(`  .domain('${opts.domain}')`);
+    chains.push(`.domain('${opts.domain}')`);
   }
   if (opts.dbType === 'sqlite') {
-    chains.push("  .sharedDirs(['data'])");
+    chains.push(".sharedDirs(['data'])");
   }
   if (connected.length > 0) {
-    chains.push(`  .connect(${connected.join(', ')})`);
+    chains.push(`.connect(${connected.join(', ')})`);
   }
 
-  lines.push(`const app = ${opts.app}('${opts.appName}')`);
-  for (const [index, chain] of chains.entries()) {
-    const suffix = index === chains.length - 1 ? ';' : '';
-    lines.push(`${chain}${suffix}`);
+  const serverLine = opts.sshHost === undefined
+    ? "server('production').ssh('YOUR_SERVER_IP')"
+    : `server('${opts.sshHost}')`;
+  const lines = [
+    `import { ${[...used].sort().join(', ')} } from '@devalade/shipnode';`,
+    '',
+    'export default defineConfig([',
+    // `shipnode setup` creates the 'deploy' user. Setup itself logs in as root
+    // the first time, while that user does not exist yet.
+    "  // `shipnode setup` creates the 'deploy' user this logs in as.",
+    `  ${serverLine},`,
+  ];
+
+  if (opts.dbType === 'mysql' || opts.dbType === 'mongodb') {
+    lines.push('  // Set DB_PASSWORD in .env before running shipnode deploy.');
+  } else if (opts.dbType === 'sqlite') {
+    lines.push('  // Keep the SQLite file in ./data: that folder is shared across releases.');
   }
 
-  lines.push('');
-  const options = [`remotePath: '/var/www/${opts.appName}'`];
+  const appCall = `${opts.app}('${opts.appName}')`;
+  if (chains.length <= 1) {
+    lines.push(`  ${appCall}${chains[0] ?? ''},`);
+  } else {
+    lines.push(`  ${appCall}`);
+    for (const [index, chain] of chains.entries()) {
+      const suffix = index === chains.length - 1 ? ',' : '';
+      lines.push(`    ${chain}${suffix}`);
+    }
+  }
+
   if (opts.pkgManager) {
-    options.push(`pkgManager: '${opts.pkgManager}'`);
+    lines.push(`], { pkgManager: '${opts.pkgManager}' });`);
+  } else {
+    lines.push(']);');
   }
-  lines.push(`export default defineConfig([app], { ${options.join(', ')} });`);
   lines.push('');
   return lines.join('\n');
 }

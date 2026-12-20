@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { Cause, Effect, Exit } from 'effect';
 import { ZodError, type ZodIssue } from 'zod';
 import { assembleConfig, type AppInput, type AssembleInput } from '../config/assembly.js';
@@ -152,6 +153,22 @@ function accessoryServerName(
   return target.name;
 }
 
+function isSshAddress(name: string): boolean {
+  return isIP(name) !== 0 || name.includes('.');
+}
+
+/** The SSH host a server resolves to, falling back to an address-looking name. */
+function effectiveSshHost(server: ServerResource | undefined): string | undefined {
+  if (server === undefined) {
+    return undefined;
+  }
+  const ssh = server.definition.ssh;
+  if (ssh.host !== undefined && ssh.host.length > 0) {
+    return ssh.host;
+  }
+  return isSshAddress(server.name) ? server.name : undefined;
+}
+
 function connectHost(
   targetServers: ReadonlyArray<string> | undefined,
   appServers: ReadonlyArray<string> | undefined,
@@ -173,7 +190,7 @@ function connectHost(
     return LOCAL_ACCESSORY_HOST;
   }
   const server = serversByName.get(targetServer);
-  const host = server?.definition.ssh.privateAddress ?? server?.definition.ssh.host;
+  const host = server?.definition.ssh.privateAddress ?? effectiveSshHost(server);
   if (host === undefined || host.length === 0) {
     return undefined;
   }
@@ -186,7 +203,7 @@ function connectHost(
  * when there is exactly one.
  */
 function frontendBuildEnv(app: AppResource, issues: CompositionIssue[]): Record<string, string> {
-  const injected: Record<string, string> = {};
+  const base: Record<string, string> = {};
   const urls: string[] = [];
   for (const target of app.definition.connect) {
     if (!isResource(target)) {
@@ -209,12 +226,19 @@ function frontendBuildEnv(app: AppResource, issues: CompositionIssue[]): Record<
       continue;
     }
     const value = `https://${target.definition.domain}`;
-    injected[`${envPrefix(target.name)}_URL`] = value;
+    base[`${envPrefix(target.name)}_URL`] = value;
     urls.push(value);
   }
   const only = urls.length === 1 ? urls[0] : undefined;
   if (only !== undefined) {
-    injected.API_URL = only;
+    base.API_URL = only;
+  }
+  const injected: Record<string, string> = {};
+  for (const [key, value] of Object.entries(base)) {
+    injected[key] = value;
+    injected[`VITE_${key}`] = value;
+    injected[`NEXT_PUBLIC_${key}`] = value;
+    injected[`PUBLIC_${key}`] = value;
   }
   return injected;
 }
@@ -827,6 +851,7 @@ function assembleEffect(
 export interface CompileCompositionOptions {
   readonly secrets?: SecretsMode;
   readonly passwords?: Readonly<Record<string, string>>;
+  readonly defaultRemotePath?: string;
 }
 
 export function compileComposition(
@@ -835,6 +860,7 @@ export function compileComposition(
 ): Effect.Effect<ShipnodeConfig, CompositionInvalid> {
   const secrets = options.secrets ?? 'required';
   const passwords = options.passwords;
+  const defaultRemotePath = options.defaultRemotePath;
   return Effect.gen(function* () {
     const { graph, issues: graphIssues } = analyzeGraph(compositionValue.resources);
     const issues: CompositionIssue[] = [...graphIssues];
@@ -846,7 +872,8 @@ export function compileComposition(
     const servers: Record<string, SshConfig> = {};
     for (const serverResource of serverResources) {
       const ssh = serverResource.definition.ssh;
-      if (ssh.host === undefined || ssh.host.length === 0) {
+      const host = effectiveSshHost(serverResource);
+      if (host === undefined) {
         issues.push({
           resource: serverResource.id,
           message: 'has no address',
@@ -855,7 +882,7 @@ export function compileComposition(
         continue;
       }
       const entry: SshConfig = {
-        host: ssh.host,
+        host,
         user: ssh.user ?? 'deploy',
         port: ssh.port ?? 22,
       };
@@ -1000,8 +1027,9 @@ export function compileComposition(
       }
       input.database = database;
     }
-    if (compositionValue.options.remotePath !== undefined) {
-      input.remotePath = compositionValue.options.remotePath;
+    const remotePath = compositionValue.options.remotePath ?? defaultRemotePath;
+    if (remotePath !== undefined) {
+      input.remotePath = remotePath;
     }
     if (compositionValue.options.nodeVersion !== undefined) {
       input.nodeVersion = compositionValue.options.nodeVersion;

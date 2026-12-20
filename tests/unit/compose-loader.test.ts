@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig } from '../../src/config/loader.js';
 import { ConfigError } from '../../src/shared/errors.js';
+import { backend, server } from '../../src/compose/resources.js';
+import { composition, runCompose } from '../../src/compose/compile.js';
 import type { ShipnodeConfig } from '../../src/shared/types.js';
 
 const srcIndex = join(process.cwd(), 'src/index.ts').replace(/\\/g, '/');
@@ -55,6 +57,15 @@ const production = server('production');
 const api = backend('api').on(production);
 
 export default defineConfig([api, production]);
+`;
+
+const explicitRemotePathCompositionConfig = `
+import { defineConfig, server, backend } from '${srcIndex}';
+
+const production = server('203.0.113.10');
+const api = backend('api').on(production).port(3000);
+
+export default defineConfig([api], { remotePath: '/srv/shop' });
 `;
 
 describe('loadConfig — compositions and 3.x configs', () => {
@@ -109,6 +120,37 @@ describe('loadConfig — compositions and 3.x configs', () => {
 
     expect(error).toBeInstanceOf(ConfigError);
     expect((error as Error).message).toContain('server:production');
+  });
+
+  it('defaults remotePath from package.json for a composition', async () => {
+    const projectDir = join(dir, 'project');
+    await mkdir(projectDir);
+    await writeFile(join(projectDir, 'package.json'), JSON.stringify({ name: '@acme/shop' }));
+    await writeFile(join(projectDir, 'shipnode.config.ts'), compositionConfig);
+
+    const config = await loadConfig(projectDir);
+
+    expect(config.remotePath).toBe('/var/www/shop');
+  });
+
+  it('keeps an explicit composition remotePath over the project default', async () => {
+    const projectDir = join(dir, 'explicit-project');
+    await mkdir(projectDir);
+    await writeFile(join(projectDir, 'package.json'), JSON.stringify({ name: '@acme/shop' }));
+    await writeFile(join(projectDir, 'shipnode.config.ts'), explicitRemotePathCompositionConfig);
+
+    const config = await loadConfig(projectDir);
+
+    expect(config.remotePath).toBe('/srv/shop');
+  });
+
+  it('keeps /var/www/app when runCompose has no defaultRemotePath or explicit path', () => {
+    const production = server('203.0.113.10');
+    const api = backend('api').on(production).port(3000);
+
+    const config = runCompose(composition([api]));
+
+    expect(config.remotePath).toBe('/var/www/app');
   });
 
   it('loads a passwordless composition with optional secrets and rejects it by default', async () => {

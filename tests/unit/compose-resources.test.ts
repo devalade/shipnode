@@ -264,6 +264,11 @@ describe('app placement and edges', () => {
 });
 
 describe('accessory builders', () => {
+  it('defaults postgres and redis names', () => {
+    expect(postgres().name).toBe('database');
+    expect(redis().name).toBe('cache');
+  });
+
   it('defaults postgres and redis versions', () => {
     const postgresDefault = postgres('database');
     const redisDefault = redis('cache');
