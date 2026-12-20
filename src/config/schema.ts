@@ -147,6 +147,9 @@ export const AccessoryConfigSchema = z.preprocess(
     healthCheck: z.object({
       command: z.string().min(1, 'Accessory health check command is required'),
     }).optional(),
+    init: z.object({
+      command: z.string().min(1, 'Accessory init command is required'),
+    }).optional(),
   }),
 );
 

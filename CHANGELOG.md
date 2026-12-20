@@ -13,7 +13,13 @@ All notable changes to `@devalade/shipnode` will be documented here.
 - `accessory(name)` runs any Docker image as a service. A connected app gets `<NAME>_HOST` and `<NAME>_PORT`.
 - `defineConfig` options accept `installCommand`, `registry` and `aliases`.
 
+### Security
+- `shipnode config show` masks passwords, tokens and keys. `--reveal` prints them.
+- `postgres().database(name)` and `.databasePerApp()` give connected apps a non-superuser role and their own database. `shipnode init` writes `.database()` for new projects.
+
 ### Fixed
+- Changing a Postgres `.password()` no longer breaks the app: every deploy sets the password inside the database.
+- `logs`, `status`, `graph`, `monitor` and other read-only commands no longer fail when the database password is not set.
 - `shipnode init` no longer writes an app name containing a dot, which the config then rejected.
 
 ## [3.2.0-rc.2] - 2026-12-16

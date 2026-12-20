@@ -23,6 +23,7 @@ import {
   worker,
 } from '../../src/compose/resources.js';
 import { ConfigError } from '../../src/shared/errors.js';
+import { rolePassword } from '../../src/compose/postgres-init.js';
 
 async function compileIssues(value: Composition): Promise<ReadonlyArray<CompositionIssue>> {
   const exit = await Effect.runPromiseExit(compileComposition(value));
@@ -249,7 +250,7 @@ describe('compiling accessories', () => {
 
     const config = runCompose(composition([api, db]));
 
-    expect(config.accessories?.database).toEqual({
+    expect(config.accessories?.database).toMatchObject({
       image: 'postgres:18',
       on: 'production',
       port: '127.0.0.1:5432:5432',
@@ -257,10 +258,116 @@ describe('compiling accessories', () => {
       env: { POSTGRES_PASSWORD: 'secret' },
       healthCheck: { command: 'pg_isready -U postgres' },
     });
+    const initCommand = config.accessories?.database.init?.command ?? '';
+    const payload = /echo (\S+) \| base64 -d/.exec(initCommand)?.[1] ?? '';
+    const sql = Buffer.from(payload, 'base64').toString('utf8');
+    expect(initCommand).not.toContain('ALTER USER');
+    expect(sql).toContain('ALTER USER');
+    expect(sql).not.toContain('CREATE ROLE');
     expect(config.apps[0]?.dependsOn).toEqual(['database']);
     expect(config.apps[0]?.pm2?.apps[0]?.env).toEqual({
       DATABASE_URL: 'postgres://postgres:secret@127.0.0.1:5432/postgres',
       SHIPNODE_DATABASE_HOST: '127.0.0.1',
+    });
+  });
+
+  it('gives a connected app the shop role and database without the super password', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const db = postgres('database').on(production).password('s3cr3t').database('shop');
+    const api = backend('api').on(production).port(3000).connect(db);
+
+    const config = runCompose(composition([api, db]));
+    const databaseUrl = config.apps[0]?.pm2?.apps[0]?.env?.DATABASE_URL ?? '';
+    const initCommand = config.accessories?.database.init?.command ?? '';
+    const payload = /echo (\S+) \| base64 -d/.exec(initCommand)?.[1] ?? '';
+    const sql = Buffer.from(payload, 'base64').toString('utf8');
+
+    expect(databaseUrl).toBe(
+      `postgres://shop:${rolePassword('s3cr3t', 'shop')}@127.0.0.1:5432/shop`,
+    );
+    expect(databaseUrl).not.toContain('s3cr3t');
+    expect(sql).toContain('CREATE ROLE "shop" LOGIN');
+    expect(sql).toContain('CREATE DATABASE "shop" OWNER "shop"');
+  });
+
+  it('gives each connected app its own role and database with databasePerApp()', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const db = postgres('database').on(production).password('s3cr3t').databasePerApp();
+    const api = backend('api').on(production).port(3000).connect(db);
+    const jobs = worker('jobs-runner').on(production).connect(db);
+
+    const config = runCompose(composition([api, jobs, db]));
+    const apiUrl = config.apps.find((app) => app.name === 'api')?.pm2?.apps[0]?.env?.DATABASE_URL;
+    const jobsUrl = config.apps.find((app) => app.name === 'jobs-runner')?.pm2?.apps[0]?.env?.DATABASE_URL;
+    const initCommand = config.accessories?.database.init?.command ?? '';
+    const payload = /echo (\S+) \| base64 -d/.exec(initCommand)?.[1] ?? '';
+    const sql = Buffer.from(payload, 'base64').toString('utf8');
+
+    expect(apiUrl).toBe(`postgres://api:${rolePassword('s3cr3t', 'api')}@127.0.0.1:5432/api`);
+    expect(jobsUrl).toBe(
+      `postgres://jobs_runner:${rolePassword('s3cr3t', 'jobs_runner')}@127.0.0.1:5432/jobs_runner`,
+    );
+    expect(apiUrl).not.toContain('s3cr3t');
+    expect(jobsUrl).not.toContain('s3cr3t');
+    expect(sql).toContain('CREATE ROLE "api" LOGIN');
+    expect(sql).toContain('CREATE DATABASE "api" OWNER "api"');
+    expect(sql).toContain('CREATE ROLE "jobs_runner" LOGIN');
+    expect(sql).toContain('CREATE DATABASE "jobs_runner" OWNER "jobs_runner"');
+  });
+
+  it('reports an invalid database name', async () => {
+    const production = server('production').ssh('203.0.113.10');
+    const db = postgres('database').on(production).password('s3cr3t').database('Shop');
+
+    const issues = await compileIssues(composition([db]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'accessory:database',
+        message: 'database name must be lowercase letters, digits and underscores',
+        hint: 'use a name like shop or shop_db',
+      },
+    ]);
+  });
+
+  it('rejects backup with databasePerApp()', async () => {
+    const production = server('production').ssh('203.0.113.10');
+    const db = postgres('database')
+      .on(production)
+      .password('s3cr3t')
+      .databasePerApp()
+      .backup({ s3Bucket: 'backups' });
+
+    const issues = await compileIssues(composition([db]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'accessory:database',
+        message: 'cannot back up with databasePerApp()',
+        hint: 'use .database(name), or back up each database yourself',
+      },
+    ]);
+  });
+
+  it('backs up the database named by .database()', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const db = postgres('database')
+      .on(production)
+      .password('s3cr3t')
+      .database('shop')
+      .backup({ s3Bucket: 'backups' });
+    const api = backend('api').on(production).port(3000).connect(db);
+
+    const config = runCompose(composition([api, db]));
+
+    expect(config.database).toEqual({
+      type: 'postgres',
+      on: 'production',
+      host: '127.0.0.1',
+      port: 5432,
+      name: 'shop',
+      user: 'postgres',
+      password: 's3cr3t',
     });
   });
 

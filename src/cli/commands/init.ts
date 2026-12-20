@@ -6,6 +6,7 @@ import { detectFramework, detectPkgManager } from '../../domain/framework/detect
 import { isValidIpOrHostname, isValidPort } from '../../domain/validation/ip.js';
 import { ui } from '../ui.js';
 import type { DatabaseType } from '../../shared/types.js';
+import { pgNameFor } from '../../compose/postgres-init.js';
 
 function cancelIfNeeded(v: unknown): asserts v is string | boolean | number {
   if (isCancel(v)) {
@@ -278,7 +279,9 @@ export function generateConfig(opts: ConfigOptions): string {
   if (opts.dbType === 'postgres') {
     lines.push('');
     lines.push('// Set DB_PASSWORD in .env before running shipnode deploy.');
-    lines.push("const database = postgres('database').on(production).password(process.env.DB_PASSWORD);");
+    lines.push(
+      `const database = postgres('database').on(production).password(process.env.DB_PASSWORD).database('${pgNameFor(opts.appName)}');`,
+    );
     connected.push('database');
   } else if (opts.dbType === 'mysql') {
     lines.push('');

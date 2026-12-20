@@ -167,6 +167,13 @@ export interface AccessoryConfig {
   healthCheck?: {
     command: string;
   };
+  /**
+   * A shell command run on the server after the accessory is started and healthy,
+   * on every deploy; must be idempotent.
+   */
+  init?: {
+    command: string;
+  };
 }
 
 export interface HealthCheckConfig {

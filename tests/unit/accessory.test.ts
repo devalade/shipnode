@@ -123,6 +123,37 @@ describe('buildAccessoryRunCommand', () => {
     expect(commands.some((cmd) => cmd.includes("sudo docker stop 'shipnode-redis'"))).toBe(true);
   });
 
+  it('runs the accessory init command after the run command and health check', async () => {
+    const executor = new FakeRemoteExecutor();
+    const initCommand = 'sudo docker exec shipnode-postgres psql -c "ALTER USER postgres PASSWORD \'x\'"';
+    const config: ShipnodeConfig = {
+      ssh: { host: '1.2.3.4', user: 'deploy', port: 22 },
+      servers: { default: { host: '1.2.3.4', user: 'deploy', port: 22 } },
+      remotePath: '/var/www/app',
+      nodeVersion: 'lts',
+      apps: [],
+      accessories: {
+        postgres: {
+          image: 'postgres:17',
+          healthCheck: { command: 'pg_isready -U postgres' },
+          init: { command: initCommand },
+        },
+      },
+    };
+
+    await new AccessoryService(executor, config).ensureAll();
+
+    const commands = executor.getHistory().map((entry) => entry.command);
+    const runIndex = commands.findIndex((cmd) => cmd.includes('sudo docker run'));
+    const healthIndex = commands.findIndex(
+      (cmd) => cmd.includes('sudo docker exec') && cmd.includes('pg_isready -U postgres'),
+    );
+    const initIndex = commands.indexOf(initCommand);
+    expect(runIndex).toBeGreaterThanOrEqual(0);
+    expect(healthIndex).toBeGreaterThan(runIndex);
+    expect(initIndex).toBeGreaterThan(healthIndex);
+  });
+
   it('applies the firewall script after the containers start', async () => {
     const executor = new FakeRemoteExecutor();
     const config: ShipnodeConfig = {

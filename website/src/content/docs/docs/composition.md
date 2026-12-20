@@ -218,6 +218,26 @@ More rules:
 
 Database passwords end up in a file on the server that only the deploy user can read.
 
+## Database passwords and roles
+
+- **Only deploys need the password.** `logs`, `status`, `graph`, `monitor` and other read-only commands work without `DB_PASSWORD`. `validate`, `plan`, `deploy` and `setup` still require it.
+- **`shipnode config show` hides secrets.** Add `--reveal` to print them.
+- **Changing the password is safe.** Change the value you pass to `.password()` and deploy. ShipNode updates the password inside Postgres on every deploy, so the database and the app's `DATABASE_URL` never drift apart.
+- **Give apps their own role.** By default a connected app logs in as the `postgres` superuser. Add `.database()` and it gets a normal role instead:
+
+```ts
+const db = postgres('database')
+  .on(production)
+  .password(process.env.DB_PASSWORD)
+  .database('shop');
+```
+
+`api` now gets `DATABASE_URL=postgres://shop:…@127.0.0.1:5432/shop`. The role `shop` owns the database `shop` and cannot touch anything else. Its password is derived from yours, so there is nothing extra to store.
+
+Use `.databasePerApp()` when several apps share one Postgres but must not see each other's data. Each connected app gets a role and a database named after it.
+
+Adding `.database()` to a Postgres that already holds data in the default `postgres` database does not move that data. Dump and restore it into the new database first.
+
 ## Sharing a database across servers
 
 An app on one server can use a database on another:

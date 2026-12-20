@@ -20,6 +20,12 @@ import { LOCAL_ACCESSORY_HOST } from '../domain/networking.js';
 import { CompositionInvalid, describeCompositionIssues, type CompositionIssue } from './errors.js';
 import { analyzeGraph, type ResourceInput } from './graph.js';
 import {
+  isValidPgName,
+  pgNameFor,
+  postgresInitCommand,
+  rolePassword,
+} from './postgres-init.js';
+import {
   isResource,
   type AccessoryResource,
   type AppResource,
@@ -243,7 +249,16 @@ function connectEnv(
       }
       if (target.definition.service === 'postgres') {
         const password = target.definition.password ?? '';
-        const value = `postgres://postgres:${encodeURIComponent(password)}@${host}:5432/postgres`;
+        let value: string;
+        if (target.definition.database !== undefined) {
+          const name = target.definition.database;
+          value = `postgres://${name}:${rolePassword(password, name)}@${host}:5432/${name}`;
+        } else if (target.definition.databasePerApp === true) {
+          const role = pgNameFor(app.name);
+          value = `postgres://${role}:${rolePassword(password, role)}@${host}:5432/${role}`;
+        } else {
+          value = `postgres://postgres:${encodeURIComponent(password)}@${host}:5432/postgres`;
+        }
         injected[`${envPrefix(target.name)}_URL`] = value;
         postgresUrls.push(value);
       } else if (target.definition.service === 'redis') {
@@ -577,12 +592,35 @@ function bindAddressFor(
   return '0.0.0.0';
 }
 
+function connectedAppNames(
+  accessoryName: string,
+  apps: ReadonlyArray<AppResource>,
+): string[] {
+  const names: string[] = [];
+  for (const app of apps) {
+    if (app.definition.appKind === 'frontend') {
+      continue;
+    }
+    const connects = app.definition.connect.some(
+      (target) =>
+        isResource(target) &&
+        target.kind === 'accessory' &&
+        target.name === accessoryName,
+    );
+    if (connects && !names.includes(app.name)) {
+      names.push(app.name);
+    }
+  }
+  return names;
+}
+
 function compileAccessory(
   accessory: AccessoryResource,
   on: string | undefined,
   issues: CompositionIssue[],
   bindAddress: string,
   secrets: SecretsMode,
+  apps: ReadonlyArray<AppResource>,
 ): AccessoryConfig {
   const def = accessory.definition;
   switch (def.service) {
@@ -593,6 +631,20 @@ function compileAccessory(
           resource: accessory.id,
           message: 'needs a password',
           hint: 'call .password(process.env.DB_PASSWORD)',
+        });
+      }
+      if (def.database !== undefined && !isValidPgName(def.database)) {
+        issues.push({
+          resource: accessory.id,
+          message: 'database name must be lowercase letters, digits and underscores',
+          hint: 'use a name like shop or shop_db',
+        });
+      }
+      if (def.databasePerApp === true && def.backup !== undefined) {
+        issues.push({
+          resource: accessory.id,
+          message: 'cannot back up with databasePerApp()',
+          hint: 'use .database(name), or back up each database yourself',
         });
       }
       const major = Number.parseInt(def.version, 10);
@@ -606,6 +658,16 @@ function compileAccessory(
         env: { POSTGRES_PASSWORD: password ?? '' },
         healthCheck: { command: 'pg_isready -U postgres' },
       };
+      if (password !== undefined && password.length > 0) {
+        const roles = def.database !== undefined
+          ? [def.database]
+          : def.databasePerApp === true
+            ? [...new Set(connectedAppNames(accessory.name, apps).map((name) => pgNameFor(name)))].sort()
+            : [];
+        config.init = {
+          command: postgresInitCommand(`shipnode-${accessory.name}`, password, roles),
+        };
+      }
       if (on !== undefined) {
         config.on = on;
       }
@@ -812,6 +874,7 @@ export function compileComposition(
           readonly backup: BackupConfig;
           readonly on: string | undefined;
           readonly password: string | undefined;
+          readonly database: string | undefined;
         }
       | undefined;
     for (const resource of graph.resources) {
@@ -838,7 +901,14 @@ export function compileComposition(
         servers,
         crossServerAccessories.has(resource.name),
       );
-      accessories[resource.name] = compileAccessory(resource, on, issues, bindAddress, secrets);
+      accessories[resource.name] = compileAccessory(
+        resource,
+        on,
+        issues,
+        bindAddress,
+        secrets,
+        appResources,
+      );
       if (resource.definition.service === 'postgres' && resource.definition.backup !== undefined) {
         if (backedUp !== undefined) {
           issues.push({
@@ -851,6 +921,7 @@ export function compileComposition(
             backup: resource.definition.backup,
             on,
             password: resource.definition.password,
+            database: resource.definition.database,
           };
         }
       }
@@ -870,7 +941,7 @@ export function compileComposition(
         type: 'postgres',
         host: '127.0.0.1',
         port: 5432,
-        name: 'postgres',
+        name: backedUp.database ?? 'postgres',
         user: 'postgres',
         password: backedUp.password ?? '',
       };

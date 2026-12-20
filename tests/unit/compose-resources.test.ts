@@ -294,6 +294,24 @@ describe('accessory builders', () => {
     expect(db.definition.password).toBe('secret');
   });
 
+  it('sets database and databasePerApp immutably, each clearing the other', () => {
+    const base = postgres('database');
+    const named = base.database('shop');
+    const perApp = named.databasePerApp();
+    const namedAgain = perApp.database('shop_2');
+
+    expect(named).not.toBe(base);
+    expect(base.definition.database).toBeUndefined();
+    expect(named.definition.database).toBe('shop');
+    expect(named.definition.databasePerApp).toBeUndefined();
+    expect(perApp).not.toBe(named);
+    expect(perApp.definition.databasePerApp).toBe(true);
+    expect(perApp.definition.database).toBeUndefined();
+    expect(named.definition.database).toBe('shop');
+    expect(namedAgain.definition.database).toBe('shop_2');
+    expect(namedAgain.definition.databasePerApp).toBeUndefined();
+  });
+
   it('places redis on a server immutably', () => {
     const production = server('production');
     const cache = redis('cache').on(production);

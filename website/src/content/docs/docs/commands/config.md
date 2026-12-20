@@ -11,7 +11,7 @@ npx shipnode config path
 
 | Subcommand | Purpose |
 |---|---|
-| `show` | Print the resolved config (all defaults filled in). |
+| `show` | Print the resolved config (all defaults filled in). Secrets are masked; add `--reveal` to print them. |
 | `validate` | Validate the config file against the schema; non-zero exit on error. |
 | `path` | Print the absolute path to the config file shipnode will load. |
 

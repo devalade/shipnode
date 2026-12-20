@@ -60,7 +60,9 @@ describe('init — generated config', () => {
       expect(config.accessories).toBeDefined();
       expect(Object.keys(config.accessories ?? {}).sort()).toEqual(['cache', 'database']);
       expect(config.apps[0].dependsOn).toEqual(['database', 'cache']);
-      expect(config.apps[0].pm2?.apps[0].env?.DATABASE_URL).toContain('127.0.0.1:5432');
+      const databaseUrl = config.apps[0].pm2?.apps[0].env?.DATABASE_URL ?? '';
+      expect(databaseUrl).toContain('@127.0.0.1:5432/shop');
+      expect(databaseUrl.startsWith('postgres://shop:')).toBe(true);
       expect(config.apps[0].pm2?.apps[0].env?.REDIS_URL).toBe('redis://127.0.0.1:6379');
     } finally {
       if (previousPassword === undefined) {

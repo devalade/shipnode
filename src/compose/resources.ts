@@ -455,6 +455,8 @@ export interface PostgresAccessoryDefinition extends AccessoryDefinitionBase {
   readonly service: 'postgres';
   readonly password?: string;
   readonly backup?: BackupConfig;
+  readonly database?: string;
+  readonly databasePerApp?: boolean;
 }
 
 export interface RedisAccessoryDefinition extends AccessoryDefinitionBase {
@@ -518,6 +520,14 @@ export class PostgresResource extends AccessoryBase<PostgresResource, PostgresAc
 
   backup(options: BackupConfig): PostgresResource {
     return this.withDefinition({ ...this.definition, backup: { ...options } });
+  }
+
+  database(name: string): PostgresResource {
+    return this.withDefinition({ ...this.definition, database: name, databasePerApp: undefined });
+  }
+
+  databasePerApp(): PostgresResource {
+    return this.withDefinition({ ...this.definition, databasePerApp: true, database: undefined });
   }
 }
 

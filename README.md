@@ -370,7 +370,9 @@ const api = backend('api').on(production).connect(search); // gets SEARCH_HOST a
 |---|---|---|
 | `.on(server)` | all | Where it runs |
 | `.version(v)` | postgres, redis | Image tag |
-| `.password(value)` | postgres | Required |
+| `.password(value)` | postgres | Required to deploy. Change it and the next deploy rotates it |
+| `.database(name)` | postgres | Give connected apps a non-superuser role and database of this name |
+| `.databasePerApp()` | postgres | Give each connected app its own role and database |
 | `.backup(opts)` | postgres | S3 / R2 backups (snapshot or incremental restic) |
 | `.image(ref)`, `.port(n)`, `.env(record)`, `.volumes(mounts)`, `.command(cmd)`, `.healthCheck(cmd)` | accessory | Docker settings |
 
@@ -589,7 +591,7 @@ The default workflow deploys code without copying application secrets through Gi
 ### Configuration
 
 ```bash
-shipnode config show                  # Print resolved workspace + every app
+shipnode config show                  # Print resolved workspace + every app (secrets masked; --reveal shows them)
 shipnode config show --app api        # Narrow to a single app in a multi-app workspace
 shipnode config validate              # Validate config file
 shipnode config path                  # Print path to config file

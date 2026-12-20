@@ -419,6 +419,16 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         signature: 'backup(options: BackupConfig): PostgresResource',
         summary: 'Back up the workspace database and shared files to S3.',
       },
+      {
+        name: 'database',
+        signature: 'database(name: string): PostgresResource',
+        summary: 'Create a non-superuser role and database with this name for connected apps.',
+      },
+      {
+        name: 'databasePerApp',
+        signature: 'databasePerApp(): PostgresResource',
+        summary: 'Give each connected app its own role and database named after the app.',
+      },
     ],
   },
   {

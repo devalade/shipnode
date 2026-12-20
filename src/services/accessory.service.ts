@@ -109,6 +109,9 @@ export class AccessoryService {
           `sudo docker exec ${shellQuote(getAccessoryContainerName(name))} sh -lc ${shellQuote(accessory.healthCheck.command)}`,
         );
       }
+      if (accessory.init) {
+        await this.executor.execOrThrow(accessory.init.command);
+      }
     }
     if (this.firewallScript !== undefined) {
       await this.executor.execOrThrow(this.firewallScript);
