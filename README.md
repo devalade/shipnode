@@ -42,81 +42,87 @@ That's it. All you need is a fresh Ubuntu/Debian VPS you can `ssh root@<ip>` int
 
 - `setup` logs in as `root` the first time, because the `deploy` user it creates doesn't exist yet. After that, everything runs as `deploy`.
 - On the first deploy, your local `.env` is uploaded to the server. After you change it, run `shipnode env` to push it again.
-- The health check passes once your app answers HTTP on its port. Add `.healthCheck('/health')` to require a real 2xx from a specific route.
+- The health check passes once your app answers HTTP on its port. Add `.healthCheck('/health')` to the backend to require a real 2xx from a specific route.
 - `shipnode harden` (optional) disables root and password SSH and turns on a firewall.
 
 ## Configuration
 
-`shipnode init` creates a `shipnode.config.ts` in your project root. You can also write it by hand using the fluent builder:
+`shipnode init` creates a `shipnode.config.ts` in your project root. A config is a list of **resources**: servers, apps and the services they use. Each is a plain value you name, pass around and connect.
 
-### Single app (simple)
+### One app
 
 ```ts
-import { shipnode } from '@devalade/shipnode';
+import { backend, defineConfig, server } from '@devalade/shipnode';
 
-export default shipnode
-  .backend()
-  .ssh({ host: '1.2.3.4', user: 'deploy' })
-  .deployTo('/var/www/myapp')
-  .pm2('myapp', { instances: 2 })
+const production = server('production').ssh('1.2.3.4');
+
+const api = backend('api')
+  .on(production)
   .port(3000)
   .domain('api.example.com')
   .healthCheck('/health')
-  .nodeVersion('22')
-  .pkgManager('pnpm')
-  .build();
+  .instances(2);
+
+export default defineConfig([api], {
+  remotePath: '/var/www/myapp',
+  nodeVersion: '22',
+  pkgManager: 'pnpm',
+});
 ```
 
-### Multi-app workspace
+Every method returns a new resource, so keep the result: `const api = backend('api').port(3000)`. Calling `api.port(3000)` on its own line changes nothing.
 
-A monorepo with two apps? Use `.apps([...])` to deploy them together:
+### Several apps, a database and a cache
 
 ```ts
-const api = shipnode
-  .app()
-  .backend()
-  .name('api')
-  .appRoot('apps/backend')
+import { backend, defineConfig, frontend, postgres, redis, server, worker } from '@devalade/shipnode';
+
+const production = server('production').ssh('1.2.3.4');
+
+const db = postgres('database').on(production).password(process.env.DB_PASSWORD);
+const cache = redis('cache').on(production);
+
+const api = backend('api')
+  .source('apps/backend')
+  .on(production)
   .domain('api.example.com')
-  .port(3333)
-  .pm2('api')
+  .connect(db, cache)
   .preDeploy(async ({ exec }) => exec('node ace.js migration:run --force'));
 
-const web = shipnode
-  .app()
-  .frontend()
-  .name('web')
-  .appRoot('apps/frontend')
-  .domain('www.example.com');
+const jobs = worker('jobs').source('apps/jobs').on(production).connect(cache);
 
-export default shipnode
-  .ssh({ host: '1.2.3.4', user: 'deploy' })
-  .deployTo('/var/www/example')
-  .nodeVersion('22')
-  .pkgManager('pnpm')
-  .apps([api, web])
-  .cloudflare({ zone: 'example.com', tunnelName: 'example' })
-  .database({ type: 'postgres', host: 'localhost', port: 5432, name: 'example', user: 'example' })
-  .build();
+const web = frontend('web')
+  .source('apps/frontend')
+  .on(production)
+  .domain('www.example.com')
+  .connect(api);
+
+export default defineConfig([web, api, jobs], {
+  remotePath: '/var/www/example',
+  nodeVersion: '22',
+  pkgManager: 'pnpm',
+});
 ```
 
-Each app gets its own release directory, Caddy site, PM2 ecosystem, and health check. Deploy everything with `shipnode deploy`, or target one app with `shipnode deploy --app api`.
+- `.connect()` deploys the target first and hands the app its address: `api` gets `DATABASE_URL` and `REDIS_URL`, and the `web` build gets `API_URL`. See [Composition](https://shipnode.dev/docs/composition/) for every variable.
+- A backend without `.port()` gets a free port.
+- Resources reached through `.on()` and `.connect()` are included without being listed.
+- Each app gets its own release directory, Caddy site, PM2 ecosystem and health check. Deploy everything with `shipnode deploy`, or one app with `shipnode deploy --app api`.
+- `shipnode graph` prints the resources, where they run and the deploy order without connecting to a server.
 
 ### Opt-in: wattpm runtime
 
 Run the web app as worker threads sharing one port (`SO_REUSEPORT`) instead of PM2 processes — no supervisor in the request path and no per-process V8 duplication. PM2 remains the default.
 
 ```ts
-export default shipnode
-  .backend()
-  .ssh({ host: '1.2.3.4', user: 'deploy' })
-  .deployTo('/var/www/myapp')
-  .pm2('myapp', { instances: 4, maxMemory: '512M' }) // instances = worker threads
+const api = backend('api')
+  .on(production)
   .port(3000)
   .domain('api.example.com')
-  .runtime('watt', { main: 'dist/server.js' })         // file each thread loads; must listen on process.env.PORT
-  .worker({ name: 'mailer', command: 'node dist/worker.js' }) // runs as its own systemd unit
-  .build();
+  .instances(4)                       // worker threads
+  .maxMemory('512M')
+  .watt({ main: 'dist/server.js' })   // file each thread loads; must listen on process.env.PORT
+  .process({ name: 'mailer', command: 'node dist/worker.js' }); // runs as its own systemd unit
 ```
 
 Shipnode installs `wattpm` and `@platformatic/node` for you if your app doesn't list them; add them to your own dependencies to pin the versions. Zero-downtime blue-green, `rollback`, `logs`, `stop` and `env` work as with PM2; supervision is systemd (`shipnode-<app>[-<colour>]`). Scaling past one worker needs Linux. See `docs/adr/0009-watt-runtime.md` for the trade-offs.
@@ -126,176 +132,127 @@ Shipnode installs `wattpm` and `@platformatic/node` for you if your app doesn't 
 Deploy a Worker built for Cloudflare to your own VPS with [OpenOrange](https://www.npmjs.com/package/open-orange). Durable Objects, D1 and KV are stored in a Rivet engine that shipnode runs on each server (`shipnode-rivet`, loopback only).
 
 ```ts
-export default shipnode
-  .orange({ config: 'wrangler.deploy.jsonc' })  // the config `orange deploy` packages
-  .ssh({ host: '1.2.3.4', user: 'deploy' })
-  .deployTo('/var/www/game')
-  .pm2('game')
+const game = backend('game')
+  .on(production)
   .port(3010)
   .domain('game.example.com')
-  .plainHttp()                                    // only behind Cloudflare's Flexible mode
-  .build();
+  .orange({ config: 'wrangler.deploy.jsonc' })  // the config `orange deploy` packages
+  .plainHttp();                                 // only behind Cloudflare's Flexible mode
 ```
 
 The app needs `open-orange` in its devDependencies. `shipnode setup` installs Docker for the engine; `deploy` builds locally, packages with `orange deploy --dry-run`, uploads the release, and runs `orange serve` under PM2 with the usual blue-green flip. Configs using `images`, `vectorize` or `artifacts` are refused: OpenOrange cannot run them. Keep apps with state on one server. See `docs/adr/0011-orange-runtime-and-effect.md`.
 
 ### Web + workers
 
-A backend can run additional long-running processes alongside the web server. PM2 supervises all of them under one deployment.
+There are two ways to run a long-running process next to a web app.
+
+A `worker()` is its own app: its own source folder, releases and deploys.
 
 ```ts
-export default shipnode
-  .backend()
-  .ssh({ host: '1.2.3.4', user: 'deploy' })
-  .deployTo('/var/www/myapp')
-  .pm2('myapp', { instances: 2 })
-  .port(3000)
-  .worker({ name: 'mailer', command: 'node dist/worker.js' })
-  .worker({ name: 'cron', command: 'node dist/cron.js', env: { JOB: 'cleanup' } })
-  .build();
+const jobs = worker('jobs').source('apps/jobs').on(production).start('node dist/worker.js');
 ```
 
-After deploy, `shipnode status` lists every app, and `shipnode restart` / `stop` / `logs` operate on the whole deployment by default. Use `--process <name>` to target a single one (use the short name from your config — shipnode handles the PM2-side naming):
+`.process()` adds a process inside a backend. It ships with the backend's code and restarts with it.
+
+```ts
+const api = backend('myapp')
+  .on(production)
+  .port(3000)
+  .instances(2)
+  .process({ name: 'mailer', command: 'node dist/worker.js' })
+  .process({ name: 'cron', command: 'node dist/cron.js', env: { JOB: 'cleanup' } });
+```
+
+After deploy, `shipnode status` lists every process, and `shipnode restart` / `stop` / `logs` operate on the whole deployment by default. Use `--process <name>` to target a single one (use the short name from your config — shipnode handles the PM2-side naming):
 
 ```bash
 shipnode logs --process mailer
 shipnode restart --process cron
 ```
 
-> **Note on PM2 naming.** PM2 has a flat global namespace, so two deployments on the same host with a `worker` entry would collide. To prevent that, shipnode prefixes worker names with the deployment namespace when registering them with PM2. A config with `.pm2('api')` + `.worker({name: 'mailer'})` shows up in `pm2 list` as `api` and `api-mailer`. You always use the short name (`mailer`) in shipnode commands.
-
-A backend can also be **worker-only** (no web server, no domain) — useful for queue consumers or cron runners. Just omit `.port(...)` and `.domain(...)`:
-
-```ts
-export default shipnode
-  .backend()
-  .ssh({ host: '1.2.3.4', user: 'deploy' })
-  .deployTo('/var/www/queue-runner')
-  .worker({ name: 'jobs', command: 'node dist/worker.js' })
-  .build();
-```
+> **Note on PM2 naming.** PM2 has a flat global namespace, so two deployments on the same host with a `mailer` entry would collide. To prevent that, shipnode prefixes extra process names with the app name when registering them with PM2. `backend('api')` with `.process({ name: 'mailer' })` shows up in `pm2 list` as `api` and `api-mailer`. You always use the short name (`mailer`) in shipnode commands.
 
 ### Multiple environments (staging, production, …)
 
-Shipnode itself stays out of the environment concept — every command takes `--config <path>`, and you keep one config file per environment.
+Every command takes `--config <path>`, so keep one config file per environment and share the parts that are the same as ordinary functions.
 
-```
-shipnode.staging.config.ts
-shipnode.production.config.ts
+```ts
+// shipnode.shared.ts
+import { backend, defineConfig, server } from '@devalade/shipnode';
+
+export function environment(name: string, host: string, domain: string, instances: number) {
+  const box = server(name).ssh(host);
+  const api = backend(`myapp-${name}`)
+    .on(box)
+    .port(3000)
+    .domain(domain)
+    .envFile(`.env.${name}`)
+    .instances(instances);
+  return defineConfig([api], { remotePath: `/var/www/${name}`, environment: name });
+}
 ```
 
 ```ts
 // shipnode.staging.config.ts
-import { shipnode } from '@devalade/shipnode';
+import { environment } from './shipnode.shared';
 
-export default shipnode
-  .backend()
-  .ssh({ host: 'staging.example.com', user: 'deploy' })
-  .deployTo('/var/www/staging')
-  .pm2('myapp-staging', { instances: 1 })
-  .port(3000)
-  .domain('staging.example.com')
-  .envFile('.env.staging')
-  .build();
+export default environment('staging', 'staging.example.com', 'staging.example.com', 1);
 ```
 
 ```ts
 // shipnode.production.config.ts
-import { shipnode } from '@devalade/shipnode';
+import { environment } from './shipnode.shared';
 
-export default shipnode
-  .backend()
-  .ssh({ host: 'prod.example.com', user: 'deploy' })
-  .deployTo('/var/www/prod')
-  .pm2('myapp', { instances: 2, maxMemory: '1G' })
-  .port(3000)
-  .domain('api.example.com')
-  .envFile('.env.production')
-  .build();
+export default environment('production', 'prod.example.com', 'api.example.com', 2);
 ```
 
 ```bash
 shipnode deploy   --config shipnode.staging.config.ts
 shipnode logs     --config shipnode.staging.config.ts
-shipnode rollback --config shipnode.production.config.ts
+shipnode rollback --config shipnode.production.config.ts --app myapp-production
 ```
 
-Or factor the shared parts out and switch on an env var when you have many environments:
-
-```ts
-// shipnode.config.ts
-import { shipnode } from '@devalade/shipnode';
-
-const ENV = process.env.SHIPNODE_ENV ?? 'production';
-
-const targets = {
-  staging:    { host: 'staging.example.com', remotePath: '/var/www/staging', domain: 'staging.example.com', envFile: '.env.staging',    instances: 1 },
-  production: { host: 'prod.example.com',    remotePath: '/var/www/prod',    domain: 'api.example.com',     envFile: '.env.production', instances: 2 },
-} as const;
-
-const t = targets[ENV as keyof typeof targets];
-if (!t) throw new Error(`Unknown SHIPNODE_ENV: ${ENV}`);
-
-export default shipnode
-  .backend()
-  .ssh({ host: t.host, user: 'deploy' })
-  .deployTo(t.remotePath)
-  .pm2(`myapp-${ENV}`, { instances: t.instances })
-  .port(3000)
-  .domain(t.domain)
-  .envFile(t.envFile)
-  .build();
-```
-
-```bash
-SHIPNODE_ENV=staging    shipnode deploy
-SHIPNODE_ENV=production shipnode deploy
-```
-
-The PM2 namespace prefix (`myapp-staging` vs `myapp`) keeps the processes distinct if you ever co-locate environments on one host.
+Distinct app names (`myapp-staging`, `myapp-production`) keep the processes apart if you ever put both environments on one host.
 
 ### Frontend apps
 
 ```ts
-import { shipnode } from '@devalade/shipnode';
+import { defineConfig, frontend, server } from '@devalade/shipnode';
 
-export default shipnode
-  .frontend()
-  .ssh({ host: '1.2.3.4', user: 'deploy' })
-  .deployTo('/var/www/myapp')
-  .domain('example.com')
-  .buildDir('dist')
-  .build();
+const production = server('production').ssh('1.2.3.4');
+
+export default defineConfig(
+  [frontend('site').on(production).domain('example.com').buildDir('dist')],
+  { remotePath: '/var/www/myapp' },
+);
 ```
 
 ### Horizontal scaling (fleets)
 
-Give an app more than one host in its `on` target and it becomes a **fleet**: the same app on N servers, deployed by rolling through the replicas one at a time. Blue-green runs *within* each replica, so a replica keeps serving until the new release passes its health check — nothing is taken out of rotation to deploy it.
+Put an app on a `fleet()` and it runs on every server in it, deployed by rolling through the replicas one at a time. Blue-green runs *within* each replica, so a replica keeps serving until the new release passes its health check — nothing is taken out of rotation to deploy it.
 
 ```ts
-import { shipnode, app } from '@devalade/shipnode';
+import { backend, defineConfig, fleet, postgres, server } from '@devalade/shipnode';
 
-export default shipnode
-  .servers({
-    user: 'deploy',
-    hosts: ['1.2.3.4', '1.2.3.5', '1.2.3.6'],
-  })
-  .deployTo('/var/www/example')
-  .accessories({
-    postgres: { image: 'postgres:16', on: '1.2.3.6', port: '0.0.0.0:5432:5432' },
-  })
-  .apps([
-    app().backend().name('api').on('1.2.3.4', '1.2.3.5').port(3333)
-      .domain('api.example.com')
-      .dependsOn(['postgres'])
-      .worker({ name: 'mailer', command: 'node dist/worker.js' })
-      .worker({ name: 'cron', command: 'node dist/cron.js', placement: 'primary' })
-      .beforeFleet(async ({ exec }) => { await exec('pnpm db:apply'); }),
-  ])
-  .build();
+const a = server('web-a').ssh('1.2.3.4');
+const b = server('web-b').ssh('1.2.3.5');
+const dbServer = server('db').ssh('1.2.3.6');
+
+const db = postgres('database').on(dbServer).password(process.env.DB_PASSWORD);
+
+const api = backend('api')
+  .on(fleet('web').add(a, b))
+  .port(3333)
+  .domain('api.example.com')
+  .connect(db)
+  .process({ name: 'mailer', command: 'node dist/worker.js' })
+  .process({ name: 'cron', command: 'node dist/cron.js', placement: 'primary' })
+  .beforeFleet(async ({ exec }) => { await exec('pnpm db:apply'); });
+
+export default defineConfig([api], { remotePath: '/var/www/example' });
 ```
 
-`shipnode deploy` now rolls: deploy the first replica (blue-green, health-checked) → deploy the next → … The host string is the server's identity everywhere — `on`, `--on`, accessory `on`, status output — and the order of `hosts` is the roll order.
+`shipnode deploy` now rolls: deploy the first replica (blue-green, health-checked) → deploy the next → … The server name is its identity everywhere — `--on web-a`, status output — and the order of `.add()` is the roll order.
 
 **You bring the load balancer.** Shipnode never talks to it. Point your Hetzner / DigitalOcean / ALB / nginx load balancer at each replica on port 80 and set its health check to your app's own health path (e.g. `/health`). No provider APIs, no credentials, and no shipnode-specific settings on the load balancer — the full setup and verification walkthrough is in the [load balancer guide](https://shipnode.dev/docs/load-balancer).
 
@@ -307,37 +264,31 @@ Replicas serve plain HTTP and never request a certificate — five replicas all 
 
 Each replica installs and builds, so a three-replica roll takes roughly three times a single deploy. `shipnode ci github` sizes the workflow timeout accordingly.
 
-| Setting | Default | Description |
-|---|---|---|
-| `.servers({ user, hosts, ... })` | user `root`, port `22` | Every server: `hosts` is one string or a list, and `user`, `port`, `identityFile`, `proxyMode`, `proxyCommand` beside it are the defaults for all of them |
-| `hosts: [{ host, ... }]` | the shared settings | One host departing from the defaults. `user@host` on a plain string is the shorthand for overriding just the user |
-| `on` | — | The hosts an app runs on. More than one = fleet |
-
 #### Hooks that must run once
 
 `preDeploy` runs **once per replica** — a migration there runs three times on a three-server fleet. Use `.beforeFleet()` (runs on the first replica, before the new code goes live anywhere) and `.afterFleet()` (runs on the last, once every replica is updated). A roll that fails partway never reaches `afterFleet`.
 
 #### Workers that must run once
 
-`.worker({ placement: 'primary' })` pins a process to the first host in the fleet. Use it for crons and schedulers, where N copies means every job fires N times. Queue workers competing for jobs want the default (`'all'`).
+`.process({ placement: 'primary' })` and `worker('cron').placement('primary')` pin a process to the first server in the fleet. Use it for crons and schedulers, where N copies means every job fires N times. Queue workers competing for jobs want the default (`'all'`).
 
-#### Talking to accessories on another server
+#### Talking to services on another server
 
-Each app is given `SHIPNODE_<ACCESSORY>_HOST` for every accessory it `dependsOn` — `127.0.0.1` when co-located, the accessory server's host when not. Read it in your connection string and moving Postgres to its own box becomes a config change:
+`.connect(db)` gives the app a `DATABASE_URL` that already points at the right machine: `127.0.0.1` when the database is on the same server, the other server's address when it is not. Moving Postgres to its own box is a one-line change to `.on()`.
+
+If your provider gives servers a private network, declare it and traffic stays off the public internet:
 
 ```ts
-const url = `postgres://app:${pw}@${process.env.SHIPNODE_POSTGRES_HOST}:5432/app`;
+const dbServer = server('db').ssh('1.2.3.6').privateAddress('10.0.0.6');
 ```
 
-Bind the accessory somewhere reachable (`'0.0.0.0:5432:5432'`, not `'127.0.0.1:5432:5432'` — shipnode rejects the latter when a replica on another host depends on it).
-
-> **Deploy closes the port to everyone else.** Docker publishes container ports straight past UFW — a `ufw allow from …` rule is accepted, shows in `ufw status`, and restricts nothing. So `shipnode deploy` writes `DOCKER-USER` rules right after the accessory starts, the chain Docker actually consults, allowing only the servers whose apps depend on it. `shipnode harden` adds the matching UFW rules.
+> **Deploy closes the port to everyone else.** Docker publishes container ports straight past UFW — a `ufw allow from …` rule is accepted, shows in `ufw status`, and restricts nothing. So `shipnode deploy` writes `DOCKER-USER` rules right after the service starts, the chain Docker actually consults, allowing only the servers whose apps connect to it. `shipnode harden` adds the matching UFW rules.
 
 #### Fleet commands
 
 ```bash
 shipnode deploy                      # roll every replica
-shipnode deploy --on 1.2.3.4         # deploy one replica
+shipnode deploy --on web-a           # deploy one replica
 shipnode status                      # per-replica release, flags skew
 shipnode rollback --app api          # roll the rollback across the fleet
 ```
@@ -346,34 +297,98 @@ shipnode rollback --app api          # roll the rollback across the fleet
 
 See [ADR-0007](docs/adr/0007-fleet-replication.md) and [ADR-0008](docs/adr/0008-reactive-health.md) for the design and its limits.
 
+### Other services
+
+`postgres()` and `redis()` are built in. Anything else that runs as a Docker image is an `accessory()`:
+
+```ts
+const search = accessory('search')
+  .on(production)
+  .image('getmeili/meilisearch:v1.11')
+  .port(7700)
+  .volumes(['shipnode-search-data:/meili_data']);
+
+const api = backend('api').on(production).connect(search); // gets SEARCH_HOST and SEARCH_PORT
+```
+
 ### All options
+
+**Resources**
+
+| Resource | What it is |
+|---|---|
+| `server(name)` | A machine reached over SSH |
+| `fleet(name).add(server, …)` | Several servers running the same app |
+| `backend(name)` | A Node.js web app |
+| `frontend(name)` | A static site, built locally |
+| `worker(name)` | A long-running process with no port |
+| `postgres(name)`, `redis(name)` | A database or cache in Docker |
+| `accessory(name)` | Any other Docker image |
+
+**Server**
 
 | Method | Default | Description |
 |---|---|---|
-| `.backend()` / `.frontend()` | — | App type |
-| `.ssh({ host, user, port?, identityFile? })` | port 22 | SSH connection |
-| `.deployTo(path)` | `/var/www/app` | Remote deploy path |
-| `.pm2(name, opts?)` | — | PM2 process name + options (the web app) |
-| `.port(n)` | `3000` | Backend port (marks the entry as the web app) |
-| `.worker({ name, command, ... })` | — | Add a worker process supervised alongside the web app |
-| `.domain(d)` | — | Domain for Caddy config |
-| `.nodeVersion(v)` | `lts` | Node version (via mise) |
-| `.pkgManager(pm, opts?)` | auto-detected | `npm` \| `yarn` \| `pnpm` \| `bun`; `opts.installCommand` overrides the install command |
-| `.installCommand(cmd)` | derived from pkg manager | Override the install command run on the server (e.g. `'npm ci --legacy-peer-deps'`). Equivalent to `pkgManager(pm, { installCommand: cmd })` |
-| `.buildDir(dir)` | auto-detected | Frontend build output dir |
-| `.zeroDowntime(altPort?)` | automatic for Caddy backends | Force blue-green releases and optionally choose the green port |
-| `.blueGreenRetention('warm' \| 'rollback' \| 'none')` | `'warm'` | What happens to the old colour after the switch: stop it but keep its release so `rollback` can start it again (`warm`), keep it running for an instant flip (`rollback`), or stop it with no rollback (`none`) |
-| `.noZeroDowntime()` | — | Opt out and recreate PM2 processes during deploy |
-| `.healthCheck(path, opts?)` | `/health`, 30s, 3 retries; any response below 500 passes until you set a path | Post-deploy health check — a configured path must return 2xx/3xx |
-| `.noHealthCheck()` | — | Skip health check |
-| `.envFile(f)` | `.env` | Local .env file to upload (automatically on the first deploy) |
-| `.sharedDirs(dirs)` | — | Dirs persisted across releases |
-| `.sharedFiles(files)` | — | Files persisted across releases |
-| `.database(opts)` | — | Database connection config |
-| `.backup(opts)` | — | S3 / R2 backup config (snapshot or incremental restic) |
-| `.cloudflare(opts)` | — | Cloudflare Tunnel config |
-| `.preDeploy(fn)` | — | Hook: runs before symlink switch |
-| `.postDeploy(fn)` | — | Hook: runs after deploy |
+| `.ssh(host, user?)` | user `deploy` | SSH address and login user |
+| `.port(n)` | `22` | SSH port |
+| `.identityFile(path)` | your default key | SSH private key |
+| `.privateAddress(address)` | — | Address other servers use to reach this one |
+| `.cloudflareAccess(proxyCommand?)` | — | Connect through Cloudflare Access |
+
+**Apps**
+
+| Method | On | Default | Description |
+|---|---|---|---|
+| `.on(server \| fleet)` | all | the only server | Where it runs |
+| `.source(dir)` | all | repository root | The app's folder in a monorepo |
+| `.connect(...resources)` | all | — | Deploy after these and receive their addresses |
+| `.domain(d)` | all | — | Domain for the Caddy site (HTTPS is automatic) |
+| `.envFile(f)` | all | `.env` | Local .env file to upload (automatically on the first deploy) |
+| `.env(record)` | all | — | Extra variables; a frontend gets them at build time |
+| `.sharedDirs(dirs)` / `.sharedFiles(files)` | all | — | Paths kept across releases |
+| `.keepReleases(n)` | all | `5` | Releases kept on the server |
+| `.preDeploy(fn)` / `.postDeploy(fn)` | all | — | Hooks around the release switch |
+| `.beforeFleet(fn)` / `.afterFleet(fn)` | all | — | Hooks that run once per roll |
+| `.plainHttp()` / `.caddy({ append })` | all | — | Serve HTTP only; add raw Caddy directives |
+| `.port(n)` | backend | a free port | Port the web process listens on |
+| `.start(cmd)` | backend, worker | from `package.json` | Start command |
+| `.instances(n)` | backend, worker | `1` | Process count |
+| `.maxMemory(limit)` | backend, worker | — | Restart above this, e.g. `'512M'` |
+| `.healthCheck(path, opts?)` | backend | any response below 500 passes | Require 2xx/3xx from a path; `opts` are `timeout`, `retries`, `startupDelay` |
+| `.healthCheck(false)` | backend | — | Skip the health check |
+| `.zeroDowntime(on?)` | backend | automatic with a domain | Force blue-green on, or `false` to recreate processes |
+| `.blueGreenRetention('warm' \| 'rollback' \| 'none')` | backend | `'warm'` | What happens to the old colour after the switch |
+| `.process({ name, command, … })` | backend | — | Extra process shipped with the backend |
+| `.prebuilt(paths?)` | backend | — | Upload a local build instead of building on the server |
+| `.watt({ main })` / `.orange({ config })` | backend | PM2 | Alternative runtimes |
+| `.placement('primary')` | worker | `'all'` | Run on the first fleet server only |
+| `.buildDir(dir)` | frontend | auto-detected | Build output folder |
+
+**Services**
+
+| Method | On | Description |
+|---|---|---|
+| `.on(server)` | all | Where it runs |
+| `.version(v)` | postgres, redis | Image tag |
+| `.password(value)` | postgres | Required |
+| `.backup(opts)` | postgres | S3 / R2 backups (snapshot or incremental restic) |
+| `.image(ref)`, `.port(n)`, `.env(record)`, `.volumes(mounts)`, `.command(cmd)`, `.healthCheck(cmd)` | accessory | Docker settings |
+
+**Workspace** — the second argument of `defineConfig`
+
+| Option | Default | Description |
+|---|---|---|
+| `remotePath` | `/var/www/app` | Remote deploy path |
+| `nodeVersion` | `lts` | Node version (via mise) |
+| `pkgManager` | auto-detected | `npm` \| `yarn` \| `pnpm` \| `bun` |
+| `installCommand` | from the package manager | Install command run on the server |
+| `environment` | `production` | Name passed to hooks as `env` |
+| `cloudflare` | — | Cloudflare Tunnel config |
+| `registry` | — | Private Docker registry login |
+
+### Coming from the 3.x builder
+
+Configs written with `shipnode.backend()…build()` keep working, but the builder is deprecated and new settings land on resources only. [Composition](https://shipnode.dev/docs/composition/) has the mapping.
 
 ## Commands
 
@@ -466,15 +481,15 @@ Two strategies are supported:
 #### Snapshot strategy
 
 ```ts
-export default shipnode
-  // ...
+const db = postgres('database')
+  .on(production)
+  .password(process.env.DB_PASSWORD)
   .backup({
     s3Bucket: 'my-backups',
     s3Prefix: 'myapp/',
     schedule: 'daily',        // hourly | daily | weekly
     retentionDays: 14,
-  })
-  .build();
+  });
 ```
 
 Requires `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` in your local env and the `aws` CLI on the server (setup installs it).
@@ -484,8 +499,9 @@ Requires `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` in your local env and the
 Cloudflare R2 pairs well with restic — S3-compatible API, zero egress fees, so full-repo restores stay cheap.
 
 ```ts
-export default shipnode
-  // ...
+const db = postgres('database')
+  .on(production)
+  .password(process.env.DB_PASSWORD)
   .backup({
     strategy: 'restic',
     s3Bucket: 'my-backups',
@@ -494,8 +510,7 @@ export default shipnode
     keepDaily: 7,
     keepWeekly: 4,
     keepMonthly: 6,
-  })
-  .build();
+  });
 ```
 
 Requires three env vars locally at `setup` time:
@@ -537,15 +552,14 @@ Requires a `CLOUDFLARE_API_TOKEN` env var with:
 Create it at https://dash.cloudflare.com/profile/api-tokens.
 
 ```ts
-export default shipnode
-  // ...
-  .cloudflare({
+export default defineConfig([api], {
+  cloudflare: {
     zone: 'example.com',
-    tunnelName: 'myapp',       // optional, defaults to a slug of ssh.host
+    tunnelName: 'myapp',       // optional, defaults to a slug of the server's host
     sshHostname: 'ssh.example.com', // optional — adds an ssh://localhost:22 ingress
     lockdownFirewall: true,    // Restrict inbound to CF IPs only
-  })
-  .build();
+  },
+});
 ```
 
 ```bash
@@ -594,29 +608,27 @@ shipnode upgrade               # Upgrade to the latest version
 Run code before or after the symlink switch:
 
 ```ts
-export default shipnode
-  .backend()
-  // ...
+const api = backend('api')
+  .on(production)
+  .domain('api.example.com')
   .preDeploy(async ({ exec }) => {
     await exec('npx prisma migrate deploy');
   })
-  .postDeploy(async ({ exec, config }) => {
-    await exec(`curl -s https://${config.domain}/health`);
-  })
-  .build();
+  .postDeploy(async ({ exec }) => {
+    await exec('curl -s https://api.example.com/health');
+  });
 ```
 
 ## Zero-downtime releases
 
-Backends with a domain and a PM2 web port use blue-green releases automatically. Shipnode starts the new web process on the idle port, checks it, and reloads Caddy only after it is healthy. Apps without a domain and worker-only apps keep the PM2 recreate path. Use `.noZeroDowntime()` to opt out explicitly; raw configuration may set `zeroDowntime: false`.
+Backends with a domain and a PM2 web port use blue-green releases automatically. Shipnode starts the new web process on the idle port, checks it, and reloads Caddy only after it is healthy. Apps without a domain and worker-only apps keep the PM2 recreate path. Use `.zeroDowntime(false)` to opt out explicitly.
 
-By default (`warm`) the old colour is stopped a few seconds after Caddy switches traffic, so only one copy of the web app is in memory. Its release stays on disk, and `shipnode rollback` starts it again, waits for its health check, then flips traffic — seconds, not a redeploy. This is the model Kamal uses. On an eligible Caddy backend, `.zeroDowntime(altPort?)` remains available to force the mode and choose the alternate port. By default, Shipnode uses a less commonly occupied port offset by 10,000 (`3000 → 13000`); near the top of the TCP range it subtracts 10,000 instead.
+By default (`warm`) the old colour is stopped a few seconds after Caddy switches traffic, so only one copy of the web app is in memory. Its release stays on disk, and `shipnode rollback` starts it again, waits for its health check, then flips traffic — seconds, not a redeploy. This is the model Kamal uses. On an eligible Caddy backend, `.zeroDowntime()` forces the mode. For the idle colour, Shipnode uses a less commonly occupied port offset by 10,000 (`3000 → 13000`); near the top of the TCP range it subtracts 10,000 instead.
 
 To trade memory for an instant rollback, keep the old colour running:
 
 ```ts
-  .zeroDowntime()
-  .blueGreenRetention('rollback')
+const api = backend('api').on(production).domain('api.example.com').blueGreenRetention('rollback');
 ```
 
 Budget about **2× the web process memory** with `rollback`, since both colours stay resident. `'none'` behaves like `warm` but disables `shipnode rollback` entirely. See [ADR-0010](docs/adr/0010-warm-blue-green-retention.md).

@@ -33,6 +33,7 @@ async function loadEnvIntoProcess(envFilePath: string): Promise<void> {
 async function detectEnvFile(configFile: string, cwd: string): Promise<string> {
   try {
     const content = await readFile(configFile, 'utf-8');
+    // The regex also matches the composition `.envFile('...')` method of the same name.
     const match = content.match(/\.envFile\(\s*['"`]([^'"`]+)['"`]\s*\)/);
     return resolve(cwd, match ? match[1] : '.env');
   } catch {

@@ -9,7 +9,7 @@ import { loadConfig } from '../../src/config/loader.js';
 // validation is the first thing a newcomer sees go wrong.
 describe('init — generated config', () => {
   let dir: string;
-  const builder = join(process.cwd(), 'src/config/builder.ts').replace(/\\/g, '/');
+  const srcIndex = join(process.cwd(), 'src/index.ts').replace(/\\/g, '/');
 
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), 'shipnode-init-'));
@@ -19,13 +19,8 @@ describe('init — generated config', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  // The exported `shipnode` is a single mutable builder, so loading several
-  // configs in one process would leak state between them. Each gets its own.
   async function load(source: string, name: string) {
-    const isolated = source.replace(
-      "import { shipnode } from '@devalade/shipnode';",
-      `import { ShipnodeBuilder } from '${builder}';\nconst shipnode = new ShipnodeBuilder();`,
-    );
+    const isolated = source.replace("'@devalade/shipnode'", `'${srcIndex}'`);
     expect(isolated).not.toBe(source);
     await writeFile(join(dir, name), isolated);
     return loadConfig(dir, name);
@@ -46,19 +41,44 @@ describe('init — generated config', () => {
     expect(config.apps[0].pm2?.apps[0]).toMatchObject({ name: 'shop', port: 4000 });
     expect(config.apps[0].envFile).toBe('.env');
     expect(config.apps[0].healthCheck).toMatchObject({ enabled: true, strict: false });
+    expect(source).toContain('defineConfig(');
+    expect(source).not.toContain('.build()');
     expect(source).not.toContain('healthCheck');
   });
 
   it('writes a backend with a domain, a database and Redis', async () => {
-    const source = generateConfig({
-      app: 'backend', appName: 'shop', sshHost: '1.2.3.4', backendPort: 3000,
-      domain: 'api.example.com', dbType: 'postgres', redis: true,
-    });
-    const config = await load(source, 'full.config.ts');
+    const previousPassword = process.env.DB_PASSWORD;
+    process.env.DB_PASSWORD = 'secret';
+    try {
+      const source = generateConfig({
+        app: 'backend', appName: 'shop', sshHost: '1.2.3.4', backendPort: 3000,
+        domain: 'api.example.com', dbType: 'postgres', redis: true,
+      });
+      const config = await load(source, 'full.config.ts');
 
-    expect(config.apps[0].domain).toBe('api.example.com');
-    expect(config.database).toMatchObject({ type: 'postgres', host: 'localhost', port: 5432, name: 'shop', user: 'shop' });
-    expect(config.redis).toMatchObject({ host: 'localhost', port: 6379 });
+      expect(config.apps[0].domain).toBe('api.example.com');
+      expect(config.accessories).toBeDefined();
+      expect(Object.keys(config.accessories ?? {}).sort()).toEqual(['cache', 'database']);
+      expect(config.apps[0].dependsOn).toEqual(['database', 'cache']);
+      expect(config.apps[0].pm2?.apps[0].env?.DATABASE_URL).toContain('127.0.0.1:5432');
+      expect(config.apps[0].pm2?.apps[0].env?.REDIS_URL).toBe('redis://127.0.0.1:6379');
+    } finally {
+      if (previousPassword === undefined) {
+        delete process.env.DB_PASSWORD;
+      } else {
+        process.env.DB_PASSWORD = previousPassword;
+      }
+    }
+  });
+
+  it('writes a MySQL accessory', async () => {
+    const config = await load(
+      generateConfig({ app: 'backend', appName: 'shop', sshHost: '1.2.3.4', dbType: 'mysql' }),
+      'mysql.config.ts',
+    );
+
+    expect(config.accessories?.mysql.image).toBe('mysql:8');
+    expect(config.accessories?.mysql.port).toBe('127.0.0.1:3306:3306');
   });
 
   it('writes a static site', async () => {
@@ -77,6 +97,22 @@ describe('init — generated config', () => {
       'sqlite.config.ts',
     );
 
-    expect(config.database).toMatchObject({ type: 'sqlite', name: './data.db' });
+    expect(config.apps[0].sharedDirs).toEqual(['data']);
+    expect(Object.keys(config.accessories ?? {})).toHaveLength(0);
+  });
+
+  it('loads an app name with a dash', async () => {
+    const config = await load(
+      generateConfig({ app: 'backend', appName: 'my-shop', sshHost: '1.2.3.4' }),
+      'dashed.config.ts',
+    );
+
+    expect(config.apps[0].name).toBe('my-shop');
+  });
+
+  it('uses the fixed app variable name for an app name with a dot', () => {
+    const source = generateConfig({ app: 'backend', appName: 'my-shop.api', sshHost: '1.2.3.4' });
+
+    expect(source).toContain("const app = backend('my-shop.api')");
   });
 });

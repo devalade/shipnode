@@ -3,24 +3,27 @@ import { Code } from "astro:components";
 import ReleasePreview from "./ReleasePreview.astro";
 
 const examples = [
-  { name: "PM2", mode: ".backend()", options: "" },
-  { name: "wattpm", mode: ".backend()", options: "\n  .runtime('watt', { main: 'dist/server.js' })" },
-  { name: "OpenOrange", mode: ".orange({ config: 'wrangler.jsonc' })", options: "" },
+  { name: "PM2", options: "" },
+  { name: "wattpm", options: "\n  .watt({ main: 'dist/server.js' })" },
+  { name: "OpenOrange", options: "\n  .orange({ config: 'wrangler.jsonc' })" },
 ];
 
-const config = (mode: string, options: string) => `import { shipnode } from '@devalade/shipnode';
+const config = (options: string) => `import { backend, defineConfig, server } from '@devalade/shipnode';
 
-export default shipnode
-  ${mode}
-  .ssh({ host: '203.0.113.10', user: 'deploy' })
-  .deployTo('/var/www/api')
-  .pm2('api', { instances: 2 })
+const production = server('production').ssh('203.0.113.10');
+
+const api = backend('api')
+  .on(production)
   .port(3000)
-  .domain('api.example.com')${options}
+  .domain('api.example.com')
   .healthCheck('/health')
-  .nodeVersion('22')
-  .pkgManager('pnpm')
-  .build();`;
+  .instances(2)${options};
+
+export default defineConfig([api], {
+  remotePath: '/var/www/api',
+  nodeVersion: '22',
+  pkgManager: 'pnpm',
+});`;
 ---
 <section class="starter" id="get-started">
   <div id="try"></div>
@@ -49,9 +52,9 @@ export default shipnode
           </button>
           <span class="notice" role="status"></span>
         </div>
-        {examples.map(({name, mode, options}, i) => (
+        {examples.map(({name, options}, i) => (
           <div data-runtime={name} hidden={i !== 0}>
-            <Code code={config(mode, options)} lang="ts" theme={{
+            <Code code={config(options)} lang="ts" theme={{
               name: 'shipnode',
               type: 'dark',
               colors: { 'editor.background': '#252525', 'editor.foreground': '#efefef' },

@@ -33,19 +33,22 @@ const comparisons = [
         <span>shipnode.config.ts</span>
         <span>production</span>
       </div>
-      <pre><code>import {`{ shipnode }`} from '@devalade/shipnode';
+      <pre><code>import {`{ backend, defineConfig, server }`} from '@devalade/shipnode';
 
-export default shipnode
-  .backend()
-  .ssh({`{ host: '203.0.113.10', user: 'deploy' }`})
-  .deployTo('/var/www/api')
-  .pm2('api', {`{ instances: 2 }`})
+const production = server('production').ssh('203.0.113.10');
+
+const api = backend('api')
+  .on(production)
   .port(3000)
   .domain('api.example.com')
   .healthCheck('/health')
-  .nodeVersion('22')
-  .pkgManager('pnpm')
-  .build();</code></pre>
+  .instances(2);
+
+export default defineConfig([api], {`{`}
+  remotePath: '/var/www/api',
+  nodeVersion: '22',
+  pkgManager: 'pnpm',
+{`}`});</code></pre>
     </div>
   </div>
 </section>

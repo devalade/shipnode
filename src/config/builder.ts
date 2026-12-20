@@ -68,6 +68,9 @@ type AppBuilderState = Omit<Partial<ShipnodeApp>, 'pm2'> & {
 
 export type WorkerOptions = Omit<Pm2App, 'port'>;
 
+/**
+ * @deprecated Use defineConfig([...resources]) from the composition API. See https://shipnode.dev/docs/composition/
+ */
 export class ShipnodeBuilder {
   private config: BuilderState = {};
 
@@ -382,6 +385,8 @@ export class ShipnodeBuilder {
  * Per-app builder. Created via `shipnode.app()` or the standalone `app()` factory.
  * Mirrors the per-app subset of the workspace builder. Pass the result to
  * `shipnode.apps([...])` on the workspace builder to compose a multi-app deployment.
+ *
+ * @deprecated Use defineConfig([...resources]) from the composition API. See https://shipnode.dev/docs/composition/
  */
 export class ShipnodeAppBuilder {
   private state: AppBuilderState = {};
@@ -581,13 +586,23 @@ export class ShipnodeAppBuilder {
   }
 }
 
+/**
+ * @deprecated Use defineConfig([...resources]) from the composition API. See https://shipnode.dev/docs/composition/
+ */
 export const shipnode = new ShipnodeBuilder();
 
-/** Standalone factory for a per-app sub-builder. Equivalent to `shipnode.app()`. */
+/**
+ * Standalone factory for a per-app sub-builder. Equivalent to `shipnode.app()`.
+ *
+ * @deprecated Use defineConfig([...resources]) from the composition API. See https://shipnode.dev/docs/composition/
+ */
 export function app(): ShipnodeAppBuilder {
   return new ShipnodeAppBuilder();
 }
 
+/**
+ * @deprecated Use defineConfig([...resources]) from the composition API. See https://shipnode.dev/docs/composition/
+ */
 export function defineConfig(builder: ShipnodeBuilder): ShipnodeBuilder;
 export function defineConfig(resources: ResourceInput, options?: CompositionOptions): Composition;
 export function defineConfig(
