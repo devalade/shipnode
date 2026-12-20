@@ -10,12 +10,10 @@ ShipNode can run your VPS behind a Cloudflare Tunnel — no inbound 80/443 requi
 ```ts
 import { backend, defineConfig, server } from '@devalade/shipnode';
 
-const production = server('production').ssh('203.0.113.10');
-
-const api = backend('api').on(production).port(3000).domain('api.example.com');
-
-export default defineConfig([api], {
-  remotePath: '/var/www/api',
+export default defineConfig([
+  server('203.0.113.10'),
+  backend('api').port(3000).domain('api.example.com'),
+], {
   cloudflare: {
     zone: 'example.com',
     accessEmails: ['ops@example.com'], // optional

@@ -8,10 +8,7 @@ By default ShipNode supervises your app with PM2. The `watt` runtime is an opt-i
 ```ts
 import { backend, defineConfig, server } from '@devalade/shipnode';
 
-const production = server('production').ssh('203.0.113.10');
-
 const api = backend('api')
-  .on(production)
   .port(3000)
   .domain('api.example.com')
   .instances(4) // worker threads
@@ -19,7 +16,7 @@ const api = backend('api')
   .watt({ main: 'dist/server.js' })
   .process({ name: 'mailer', command: 'node dist/worker.js' });
 
-export default defineConfig([api], { remotePath: '/var/www/api' });
+export default defineConfig([server('203.0.113.10'), api]);
 ```
 
 ## Requirements

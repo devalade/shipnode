@@ -12,16 +12,14 @@ Save this as `shipnode.config.ts`. Replace the example IP and domain, and use a 
 ```ts
 import { backend, defineConfig, server } from '@devalade/shipnode';
 
-const production = server('production').ssh('203.0.113.10');
-
-const api = backend('api')
-  .on(production)
-  .port(3000)
-  .domain('api.example.com')
-  .healthCheck('/health')
-  .instances(2);
-
-export default defineConfig([api], { remotePath: '/var/www/api' });
+export default defineConfig([
+  server('203.0.113.10'),
+  backend('api')
+    .port(3000)
+    .domain('api.example.com')
+    .healthCheck('/health')
+    .instances(2),
+]);
 ```
 
 Follow the [quick start](/docs/quick-start/) to provision the server. Run `shipnode deploy` from your project directory and check the result with `shipnode status`.

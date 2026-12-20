@@ -33,10 +33,7 @@ Resources reached through `.on()` and `.connect()` are included without listing 
 ```ts
 import { backend, defineConfig, server } from '@devalade/shipnode';
 
-const production = server('production').ssh('1.2.3.4');
-
 const api = backend('api')
-  .on(production)
   .port(3000)
   .instances(2)
   .maxMemory('512M')
@@ -44,14 +41,13 @@ const api = backend('api')
   .domain('api.example.com')
   .healthCheck('/health');
 
-export default defineConfig([api], {
-  remotePath: '/var/www/myapp',
+export default defineConfig([server('1.2.3.4'), api], {
   nodeVersion: '22',
   pkgManager: 'pnpm',
 });
 ```
 
-Frontend: `frontend('site').on(production).domain('example.com').buildDir('dist')`, no `.process()` / `.port()`.
+Frontend: `frontend('site').domain('example.com').buildDir('dist')`, no `.process()` / `.port()`.
 
 ### Multi-app workspace
 
@@ -60,11 +56,8 @@ Layout on server: `<remotePath>/<app-name>/releases/<ts>/` + `current` symlink.
 ```ts
 import { backend, defineConfig, frontend, server } from '@devalade/shipnode';
 
-const production = server('production').ssh('1.2.3.4');
-
 const api = backend('api')
   .source('apps/backend')
-  .on(production)
   .domain('api.example.com')
   .port(3333)
   .envFile('apps/backend/.env.production')
@@ -74,13 +67,11 @@ const api = backend('api')
 
 const web = frontend('web')
   .source('apps/web')
-  .on(production)
   .domain('example.com')
   .buildDir('dist')
   .envFile('apps/web/.env.production');
 
-export default defineConfig([api, web], {
-  remotePath: '/var/www/example',
+export default defineConfig([server('1.2.3.4'), api, web], {
   nodeVersion: '24',
   pkgManager: 'pnpm',
 });
@@ -114,7 +105,6 @@ shipnode rollback --app api --steps 3
 ### Migrations
 ```ts
 const api = backend('api')
-  .on(production)
   .preDeploy(async ({ exec }) => {
     await exec('pnpm db:apply'); // after remote build, before go-live
   });
@@ -123,16 +113,14 @@ const api = backend('api')
 
 ### Accessories (Docker sidecars)
 ```ts
-const db = postgres('database')
-  .on(production);
+const db = postgres();
 
 const search = accessory('search')
-  .on(production)
   .image('getmeili/meilisearch:v1.11')
   .port(7700)
   .volumes(['shipnode-search-data:/meili_data']);
 
-const api = backend('api').on(production).connect(db, search);
+const api = backend('api').connect(db, search);
 ```
 ```bash
 shipnode accessory status
@@ -143,8 +131,7 @@ shipnode secret set POSTGRES_PASSWORD
 
 ### Backups
 ```ts
-const db = postgres('database')
-  .on(production)
+const db = postgres()
   .backup({
     s3Bucket: 'my-backups',
     s3Endpoint: 'https://<account>.r2.cloudflarestorage.com',

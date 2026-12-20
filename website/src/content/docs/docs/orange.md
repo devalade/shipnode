@@ -24,16 +24,14 @@ Save this as `shipnode.config.ts`. Replace the server IP, domain and Wrangler fi
 ```ts
 import { backend, defineConfig, server } from '@devalade/shipnode';
 
-const production = server('production').ssh('203.0.113.10');
-
-const game = backend('game')
-  .on(production)
-  .port(3010)
-  .domain('game.example.com')
-  .healthCheck('/health')
-  .orange({ config: 'wrangler.jsonc' });
-
-export default defineConfig([game], { remotePath: '/var/www/game' });
+export default defineConfig([
+  server('203.0.113.10'),
+  backend('game')
+    .port(3010)
+    .domain('game.example.com')
+    .healthCheck('/health')
+    .orange({ config: 'wrangler.jsonc' }),
+]);
 ```
 
 | Option | Default | Description |

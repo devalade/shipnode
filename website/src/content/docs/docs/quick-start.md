@@ -66,15 +66,12 @@ What it writes for a typical API:
 ```ts
 import { backend, defineConfig, server } from '@devalade/shipnode';
 
-const production = server('production').ssh('203.0.113.10');
-
-const api = backend('api')
-  .on(production)
-  .port(3000)
-  .domain('api.example.com');
-
-export default defineConfig([api], {
-  remotePath: '/var/www/api',
+export default defineConfig([
+  server('203.0.113.10'),
+  backend('api')
+    .port(3000)
+    .domain('api.example.com'),
+], {
   pkgManager: 'pnpm',
 });
 ```
@@ -87,7 +84,7 @@ npx shipnode setup
 
 One-time, idempotent. Installs **mise**, **Node.js**, **PM2**, **Caddy**, and your package manager, and creates a `deploy` user keyed with your SSH key. Re-running it is safe — it skips anything already present.
 
-The config says `user: 'deploy'`, but that user doesn't exist on a fresh server yet. On that first run, `setup` logs in as `root` to create it, and you don't have to edit anything.
+The config uses the `deploy` user by default, but that user doesn't exist on a fresh server yet. On that first run, `setup` logs in as `root` to create it, and you don't have to edit anything.
 
 Verify with:
 

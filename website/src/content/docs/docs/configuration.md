@@ -14,17 +14,14 @@ Start with [PM2](/docs/pm2/) for a Node.js service, [wattpm](/docs/watt/) for wo
 ```ts
 import { backend, defineConfig, server } from '@devalade/shipnode';
 
-const production = server('production').ssh('203.0.113.10');
-
-const api = backend('api')
-  .on(production)
-  .port(3000)
-  .domain('api.example.com')
-  .healthCheck('/health')
-  .instances(2);
-
-export default defineConfig([api], {
-  remotePath: '/var/www/api',
+export default defineConfig([
+  server('203.0.113.10'),
+  backend('api')
+    .port(3000)
+    .domain('api.example.com')
+    .healthCheck('/health')
+    .instances(2),
+], {
   nodeVersion: '22',
   pkgManager: 'pnpm',
 });
@@ -35,12 +32,10 @@ export default defineConfig([api], {
 ```ts
 import { defineConfig, frontend, server } from '@devalade/shipnode';
 
-const production = server('production').ssh('203.0.113.10');
-
-export default defineConfig(
-  [frontend('web').on(production).domain('example.com').buildDir('dist')],
-  { remotePath: '/var/www/web' },
-);
+export default defineConfig([
+  server('203.0.113.10'),
+  frontend('web').domain('example.com').buildDir('dist'),
+]);
 ```
 
 ## Multiple servers and accessories
@@ -53,7 +48,7 @@ import { backend, defineConfig, redis, server } from '@devalade/shipnode';
 const web = server('web').ssh('203.0.113.10');
 const data = server('data').ssh('203.0.113.20');
 
-const cache = redis('cache').on(data);
+const cache = redis().on(data);
 
 const api = backend('api')
   .on(web)
@@ -179,7 +174,7 @@ Registry passwords are read from environment variables on the remote host. If `R
 
 | Option | Default | Description |
 |---|---|---|
-| `remotePath` | `/var/www/app` | Remote deploy path |
+| `remotePath` | `/var/www/<project name>` | Remote deploy path |
 | `nodeVersion` | `lts` | Node version (via mise) |
 | `pkgManager` | auto-detected | `npm` \| `yarn` \| `pnpm` \| `bun` |
 | `installCommand` | from the package manager | Install command run on the server |
@@ -221,7 +216,6 @@ import { backend, defineConfig, server } from '@devalade/shipnode';
 const production = server('production').ssh('203.0.113.10', 'root');
 
 const api = backend('api')
-  .on(production)
   .port(3000)
   .preDeploy(async (ctx) => {
     // Runs inside the new release, before PM2 reload + health check.
@@ -232,7 +226,7 @@ const api = backend('api')
     await ctx.exec('curl -X POST $SLACK_WEBHOOK -d \'{"text":"deployed"}\'');
   });
 
-export default defineConfig([api], { remotePath: '/var/www/api' });
+export default defineConfig([production, api]);
 ```
 
 ### When each hook runs

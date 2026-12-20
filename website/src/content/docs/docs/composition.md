@@ -5,54 +5,62 @@ description: Describe servers, apps and databases as separate values and compose
 
 The composition API describes infrastructure as separate values: a server, a database, a backend. You connect them, pass them to `defineConfig`, and ShipNode works out what runs where and in which order. It is the config API: deploys, rollbacks, fleets and health checks are driven by the resources you declare.
 
+## The short form
+
+```ts
+import { backend, defineConfig, postgres, server } from '@devalade/shipnode';
+
+export default defineConfig([
+  server('1.2.3.4'),
+  backend('shop').domain('api.example.com').connect(postgres()),
+]);
+```
+
+- `server(address)`: the address is the SSH host. Use a hostname such as `ssh.example.com` when it points straight at the server.
+- With one server, `.on()` is not needed. Everything runs on it.
+- `postgres()` and `redis()` default their names to `database` and `cache`.
+- `remotePath` defaults to `/var/www/<project name>`, the `name` in `package.json`.
+
 ## A single backend
 
 ```ts
 import { server, backend, defineConfig } from '@devalade/shipnode';
 
-const production = server('production').ssh('203.0.113.10');
-
-const api = backend('api')
-  .on(production)
-  .port(3000)
-  .domain('api.example.com')
-  .healthCheck('/health');
-
-export default defineConfig([api]);
+export default defineConfig([
+  server('203.0.113.10'),
+  backend('api')
+    .port(3000)
+    .domain('api.example.com')
+    .healthCheck('/health'),
+]);
 ```
 
-`.ssh(host, user)` defaults the user to `deploy`, the user `shipnode setup` creates.
+`server('203.0.113.10')` uses the address as the SSH host and connects as the `deploy` user, the user `shipnode setup` creates.
 
 ## A monorepo with a database
 
 ```ts
 import { server, postgres, backend, frontend, worker, defineConfig } from '@devalade/shipnode';
 
-const production = server('production').ssh('203.0.113.10');
-
-const db = postgres('database')
-  .on(production);
+const db = postgres();
 
 const api = backend('api')
   .source('apps/api')
-  .on(production)
   .connect(db)
   .port(3000)
   .domain('api.example.com');
 
 const dashboard = frontend('dashboard')
   .source('apps/dashboard')
-  .on(production)
   .connect(api)
   .domain('app.example.com');
 
 const jobs = worker('jobs')
   .source('apps/worker')
-  .on(production)
   .connect(db)
   .start('node dist/worker.js');
 
-export default defineConfig([api, dashboard, jobs], { remotePath: '/var/www/platform' });
+export default defineConfig([server('203.0.113.10'), api, dashboard, jobs]);
 ```
 
 `db` is not in the list: resources reached through `.on()` and `.connect()` are included automatically. The order of the list does not matter either. Here the database starts first, then `api`, then `dashboard`, because `dashboard` connects to `api`.
@@ -81,7 +89,6 @@ Resources are ordinary values, so a component is a function:
 function provider(name: string, port: number) {
   return backend(name)
     .source(`apps/${name}`)
-    .on(production)
     .connect(db)
     .port(port)
     .domain(`${name}.pay.example.com`);
@@ -117,7 +124,6 @@ By default a backend runs under PM2. Two other runtimes are available.
 
 ```ts
 const api = backend('api')
-  .on(production)
   .watt({ main: 'dist/server.js', maxHeapUsed: '512M' });
 ```
 
@@ -127,7 +133,6 @@ Runs the app with `wattpm`, which spreads it over several worker threads on one 
 
 ```ts
 const edge = backend('edge')
-  .on(production)
   .orange({ config: 'wrangler.jsonc', build: 'npm run build' });
 ```
 
@@ -139,7 +144,6 @@ A backend has one runtime. If you call both `.watt()` and `.orange()`, the last 
 
 ```ts
 const api = backend('api')
-  .on(production)
   .prebuilt(['.output', 'package.json']);
 ```
 
@@ -148,11 +152,10 @@ Use this when you build on your machine. ShipNode uploads only these paths and d
 ## SSH through Cloudflare
 
 ```ts
-const production = server('production')
-  .ssh('203.0.113.10')
+const production = server('203.0.113.10')
   .cloudflareAccess();
 
-export default defineConfig([api], {
+export default defineConfig([production, api], {
   cloudflare: { zone: 'example.com', tunnelName: 'production' },
 });
 ```
@@ -162,8 +165,7 @@ export default defineConfig([api], {
 ## Backups
 
 ```ts
-const db = postgres('database')
-  .on(production)
+const db = postgres()
   .backup({
     s3Bucket: 'my-backups',
     s3Endpoint: 'https://<account-id>.r2.cloudflarestorage.com',
@@ -179,7 +181,7 @@ const db = postgres('database')
 You don't have to choose ports. A backend without `.port()` gets a free one, and your app reads it from `process.env.PORT`:
 
 ```ts
-const api = backend('api').on(production).domain('api.example.com');
+const api = backend('api').domain('api.example.com');
 ```
 
 The port stays the same between deploys, even when you add more apps.
@@ -191,11 +193,11 @@ If you do set ports, ShipNode checks them before it connects to anything. Two ap
 `.connect()` tells ShipNode what an app needs. ShipNode starts those things first and gives the app their addresses as environment variables.
 
 ```ts
-const db = postgres('database').on(production);
-const cache = redis('cache').on(production);
+const db = postgres();
+const cache = redis();
 
-const api = backend('api').on(production).domain('api.example.com').connect(db, cache);
-const web = frontend('web').on(production).domain('example.com').connect(api);
+const api = backend('api').domain('api.example.com').connect(db, cache);
+const web = frontend('web').domain('example.com').connect(api);
 ```
 
 With this config:
@@ -211,12 +213,12 @@ More rules:
 
 - Each connection also gets a variable named after it: `DATABASE_URL` and `CACHE_URL` above, or `PAYMENTS_URL` for `backend('payments')`. Use these when an app connects to two databases or two backends.
 - A backend connected to another backend gets `https://<domain>`, or `http://<address>:<port>` if it has no domain.
-- A frontend runs in the browser, so it only gets backends that have a domain. To rename a variable for your framework, set it yourself: `.env({ VITE_API_URL: 'https://api.example.com' })`. Your own `.env()` values always win.
+- A frontend runs in the browser, so it only gets backends that have a domain. A frontend also gets each URL as `VITE_<NAME>`, `NEXT_PUBLIC_<NAME>` and `PUBLIC_<NAME>`, so Vite, Next.js, Astro and SvelteKit read it without extra config. Your own `.env()` values always win.
 - A frontend cannot connect to a database. ShipNode reports it as an error.
 
 ## Database passwords and roles
 
-You do not set a database password. `postgres('database')` is complete:
+You do not set a database password. `postgres()` is complete:
 
 - **The server makes the password.** The first deploy creates a random one on the database's server and keeps it in `/etc/shipnode/secrets/database`, readable by root only. Every later deploy, from any laptop or CI runner, reads it over SSH. Nothing to invent, store or share.
 - **Apps are not superuser.** Connected apps log in as a normal role named after the resource (`database` here), which owns a database of the same name and cannot touch anything else.
@@ -243,7 +245,7 @@ An app on one server can use a database on another:
 const dbServer = server('db').ssh('203.0.113.5');
 const webServer = server('web').ssh('203.0.113.6');
 
-const db = postgres('database').on(dbServer);
+const db = postgres().on(dbServer);
 const api = backend('api').on(webServer).connect(db);
 ```
 
@@ -271,8 +273,8 @@ accessory:database: needs a password. Call .
 Point each app at its folder with `.source()`:
 
 ```ts
-const api = backend('api').on(production).source('apps/api');
-const web = frontend('web').on(production).source('apps/web');
+const api = backend('api').source('apps/api');
+const web = frontend('web').source('apps/web');
 ```
 
 ShipNode then:

@@ -13,13 +13,12 @@ import { backend, defineConfig, server } from '@devalade/shipnode';
 const production = server('production').ssh('203.0.113.10', 'root');
 
 const api = backend('api')
-  .on(production)
   .port(3000)
   .preDeploy(async (ctx) => {
     // ...recipe goes here
   });
 
-export default defineConfig([api], { remotePath: '/var/www/api' });
+export default defineConfig([production, api]);
 ```
 
 ## Run database migrations

@@ -8,16 +8,14 @@ A backend can run additional long-running processes alongside the web server. PM
 ```ts
 import { backend, defineConfig, server } from '@devalade/shipnode';
 
-const production = server('production').ssh('203.0.113.10');
-
-const api = backend('api')
-  .on(production)
-  .port(3000)
-  .instances(2)
-  .process({ name: 'mailer', command: 'node dist/worker.js' })
-  .process({ name: 'cron', command: 'node dist/cron.js', env: { JOB: 'cleanup' } });
-
-export default defineConfig([api], { remotePath: '/var/www/api' });
+export default defineConfig([
+  server('203.0.113.10'),
+  backend('api')
+    .port(3000)
+    .instances(2)
+    .process({ name: 'mailer', command: 'node dist/worker.js' })
+    .process({ name: 'cron', command: 'node dist/cron.js', env: { JOB: 'cleanup' } }),
+]);
 ```
 
 ## Targeting one process
@@ -42,9 +40,8 @@ Use `worker()` for an app with no web server — useful for queue consumers or c
 ```ts
 import { defineConfig, server, worker } from '@devalade/shipnode';
 
-const production = server('production').ssh('203.0.113.10');
-
-const jobs = worker('jobs').on(production).start('node dist/worker.js');
-
-export default defineConfig([jobs], { remotePath: '/var/www/queue-runner' });
+export default defineConfig([
+  server('203.0.113.10'),
+  worker('jobs').start('node dist/worker.js'),
+]);
 ```

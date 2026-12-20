@@ -5,10 +5,13 @@ All notable changes to `@devalade/shipnode` will be documented here.
 ## [Unreleased]
 
 ### Changed
+- **`remotePath` now defaults to `/var/www/<name in package.json>`** for `defineConfig([...])` configs, instead of `/var/www/app`. If you relied on the old default, add `remotePath: '/var/www/app'` to keep deploying to the same folder.
 - Configs are now written with `defineConfig([...resources])`. `shipnode init` and `shipnode up` generate this form, and the README and docs teach only it. A database or Redis chosen during `init` now runs in Docker and is connected to the app with `.connect()`.
 - The 3.x builder (`shipnode.backend()…build()`, `app()`) is deprecated. Existing configs keep working. See the mapping in the [composition docs](https://shipnode.dev/docs/composition/).
 
 ### Added
+- A one-server config is now a few lines: `defineConfig([server('1.2.3.4'), backend('shop').domain('api.example.com').connect(postgres())])`. `server()` takes an IP address or hostname directly, `postgres()` and `redis()` need no name, `.on()` and `.port()` are optional, and `shipnode init` writes this form.
+- A frontend connected to a backend also receives each URL as `VITE_…`, `NEXT_PUBLIC_…` and `PUBLIC_…`.
 - Resources cover everything the builder did: `.envFile()`, `.sharedDirs()`, `.sharedFiles()`, `.keepReleases()`, `.beforeFleet()`, `.afterFleet()`, `.plainHttp()`, `.caddy()`, `.blueGreenRetention()`, `.maxMemory()`, `.healthCheck(path, options)` and `.healthCheck(false)`, extra processes with `backend.process()`, and `worker.placement()`.
 - `accessory(name)` runs any Docker image as a service. A connected app gets `<NAME>_HOST` and `<NAME>_PORT`.
 - `defineConfig` options accept `installCommand`, `registry` and `aliases`.

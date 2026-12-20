@@ -12,10 +12,7 @@ Add `.backup(...)` to the `postgres()` resource in your `shipnode.config.ts`:
 ```ts
 import { backend, defineConfig, postgres, server } from '@devalade/shipnode';
 
-const production = server('production').ssh('203.0.113.10');
-
-const db = postgres('database')
-  .on(production)
+const db = postgres()
   .backup({
     s3Bucket: 'my-backups',
     s3Endpoint: 'https://<account>.r2.cloudflarestorage.com',
@@ -23,9 +20,10 @@ const db = postgres('database')
     retentionDays: 30,
   });
 
-const api = backend('api').on(production).port(3000).connect(db).sharedDirs(['uploads']);
-
-export default defineConfig([api], { remotePath: '/var/www/api' });
+export default defineConfig([
+  server('203.0.113.10'),
+  backend('api').port(3000).connect(db).sharedDirs(['uploads']),
+]);
 ```
 
 ## Install + run

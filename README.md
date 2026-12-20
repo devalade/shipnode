@@ -54,21 +54,20 @@ That's it. All you need is a fresh Ubuntu/Debian VPS you can `ssh root@<ip>` int
 ```ts
 import { backend, defineConfig, server } from '@devalade/shipnode';
 
-const production = server('production').ssh('1.2.3.4');
-
-const api = backend('api')
-  .on(production)
-  .port(3000)
-  .domain('api.example.com')
-  .healthCheck('/health')
-  .instances(2);
-
-export default defineConfig([api], {
-  remotePath: '/var/www/myapp',
+export default defineConfig([
+  server('1.2.3.4'),
+  backend('api')
+    .port(3000)
+    .domain('api.example.com')
+    .healthCheck('/health')
+    .instances(2),
+], {
   nodeVersion: '22',
   pkgManager: 'pnpm',
 });
 ```
+
+With one server everything runs on it, so `.on()` is not needed. A backend without `.port()` gets a free port. `remotePath` defaults to `/var/www/<name in package.json>`. The server can be an IP address or a hostname such as `ssh.example.com` that points straight at it.
 
 Every method returns a new resource, so keep the result: `const api = backend('api').port(3000)`. Calling `api.port(3000)` on its own line changes nothing.
 
@@ -77,28 +76,23 @@ Every method returns a new resource, so keep the result: `const api = backend('a
 ```ts
 import { backend, defineConfig, frontend, postgres, redis, server, worker } from '@devalade/shipnode';
 
-const production = server('production').ssh('1.2.3.4');
-
-const db = postgres('database').on(production);
-const cache = redis('cache').on(production);
+const db = postgres();
+const cache = redis();
 
 const api = backend('api')
   .source('apps/backend')
-  .on(production)
   .domain('api.example.com')
   .connect(db, cache)
   .preDeploy(async ({ exec }) => exec('node ace.js migration:run --force'));
 
-const jobs = worker('jobs').source('apps/jobs').on(production).connect(cache);
+const jobs = worker('jobs').source('apps/jobs').connect(cache);
 
 const web = frontend('web')
   .source('apps/frontend')
-  .on(production)
   .domain('www.example.com')
   .connect(api);
 
-export default defineConfig([web, api, jobs], {
-  remotePath: '/var/www/example',
+export default defineConfig([server('1.2.3.4'), web, api, jobs], {
   nodeVersion: '22',
   pkgManager: 'pnpm',
 });
@@ -116,7 +110,6 @@ Run the web app as worker threads sharing one port (`SO_REUSEPORT`) instead of P
 
 ```ts
 const api = backend('api')
-  .on(production)
   .port(3000)
   .domain('api.example.com')
   .instances(4)                       // worker threads
@@ -133,7 +126,6 @@ Deploy a Worker built for Cloudflare to your own VPS with [OpenOrange](https://w
 
 ```ts
 const game = backend('game')
-  .on(production)
   .port(3010)
   .domain('game.example.com')
   .orange({ config: 'wrangler.deploy.jsonc' })  // the config `orange deploy` packages
@@ -149,14 +141,13 @@ There are two ways to run a long-running process next to a web app.
 A `worker()` is its own app: its own source folder, releases and deploys.
 
 ```ts
-const jobs = worker('jobs').source('apps/jobs').on(production).start('node dist/worker.js');
+const jobs = worker('jobs').source('apps/jobs').start('node dist/worker.js');
 ```
 
 `.process()` adds a process inside a backend. It ships with the backend's code and restarts with it.
 
 ```ts
 const api = backend('myapp')
-  .on(production)
   .port(3000)
   .instances(2)
   .process({ name: 'mailer', command: 'node dist/worker.js' })
@@ -219,12 +210,10 @@ Distinct app names (`myapp-staging`, `myapp-production`) keep the processes apar
 ```ts
 import { defineConfig, frontend, server } from '@devalade/shipnode';
 
-const production = server('production').ssh('1.2.3.4');
-
-export default defineConfig(
-  [frontend('site').on(production).domain('example.com').buildDir('dist')],
-  { remotePath: '/var/www/myapp' },
-);
+export default defineConfig([
+  server('1.2.3.4'),
+  frontend('site').domain('example.com').buildDir('dist'),
+]);
 ```
 
 ### Horizontal scaling (fleets)
@@ -238,7 +227,7 @@ const a = server('web-a').ssh('1.2.3.4');
 const b = server('web-b').ssh('1.2.3.5');
 const dbServer = server('db').ssh('1.2.3.6');
 
-const db = postgres('database').on(dbServer);
+const db = postgres().on(dbServer);
 
 const api = backend('api')
   .on(fleet('web').add(a, b))
@@ -303,12 +292,11 @@ See [ADR-0007](docs/adr/0007-fleet-replication.md) and [ADR-0008](docs/adr/0008-
 
 ```ts
 const search = accessory('search')
-  .on(production)
   .image('getmeili/meilisearch:v1.11')
   .port(7700)
   .volumes(['shipnode-search-data:/meili_data']);
 
-const api = backend('api').on(production).connect(search); // gets SEARCH_HOST and SEARCH_PORT
+const api = backend('api').connect(search); // gets SEARCH_HOST and SEARCH_PORT
 ```
 
 ### All options
@@ -329,7 +317,7 @@ const api = backend('api').on(production).connect(search); // gets SEARCH_HOST a
 
 | Method | Default | Description |
 |---|---|---|
-| `.ssh(host, user?)` | user `deploy` | SSH address and login user |
+| `.ssh(host, user?)` | user `deploy` | Only needed when the name is not the address, or to change the user |
 | `.port(n)` | `22` | SSH port |
 | `.identityFile(path)` | your default key | SSH private key |
 | `.privateAddress(address)` | — | Address other servers use to reach this one |
@@ -341,7 +329,7 @@ const api = backend('api').on(production).connect(search); // gets SEARCH_HOST a
 |---|---|---|---|
 | `.on(server \| fleet)` | all | the only server | Where it runs |
 | `.source(dir)` | all | repository root | The app's folder in a monorepo |
-| `.connect(...resources)` | all | — | Deploy after these and receive their addresses |
+| `.connect(...resources)` | all | — | Deploy after these and receive their addresses; a frontend also gets VITE_, NEXT_PUBLIC_ and PUBLIC_ forms |
 | `.domain(d)` | all | — | Domain for the Caddy site (HTTPS is automatic) |
 | `.envFile(f)` | all | `.env` | Local .env file to upload (automatically on the first deploy) |
 | `.env(record)` | all | — | Extra variables; a frontend gets them at build time |
@@ -380,7 +368,7 @@ const api = backend('api').on(production).connect(search); // gets SEARCH_HOST a
 
 | Option | Default | Description |
 |---|---|---|
-| `remotePath` | `/var/www/app` | Remote deploy path |
+| `remotePath` | `/var/www/<project name>` | Remote deploy path |
 | `nodeVersion` | `lts` | Node version (via mise) |
 | `pkgManager` | auto-detected | `npm` \| `yarn` \| `pnpm` \| `bun` |
 | `installCommand` | from the package manager | Install command run on the server |
@@ -484,8 +472,7 @@ Two strategies are supported:
 #### Snapshot strategy
 
 ```ts
-const db = postgres('database')
-  .on(production)
+const db = postgres()
   .backup({
     s3Bucket: 'my-backups',
     s3Prefix: 'myapp/',
@@ -501,8 +488,7 @@ Requires `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` in your local env and the
 Cloudflare R2 pairs well with restic — S3-compatible API, zero egress fees, so full-repo restores stay cheap.
 
 ```ts
-const db = postgres('database')
-  .on(production)
+const db = postgres()
   .backup({
     strategy: 'restic',
     s3Bucket: 'my-backups',
@@ -610,7 +596,6 @@ Run code before or after the symlink switch:
 
 ```ts
 const api = backend('api')
-  .on(production)
   .domain('api.example.com')
   .preDeploy(async ({ exec }) => {
     await exec('npx prisma migrate deploy');
@@ -629,7 +614,7 @@ By default (`warm`) the old colour is stopped a few seconds after Caddy switches
 To trade memory for an instant rollback, keep the old colour running:
 
 ```ts
-const api = backend('api').on(production).domain('api.example.com').blueGreenRetention('rollback');
+const api = backend('api').domain('api.example.com').blueGreenRetention('rollback');
 ```
 
 Budget about **2× the web process memory** with `rollback`, since both colours stay resident. `'none'` behaves like `warm` but disables `shipnode rollback` entirely. See [ADR-0010](docs/adr/0010-warm-blue-green-retention.md).
