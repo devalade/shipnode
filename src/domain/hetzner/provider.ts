@@ -1,4 +1,5 @@
 import { Effect } from 'effect';
+import { expandHome } from '../../shared/home-path.js';
 import { PROJECT_LABEL } from '../../shared/ownership.js';
 import type { ProvidedServer, ProviderContext, ProviderSession, ServerProvider } from '../provider/contract.js';
 import {
@@ -60,7 +61,7 @@ export function hetzner(options: HetznerOptions, providerDeps: HetznerProviderDe
   const sshKeys = [...options.sshKeys];
   const ssh: ServerProvider['ssh'] = {
     user: options.user ?? 'deploy',
-    ...(options.identityFile === undefined ? {} : { identityFile: options.identityFile }),
+    ...(options.identityFile === undefined ? {} : { identityFile: expandHome(options.identityFile) }),
   };
 
   return {

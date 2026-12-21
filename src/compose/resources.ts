@@ -1,4 +1,5 @@
 import type { ServerProvider } from '../domain/provider/contract.js';
+import { expandHome } from '../shared/home-path.js';
 import type {
   AppRuntime,
   BackupConfig,
@@ -85,7 +86,7 @@ export class ServerResource {
 
   identityFile(path: string): ServerResource {
     return new ServerResource(this.name, {
-      ssh: { ...this.definition.ssh, identityFile: path },
+      ssh: { ...this.definition.ssh, identityFile: expandHome(path) },
     });
   }
 

@@ -10,6 +10,7 @@ import { cmdDeploy } from '../../cli/commands/deploy.js';
 import { cmdSetup } from '../../cli/commands/setup.js';
 import { ui } from '../../cli/ui.js';
 import type { ProvidedServer, ProviderSession } from '../provider/contract.js';
+import { expandHome } from '../../shared/home-path.js';
 import { fleetReplicas } from '../servers.js';
 import { describeScaleError, ScaleFailed } from './errors.js';
 import { ScaleOps } from './services.js';
@@ -186,7 +187,7 @@ export function liveScaleOps(input: LiveScaleInput): ScaleOps['Service'] {
         server.name,
         async () => {
           const { identityFile, user } = fleet.provider.ssh;
-          const base = { host: server.host, port: 22, ...(identityFile === undefined ? {} : { identityFile }) };
+          const base = { host: server.host, port: 22, ...(identityFile === undefined ? {} : { identityFile: expandHome(identityFile) }) };
           const users = user === 'root' ? ['root'] : [user, 'root'];
           for (let tries = 0; tries < SSH_ATTEMPTS; tries += 1) {
             for (const user of users) {

@@ -108,7 +108,7 @@ describe('hetzner(): the settings', () => {
   });
 
   it('keeps an explicit user and identity file', () => {
-    expect(hetzner({ ...OPTIONS, user: 'ops', identityFile: '~/.ssh/web' }).ssh).toEqual({ user: 'ops', identityFile: '~/.ssh/web' });
+    expect(hetzner({ ...OPTIONS, user: 'ops', identityFile: '/keys/web' }).ssh).toEqual({ user: 'ops', identityFile: '/keys/web' });
   });
 
   it('reports a missing type, location or SSH key without a network call', () => {

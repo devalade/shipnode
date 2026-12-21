@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { isValidIpOrHostname, isValidDomain, isValidPm2Name } from '../domain/validation/ip.js';
 import { expandTarget } from '../domain/servers.js';
 import { accessoryHostEnv, isLoopbackOnly } from '../domain/networking.js';
+import { expandHome } from '../shared/home-path.js';
 import type { HookFn } from '../shared/types.js';
 
 export const SshConfigSchema = z.object({
@@ -9,7 +10,7 @@ export const SshConfigSchema = z.object({
   privateAddress: z.string().refine(isValidIpOrHostname, 'Must be a valid IP address or hostname').optional(),
   user: z.string().min(1, 'SSH user is required'),
   port: z.number().int().min(1).max(65535).default(22),
-  identityFile: z.string().optional(),
+  identityFile: z.string().transform((path) => expandHome(path)).optional(),
   proxyMode: z.enum(['cloudflare']).optional(),
   proxyCommand: z.string().optional(),
 });
@@ -29,7 +30,7 @@ export const ServerTargetSchema = z.union([
 const serverDefaultsShape = {
   user: z.string().min(1).optional(),
   port: z.number().int().min(1).max(65535).optional(),
-  identityFile: z.string().optional(),
+  identityFile: z.string().transform((path) => expandHome(path)).optional(),
   proxyMode: z.enum(['cloudflare']).optional(),
   proxyCommand: z.string().optional(),
 };

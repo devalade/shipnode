@@ -134,7 +134,7 @@ describe('compiling apps and servers', () => {
   });
 
   it('applies other server settings to an address-named server and treats a plain name as addressless', async () => {
-    const box = server('203.0.113.10').port(2222).identityFile('~/.ssh/id_ed25519').privateAddress('10.0.0.10');
+    const box = server('203.0.113.10').port(2222).identityFile('/keys/id_ed25519').privateAddress('10.0.0.10');
     const api = backend('api').on(box).port(3000);
     const config = runCompose(composition([api]));
 
@@ -142,7 +142,7 @@ describe('compiling apps and servers', () => {
       host: '203.0.113.10',
       user: 'deploy',
       port: 2222,
-      identityFile: '~/.ssh/id_ed25519',
+      identityFile: '/keys/id_ed25519',
       privateAddress: '10.0.0.10',
     });
 
@@ -1906,7 +1906,7 @@ describe('fleets with a provider', () => {
   });
 
   it('uses the fleet user and identity file for provider servers', () => {
-    const web = fleet('web').provider(hetzner({ ...options, user: 'ops', identityFile: '~/.ssh/web' }));
+    const web = fleet('web').provider(hetzner({ ...options, user: 'ops', identityFile: '/keys/web' }));
     const api = backend('api').on(web).replicas(2).domain('api.example.com');
 
     const config = runCompose(composition([api]), {
@@ -1922,7 +1922,7 @@ describe('fleets with a provider', () => {
       host: '203.0.113.10',
       user: 'ops',
       port: 22,
-      identityFile: '~/.ssh/web',
+      identityFile: '/keys/web',
     });
   });
 

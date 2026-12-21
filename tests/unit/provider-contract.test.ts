@@ -43,7 +43,7 @@ async function issuesOf(value: ReturnType<typeof composition>, providerServers =
 
 describe('a fleet with a provider that is not Hetzner', () => {
   it('compiles: the servers come from the state file and the login from provider.ssh', () => {
-    const fake = fakeProvider({ ssh: { user: 'ops', identityFile: '~/.ssh/fake' } });
+    const fake = fakeProvider({ ssh: { user: 'ops', identityFile: '/keys/fake' } });
     const web = fleet('web').provider(fake.provider).balancer();
     const api = backend('api').on(web).replicas(2).domain('api.example.com');
 
@@ -61,7 +61,7 @@ describe('a fleet with a provider that is not Hetzner', () => {
       privateAddress: '10.0.0.2',
       user: 'ops',
       port: 22,
-      identityFile: '~/.ssh/fake',
+      identityFile: '/keys/fake',
     });
     expect(config.apps[0]?.on).toEqual(['shop-web-1', 'shop-web-2']);
     expect(config.apps[0]?.balancer).toEqual({ on: 'shop-web-1' });

@@ -45,7 +45,7 @@ describe('immutability', () => {
   it('returns a new server instance and leaves the original unchanged', () => {
     const base = server('production').ssh('203.0.113.10');
     const withPort = base.port(2222);
-    const withIdentity = withPort.identityFile('~/.ssh/id_ed25519');
+    const withIdentity = withPort.identityFile('/keys/id_ed25519');
 
     expect(withPort).not.toBe(base);
     expect(withIdentity).not.toBe(withPort);
@@ -55,7 +55,7 @@ describe('immutability', () => {
       user: 'deploy',
       port: 2222,
     });
-    expect(withIdentity.definition.ssh.identityFile).toBe('~/.ssh/id_ed25519');
+    expect(withIdentity.definition.ssh.identityFile).toBe('/keys/id_ed25519');
     expect(withPort.definition.ssh.identityFile).toBeUndefined();
   });
 
@@ -184,14 +184,14 @@ describe('server builders', () => {
   it('keeps ssh fields when chained in any order', () => {
     const production = server('production')
       .port(2222)
-      .identityFile('~/.ssh/id_ed25519')
+      .identityFile('/keys/id_ed25519')
       .ssh('203.0.113.10');
 
     expect(production.definition.ssh).toEqual({
       host: '203.0.113.10',
       user: 'deploy',
       port: 2222,
-      identityFile: '~/.ssh/id_ed25519',
+      identityFile: '/keys/id_ed25519',
     });
   });
 });
@@ -272,11 +272,11 @@ describe('fleet builders', () => {
       image: 'debian-12',
       network: 'internal',
       user: 'ops',
-      identityFile: '~/.ssh/web',
+      identityFile: '/keys/web',
     }));
 
     expect(provided.definition.provider?.name).toBe('hetzner');
-    expect(provided.definition.provider?.ssh).toEqual({ user: 'ops', identityFile: '~/.ssh/web' });
+    expect(provided.definition.provider?.ssh).toEqual({ user: 'ops', identityFile: '/keys/web' });
     expect(provided.definition.provider?.problems()).toEqual([]);
   });
 

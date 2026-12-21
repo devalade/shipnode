@@ -773,8 +773,8 @@ describe('liveScaleOps', () => {
       seen.push({ user: ssh.user, ...(ssh.identityFile === undefined ? {} : { identityFile: ssh.identityFile }) });
     });
     const ops = liveOps({ sshProbe: probe });
-    const web = fleetOf(fakeProvider({ ssh: { user: 'ops', identityFile: '~/.ssh/web' } }).provider);
+    const web = fleetOf(fakeProvider({ ssh: { user: 'ops', identityFile: '/keys/web' } }).provider);
     await runScale(ops.waitForSsh({ name: 'shop-web-1', id: '1', host: '10.0.0.1' }, web), ops);
-    expect(seen).toEqual([{ user: 'ops', identityFile: '~/.ssh/web' }]);
+    expect(seen).toEqual([{ user: 'ops', identityFile: '/keys/web' }]);
   });
 });

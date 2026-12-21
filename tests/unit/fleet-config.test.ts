@@ -62,13 +62,13 @@ describe('servers input', () => {
     const config = ShipnodeConfigSchema.parse({
       servers: {
         user: 'deploy',
-        hosts: ['10.0.0.11', { host: 'example.com', port: 2222, identityFile: '~/.ssh/id_ed25519' }],
+        hosts: ['10.0.0.11', { host: 'example.com', port: 2222, identityFile: '/keys/id_ed25519' }],
       },
       apps: [{ name: 'api', appType: 'backend', on: '10.0.0.11' }],
     }) as ShipnodeConfig;
 
     expect(config.servers['example.com']?.port).toBe(2222);
-    expect(config.servers['example.com']?.identityFile).toBe('~/.ssh/id_ed25519');
+    expect(config.servers['example.com']?.identityFile).toBe('/keys/id_ed25519');
     expect(config.servers['example.com']?.user).toBe('deploy');
   });
 
@@ -77,7 +77,7 @@ describe('servers input', () => {
       servers: {
         user: 'deploy',
         port: 2222,
-        identityFile: '~/.ssh/id_ed25519',
+        identityFile: '/keys/id_ed25519',
         proxyMode: 'cloudflare',
         hosts: ['10.0.0.11', '10.0.0.12'],
       },
@@ -89,7 +89,7 @@ describe('servers input', () => {
         host,
         user: 'deploy',
         port: 2222,
-        identityFile: '~/.ssh/id_ed25519',
+        identityFile: '/keys/id_ed25519',
         proxyMode: 'cloudflare',
       });
     }
@@ -100,7 +100,7 @@ describe('servers input', () => {
       servers: {
         user: 'deploy',
         port: 2222,
-        identityFile: '~/.ssh/id_ed25519',
+        identityFile: '/keys/id_ed25519',
         hosts: ['10.0.0.11', { host: '10.0.0.12', port: 22 }],
       },
       apps: [{ name: 'api', appType: 'backend', on: '10.0.0.11' }],
@@ -109,7 +109,7 @@ describe('servers input', () => {
     expect(config.servers['10.0.0.12']?.port).toBe(22);
     // Overriding the port must not drop back to the schema defaults for the rest.
     expect(config.servers['10.0.0.12']?.user).toBe('deploy');
-    expect(config.servers['10.0.0.12']?.identityFile).toBe('~/.ssh/id_ed25519');
+    expect(config.servers['10.0.0.12']?.identityFile).toBe('/keys/id_ed25519');
     expect(config.servers['10.0.0.11']?.port).toBe(2222);
   });
 
@@ -499,14 +499,14 @@ describe('fleet builder', () => {
       .servers({
         user: 'deploy',
         port: 2222,
-        identityFile: '~/.ssh/id_ed25519',
+        identityFile: '/keys/id_ed25519',
         hosts: ['10.0.0.11', { host: '10.0.0.12', port: 22 }],
       })
       .deployTo('/var/www/app')
       .apps([app().backend().name('api').on('10.0.0.11', '10.0.0.12').port(3333)])
       .build();
 
-    expect(config.servers['10.0.0.11']).toMatchObject({ user: 'deploy', port: 2222, identityFile: '~/.ssh/id_ed25519' });
-    expect(config.servers['10.0.0.12']).toMatchObject({ user: 'deploy', port: 22, identityFile: '~/.ssh/id_ed25519' });
+    expect(config.servers['10.0.0.11']).toMatchObject({ user: 'deploy', port: 2222, identityFile: '/keys/id_ed25519' });
+    expect(config.servers['10.0.0.12']).toMatchObject({ user: 'deploy', port: 22, identityFile: '/keys/id_ed25519' });
   });
 });
