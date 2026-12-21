@@ -1,3 +1,4 @@
+import { webInstances } from './pm2/instances.js';
 import { resolve } from 'node:path';
 import { Result, type Result as ResultType } from 'better-result';
 import type { AccessoryConfig, AppRuntime, ShipnodeApp, ShipnodeConfig } from '../shared/types.js';
@@ -61,6 +62,8 @@ export interface PlanApp {
   appRoot: string;
   keepReleases: number;
   minReplicas?: number;
+  /** Web instances on each server, when more than one, and the ports they take. */
+  instances?: { count: number; firstPort: number; lastPort: number };
   domain?: string;
   port?: number;
   dependsOn: string[];
@@ -417,6 +420,12 @@ function buildAppPlan(
     steps: planSteps(app, replicas),
     hints,
   };
+  const instanceCount = webInstances(app);
+  const webPort = app.pm2?.apps.find((pm2App) => pm2App.port !== undefined)?.port;
+  if (instanceCount > 1 && webPort !== undefined) {
+    plan.instances = { count: instanceCount, firstPort: webPort, lastPort: webPort + instanceCount - 1 };
+  }
+
   if (app.minReplicas !== undefined) {
     plan.minReplicas = app.minReplicas;
   }

@@ -1,3 +1,4 @@
+import { instancePorts, webInstances } from '../domain/pm2/instances.js';
 import type { ShipnodeConfig, ShipnodeApp } from '../shared/types.js';
 import type { RemoteExecutor } from '../domain/remote/executor.js';
 import { getWebApp } from '../domain/pm2/apps.js';
@@ -19,10 +20,32 @@ export function siteAddress(app: ShipnodeApp): string {
   return app.caddy?.http ? `http://${app.domain}` : `${app.domain}`;
 }
 
+/**
+ * The `reverse_proxy` block for a backend, indented for its place in the site.
+ *
+ * One instance is the single upstream it always was. Several instances each
+ * listen on their own port (ADR-0021): Caddy spreads requests over them, tries
+ * another when one refuses the connection, and leaves a failed one alone for a
+ * while. `basePort` is the first port, or the live colour's first port.
+ */
+export function backendUpstreams(app: ShipnodeApp, basePort: number, indent = '    '): string {
+  const ports = instancePorts(basePort, webInstances(app));
+  if (ports.length === 1) {
+    return `${indent}reverse_proxy localhost:${basePort}`;
+  }
+  return [
+    `${indent}reverse_proxy ${ports.map((port) => `localhost:${port}`).join(' ')} {`,
+    `${indent}    lb_policy least_conn`,
+    `${indent}    lb_try_duration 5s`,
+    `${indent}    fail_duration 10s`,
+    `${indent}}`,
+  ].join('\n');
+}
+
 export function generateBackendCaddyfile(app: ShipnodeApp, port: number): string {
   const append = renderCaddyAppend(app);
   return `${siteAddress(app)} {
-    reverse_proxy localhost:${port}
+${backendUpstreams(app, port)}
 
     encode gzip
 
@@ -77,7 +100,9 @@ export function generateFleetCaddyfile(
         file_server
 
         try_files {path} /index.html`
-    : `        reverse_proxy localhost:${options.upstream}`;
+    : options.upstream === undefined
+      ? `        reverse_proxy localhost:${options.upstream}`
+      : backendUpstreams(app, options.upstream, '        ');
 
   return `${address} {
     handle {

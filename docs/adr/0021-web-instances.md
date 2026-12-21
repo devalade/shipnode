@@ -25,6 +25,10 @@ Each instance of the web process gets its own port, and the server's Caddy balan
 
 `n` instances use `n` consecutive ports, twice that during a blue-green switch. An app that ignores `PORT` and binds a fixed port cannot run more than one instance.
 
+## Verified
+
+The PM2 config and Caddy site ShipNode generates for `backend('api').port(3000).instances(3)` were run on PM2 and Caddy 2 in a container, through the env-file wrapper with a conflicting `PORT=9999` in the env file: three processes online on 3000, 3001 and 3002, requests spread over all three, and 12 of 12 requests answered after one process was stopped. Both deploy paths delete the old PM2 processes before starting, so lowering `n` leaves no extra process. Not yet run through a full `shipnode deploy` on a server.
+
 ## Next, decided with the owner
 
 - The servers are on **Hetzner**. The next step is `shipnode scale`, which creates and removes servers through the Hetzner API, sets them up, deploys and updates the balancer. That reverses the "no provider APIs" stance of ADR 0007 and gets its own ADR.

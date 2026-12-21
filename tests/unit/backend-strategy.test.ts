@@ -406,6 +406,20 @@ describe('BackendStrategy.startApp', () => {
     const writeCmd = executor.getHistory()[0].command;
     expect(writeCmd).toContain('instances: 4');
     expect(writeCmd).toContain("'1G'");
+    // Each web instance gets its own port, and the env-file wrapper keeps it.
+    // (The file content is shell-quoted in the command, so match around the quotes.)
+    expect(writeCmd).toMatch(/increment_var: .*PORT/);
+    expect(writeCmd).toMatch(/SHIPNODE_KEEP_ENV: .*PORT/);
+  });
+
+  it('a single instance has no per-instance port settings', async () => {
+    const strategy = makeStrategy(makeConfig({ pm2: { name: 'app' } }), '/local/project');
+    const executor = new FakeRemoteExecutor();
+    await strategy.startApp!(makeCtx(executor));
+
+    const writeCmd = executor.getHistory()[0].command;
+    expect(writeCmd).not.toContain('increment_var');
+    expect(writeCmd).not.toContain('SHIPNODE_KEEP_ENV');
   });
 
   it('ecosystem path is per-release (ADR-0001)', async () => {

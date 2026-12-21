@@ -888,6 +888,35 @@ describe('connection variables', () => {
       .toBe(`http://127.0.0.1:${otherPort}`);
   });
 
+  it('reserves one port per web instance and reports a clash inside the range', async () => {
+    const production = server('production').ssh('203.0.113.10');
+    const api = backend('api').on(production).port(3000).instances(3);
+
+    const clash = await compileIssues(composition([api, backend('admin').on(production).port(3002)]));
+    // Apps are checked in name order, so the clash is reported on the second one.
+    expect(clash).toEqual([
+      {
+        resource: 'app:api',
+        message: 'uses port 3002 on server:production, already taken by app:admin',
+        hint: 'give one of them another .port(), or leave .port() out to get a free one',
+      },
+    ]);
+
+    expect(() => runCompose(composition([api, backend('admin').on(production).port(3003)]))).not.toThrow();
+  });
+
+  it('automatic ports leave room for every instance', async () => {
+    const production = server('production').ssh('203.0.113.10');
+    const config = runCompose(composition([
+      backend('api').on(production).instances(4),
+      backend('admin').on(production).instances(4),
+      backend('jobs').on(production).instances(4),
+    ]));
+    const bases = config.apps.map((app) => app.pm2?.apps.find((entry) => entry.port !== undefined)?.port ?? 0);
+    const used = bases.flatMap((base) => [base, base + 1, base + 2, base + 3]);
+    expect(new Set(used).size).toBe(12);
+  });
+
   it('reports two apps on one port or one domain', async () => {
     const production = server('production').ssh('203.0.113.10');
     const a = backend('a').on(production).port(3000).domain('x.example.com');
@@ -1564,6 +1593,23 @@ describe('IPv6 servers and alternate blue-green port', () => {
 
     expect(config.apps[0]?.zeroDowntime).toBe(true);
     expect(config.apps[0]?.altPort).toBe(3100);
+  });
+
+  it('refuses an alternate port inside the range the instances use', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const api = backend('api').on(production).port(3000).domain('api.example.com').instances(3);
+
+    expect(() => runCompose(composition([api.zeroDowntime(3002)]))).toThrow(
+      /altPort must leave room for 3 instances/,
+    );
+    expect(() => runCompose(composition([api.zeroDowntime(3003)]))).not.toThrow();
+  });
+
+  it('refuses instances that would run past the last TCP port', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const api = backend('api').on(production).port(65534).instances(3);
+
+    expect(() => runCompose(composition([api]))).toThrow(/not enough ports above the web port/);
   });
 
   it('clears altPort when zeroDowntime is turned off afterwards', () => {

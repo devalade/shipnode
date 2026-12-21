@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   CaddyService,
+  backendUpstreams,
   balancerUpstreams,
+  generateBackendCaddyfile,
   generateBalancerCaddyfile,
   generateFleetCaddyfile,
 } from '../../src/services/caddy.service.js';
@@ -287,5 +289,39 @@ describe('managed balancer Caddy output', () => {
 
     const command = executor.getLastCommand()?.command ?? '';
     expect(command).toContain("echo '# shipnode project: shop\napi.example.com {");
+  });
+});
+
+describe('several web instances behind Caddy', () => {
+  const three: ShipnodeApp = { ...baseApp, pm2: { apps: [{ name: 'api', port: 3000, instances: 3 }] } };
+
+  it('one instance keeps the single upstream line', () => {
+    expect(backendUpstreams(baseApp, 3000)).toBe('    reverse_proxy localhost:3000');
+    expect(generateBackendCaddyfile(baseApp, 3000)).toContain('    reverse_proxy localhost:3000\n\n    encode gzip');
+  });
+
+  it('proxies to every instance port and retries another when one fails', () => {
+    const site = generateBackendCaddyfile(three, 3000);
+    expect(site).toContain(
+      '    reverse_proxy localhost:3000 localhost:3001 localhost:3002 {\n' +
+      '        lb_policy least_conn\n' +
+      '        lb_try_duration 5s\n' +
+      '        fail_duration 10s\n' +
+      '    }\n',
+    );
+  });
+
+  it('follows the live colour: the range starts at the blue-green port', () => {
+    expect(generateBackendCaddyfile(three, 13000)).toContain('reverse_proxy localhost:13000 localhost:13001 localhost:13002 {');
+  });
+
+  it('a fleet replica site lists every instance too', () => {
+    const site = generateFleetCaddyfile(three, { listen: 80, upstream: 3000 });
+    expect(site).toContain('        reverse_proxy localhost:3000 localhost:3001 localhost:3002 {\n            lb_policy least_conn');
+  });
+
+  it('watt keeps one upstream: its instances are threads on one port', () => {
+    const watt: ShipnodeApp = { ...three, runtime: 'watt', watt: { main: 'dist/server.js' } };
+    expect(backendUpstreams(watt, 3000)).toBe('    reverse_proxy localhost:3000');
   });
 });

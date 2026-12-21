@@ -1,3 +1,4 @@
+import { instancePorts, webInstances } from '../pm2/instances.js';
 import chalk from 'chalk';
 import { readFile } from 'node:fs/promises';
 import { pathExists } from 'fs-extra';
@@ -269,9 +270,11 @@ export class BackendStrategy implements DeploymentStrategy {
     // forever. See ADR-0002 and the migration note in the design (Q10).
     const firstAppName = this.app.pm2!.apps[0].name;
     const webApp = this.app.pm2!.apps.find((a) => a.port !== undefined);
-    const portGuard = webApp
-      ? `{ ss -tlnp | grep -q ":${webApp.port} " && echo "Port ${webApp.port} is already in use by another process" && false || true; } && `
-      : '';
+    const portGuard = webApp?.port === undefined
+      ? ''
+      : instancePorts(webApp.port, webInstances(this.app))
+        .map((port) => `{ ss -tlnp | grep -q ":${port} " && echo "Port ${port} is already in use by another process" && false || true; } && `)
+        .join('');
 
     await ctx.executor.execOrThrow(
       `cd "${cdPath}" && ${mise} && ` +
@@ -636,6 +639,10 @@ ${appBlocks.join(',\n')}
     const env: Record<string, string | number> = { NODE_ENV: 'production' };
     if (port !== undefined) env.PORT = port;
     for (const [k, v] of Object.entries(app.env ?? {})) env[k] = v;
+    // Several web instances: PM2 counts PORT up per instance, and the env-file
+    // wrapper must not put the configured PORT back over it. See ADR-0021.
+    const perInstancePort = port !== undefined && webInstances(this.app) > 1;
+    if (perInstancePort) env.SHIPNODE_KEEP_ENV = 'PORT';
 
     const envLines = Object.entries(env)
       .map(([k, v]) => `      ${k}: ${typeof v === 'number' ? v : `'${escapeSingleQuotes(String(v))}'`},`)
@@ -670,7 +677,7 @@ ${appBlocks.join(',\n')}
       namespace: '${escapeSingleQuotes(namespace)}',
       ${scriptLine}${argsLine}${cwdLine}
       instances: ${instances},
-      exec_mode: 'fork',
+      exec_mode: 'fork',${perInstancePort ? `\n      increment_var: 'PORT',` : ''}
       max_memory_restart: '${maxMemory}',
       env: {
 ${envLines}

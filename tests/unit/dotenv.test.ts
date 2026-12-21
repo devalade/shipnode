@@ -40,4 +40,26 @@ describe('runWithDotenv', () => {
 
     expect(result.stdout).toBe('13000');
   });
+
+  it('keeps the PORT the process was started with when SHIPNODE_KEEP_ENV names it', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'shipnode-dotenv-'));
+    temporaryDirectories.push(directory);
+    const envFile = join(directory, '.env');
+    await writeFile(envFile, 'PORT=9999\nFOO=bar\n');
+    const command = runWithDotenv(envFile, 'echo "$PORT $FOO"', { PORT: 3000, SHIPNODE_KEEP_ENV: 'PORT' });
+
+    const kept = await execa('bash', ['-c', command], { env: { PORT: '3001', SHIPNODE_KEEP_ENV: 'PORT' } });
+    expect(kept.stdout).toBe('3001 bar');
+  });
+
+  it('without SHIPNODE_KEEP_ENV the explicit PORT still wins', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'shipnode-dotenv-'));
+    temporaryDirectories.push(directory);
+    const envFile = join(directory, '.env');
+    await writeFile(envFile, 'PORT=9999\nFOO=bar\n');
+    const command = runWithDotenv(envFile, 'echo "$PORT $FOO"', { PORT: 3000 });
+
+    const result = await execa('bash', ['-c', command], { env: { PORT: '3001' } });
+    expect(result.stdout).toBe('3000 bar');
+  });
 });

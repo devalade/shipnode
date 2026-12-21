@@ -417,6 +417,9 @@ function renderAppPlan(app: PlanApp): string {
   if (app.minReplicas !== undefined) {
     serverRows.push(['Min replicas', String(app.minReplicas)]);
   }
+  if (app.instances !== undefined) {
+    serverRows.push(['Instances', `${app.instances.count} (ports ${app.instances.firstPort}-${app.instances.lastPort})`]);
+  }
 
   if (app.rolling) {
     serverRows.push(['Rolling', 'one replica at a time, blue-green per replica']);

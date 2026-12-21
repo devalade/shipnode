@@ -4,7 +4,7 @@ import { FakeRemoteExecutor } from '../testing/fake-executor.js';
 import { assembleConfig } from '../../src/config/assembly.js';
 import { HealthCheckError } from '../../src/shared/errors.js';
 
-function makeConfig(opts: { apps: Array<{ name: string; port?: number }>; healthCheckEnabled?: boolean }) {
+function makeConfig(opts: { apps: Array<{ name: string; port?: number; instances?: number }>; healthCheckEnabled?: boolean }) {
   return assembleConfig({
     app: 'backend',
     ssh: { host: '1.2.3.4', user: 'deploy', port: 22 },
@@ -147,5 +147,61 @@ describe('HealthCheckService.perform — default vs. configured path', () => {
     const config = configWith({ path: '/healthz' });
     expect(config.apps[0].healthCheck.strict).toBe(true);
     await expect(new HealthCheckService(respond('404'), config).perform(config.apps[0])).rejects.toThrow(/no route at \/healthz/);
+  });
+});
+
+describe('HealthCheckService.perform — several web instances', () => {
+  const online = { status: 'online', restart_time: 0 };
+
+  it('probes every instance port and needs every instance online', async () => {
+    const config = makeConfig({ apps: [{ name: 'api', port: 3000, instances: 3 }] });
+    const executor = new FakeRemoteExecutor();
+    executor.when((c) => c.includes('curl'), { stdout: '200 7', stderr: '', exitCode: 0 });
+    executor.when((c) => c.includes('pm2 jlist'), {
+      stdout: JSON.stringify([{ name: 'api', pm2_env: online }, { name: 'api', pm2_env: online }, { name: 'api', pm2_env: online }]),
+      stderr: '',
+      exitCode: 0,
+    });
+
+    await new HealthCheckService(executor, config).perform(config.apps[0]);
+
+    const probed = executor.getHistory().map((e) => e.command).filter((c) => c.includes('curl'));
+    expect(probed).toHaveLength(3);
+    expect(probed[0]).toContain('localhost:3000/health');
+    expect(probed[1]).toContain('localhost:3001/health');
+    expect(probed[2]).toContain('localhost:3002/health');
+  });
+
+  it('starts from the blue-green port when one is given', async () => {
+    const config = makeConfig({ apps: [{ name: 'api', port: 3000, instances: 2 }] });
+    const executor = new FakeRemoteExecutor();
+    executor.when((c) => c.includes('curl'), { stdout: '200 7', stderr: '', exitCode: 0 });
+    executor.when((c) => c.includes('pm2 jlist'), {
+      stdout: JSON.stringify([{ name: 'api', pm2_env: online }, { name: 'api', pm2_env: online }]),
+      stderr: '',
+      exitCode: 0,
+    });
+
+    await new HealthCheckService(executor, config).perform(config.apps[0], { httpPort: 13000 });
+
+    const probed = executor.getHistory().map((e) => e.command).filter((c) => c.includes('curl'));
+    expect(probed.map((c) => /localhost:(\d+)/.exec(c)?.[1])).toEqual(['13000', '13001']);
+  });
+
+  it('fails when one instance crashed, and says how many are online', async () => {
+    const config = makeConfig({ apps: [{ name: 'api', port: 3000, instances: 3 }] });
+    const executor = new FakeRemoteExecutor();
+    executor.when((c) => c.includes('curl'), { stdout: '200 7', stderr: '', exitCode: 0 });
+    executor.when((c) => c.includes('pm2 jlist'), {
+      stdout: JSON.stringify([
+        { name: 'api', pm2_env: online },
+        { name: 'api', pm2_env: { status: 'errored', restart_time: 15 } },
+        { name: 'api', pm2_env: online },
+      ]),
+      stderr: '',
+      exitCode: 0,
+    });
+
+    await expect(new HealthCheckService(executor, config).perform(config.apps[0])).rejects.toThrow(/api: 2 of 3 instances online/);
   });
 });

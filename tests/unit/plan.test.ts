@@ -353,6 +353,23 @@ describe('buildDeployPlan', () => {
     expect(app.steps.some((step) => step.startsWith('Configure the load balancer'))).toBe(false);
   });
 
+  it('plans several web instances with their port range and upstreams', () => {
+    const production = server('production').ssh('203.0.113.10');
+    const config = runCompose(composition([
+      backend('api').on(production).port(3000).instances(3).domain('api.example.com'),
+    ]));
+
+    const result = buildDeployPlan(config, { skipBuild: true });
+    expect(result.isOk()).toBe(true);
+    if (result.isErr()) {
+      return;
+    }
+    const app = result.value.apps[0];
+    expect(app?.instances).toEqual({ count: 3, firstPort: 3000, lastPort: 3002 });
+    expect(app?.caddy).toContain('reverse_proxy localhost:3000 localhost:3001 localhost:3002 {');
+    expect(renderDeployPlan(result.value)).toContain('3 (ports 3000-3002)');
+  });
+
   it('plans the minReplicas guard and renders its row and step', () => {
     const config = baseConfig({
       servers: {

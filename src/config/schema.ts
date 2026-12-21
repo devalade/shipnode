@@ -351,7 +351,33 @@ export const ShipnodeAppSchema = z.object({
     return webPort === undefined || cfg.altPort !== webPort;
   },
   { message: 'altPort must differ from the web app port (blue and green need distinct ports)', path: ['altPort'] },
-).refine(
+).superRefine((cfg, ctx) => {
+  // Several web instances take consecutive ports from the web port up, and the
+  // idle colour takes as many from altPort up (ADR-0021).
+  const web = cfg.pm2?.apps.find((a) => a.port !== undefined);
+  const instances = web?.instances ?? 1;
+  if (
+    cfg.appType !== 'backend' || cfg.runtime === 'watt' || cfg.runtime === 'orange' ||
+    web?.port === undefined || instances <= 1
+  ) {
+    return;
+  }
+  if (web.port + instances - 1 > 65_535) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'not enough ports above the web port for its instances',
+      path: ['pm2'],
+    });
+  }
+  if (cfg.zeroDowntime && cfg.altPort !== undefined && cfg.altPort !== web.port &&
+    Math.abs(cfg.altPort - web.port) < instances) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `altPort must leave room for ${instances} instances: blue and green each use ${instances} consecutive ports`,
+      path: ['altPort'],
+    });
+  }
+}).refine(
   (cfg) => cfg.runtime !== 'watt' || cfg.watt !== undefined,
   { message: "runtime 'watt' requires a watt config: set watt.main (the entry file each worker thread loads)", path: ['watt'] },
 ).refine(

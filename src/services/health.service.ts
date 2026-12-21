@@ -1,3 +1,4 @@
+import { instancePorts, webInstances } from '../domain/pm2/instances.js';
 import type { ShipnodeConfig, ShipnodeApp, Pm2App } from '../shared/types.js';
 import type { RemoteExecutor } from '../domain/remote/executor.js';
 import { HealthCheckError } from '../shared/errors.js';
@@ -88,15 +89,20 @@ export class HealthCheckService {
     let responseMs = 0;
 
     if (webApp) {
-      const result = await this.performHttpCheck(
-        webApp,
-        app.healthCheck,
-        opts?.httpPort,
-        opts?.backoff,
-        isWatt(app) ? unitFor(app, webApp, opts?.resolvePm2Name) : undefined,
-      );
-      attempts = result.attempts;
-      responseMs = result.responseMs;
+      // Every instance has its own port and must answer on it (ADR-0021).
+      const basePort = opts?.httpPort ?? webApp.port;
+      const ports = basePort === undefined ? [undefined] : instancePorts(basePort, webInstances(app));
+      for (const port of ports) {
+        const result = await this.performHttpCheck(
+          webApp,
+          app.healthCheck,
+          port,
+          opts?.backoff,
+          isWatt(app) ? unitFor(app, webApp, opts?.resolvePm2Name) : undefined,
+        );
+        attempts = Math.max(attempts, result.attempts);
+        responseMs = Math.max(responseMs, result.responseMs);
+      }
     }
 
     const pm2Apps = opts?.pm2Apps ?? app.pm2?.apps;
@@ -182,9 +188,21 @@ export class HealthCheckService {
     const nameOf = resolvePm2Name ?? ((a: Pm2App) => getPm2Name(namespace, a.name));
     const byName = new Map(parsed.map((e) => [e.name, e]));
     const failures: string[] = [];
+    const instances = webInstances(app);
+    const healthyEntry = (e: Pm2JlistEntry): boolean =>
+      e.pm2_env?.status === 'online' && (e.pm2_env?.restart_time ?? 0) === 0;
 
     for (const pm2App of pm2Apps) {
       const pm2Name = nameOf(pm2App);
+      if (pm2App.port !== undefined && instances > 1) {
+        // Several instances share one PM2 name, so the map above would hide
+        // all but one of them.
+        const online = parsed.filter((e) => e.name === pm2Name && healthyEntry(e)).length;
+        if (online < instances) {
+          failures.push(`${pm2Name}: ${online} of ${instances} instances online`);
+        }
+        continue;
+      }
       const entry = byName.get(pm2Name);
       if (!entry) {
         failures.push(`${pm2Name}: not running (no PM2 entry found)`);
@@ -207,7 +225,9 @@ export class HealthCheckService {
     for (const pm2App of pm2Apps) {
       const pm2Name = nameOf(pm2App);
       const entry = byName.get(pm2Name);
-      if (entry && entry.pm2_env?.status === 'online' && (entry.pm2_env?.restart_time ?? 0) === 0) continue;
+      const online = parsed.filter((e) => e.name === pm2Name && healthyEntry(e)).length;
+      const needed = pm2App.port !== undefined ? instances : 1;
+      if (entry && online >= needed) continue;
       diagnostics += await this.collectPm2Logs(pm2Name);
     }
 

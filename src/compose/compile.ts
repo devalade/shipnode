@@ -1,3 +1,4 @@
+import { instancePorts } from '../domain/pm2/instances.js';
 import { isIP } from 'node:net';
 import { Cause, Effect, Exit } from 'effect';
 import { ZodError, type ZodIssue } from 'zod';
@@ -505,6 +506,19 @@ const AUTO_PORT_BASE = 4000;
 const AUTO_PORT_RANGE = 1000;
 
 /** A stable starting point per name, so adding an app never moves another. */
+/**
+ * The ports a backend occupies on a server: one, or one per web instance
+ * counting up from its port. Under watt and orange `instances` does not mean
+ * separate ports. See ADR-0021.
+ */
+function instancePortRange(app: AppResource, basePort: number): number[] {
+  const definition = app.definition;
+  if (definition.appKind !== 'backend' || definition.runtime === 'watt' || definition.runtime === 'orange') {
+    return [basePort];
+  }
+  return instancePorts(basePort, definition.instances ?? 1);
+}
+
 function preferredPort(name: string): number {
   let hash = 0;
   for (const char of name) {
@@ -554,15 +568,22 @@ function allocatePorts(
     }
     ports.set(app.id, port);
     for (const server of on) {
-      const owner = taken.get(`${server}:${port}`);
-      if (owner !== undefined && owner.id !== app.id) {
+      const range = instancePortRange(app, port);
+      const clash = range.find((candidate) => {
+        const owner = taken.get(`${server}:${candidate}`);
+        return owner !== undefined && owner.id !== app.id;
+      });
+      const owner = clash === undefined ? undefined : taken.get(`${server}:${clash}`);
+      if (clash !== undefined && owner !== undefined) {
         issues.push({
           resource: app.id,
-          message: `uses port ${port} on server:${server}, already taken by ${owner.id}`,
+          message: `uses port ${clash} on server:${server}, already taken by ${owner.id}`,
           hint: 'give one of them another .port(), or leave .port() out to get a free one',
         });
       } else {
-        taken.set(`${server}:${port}`, app);
+        for (const reserved of range) {
+          taken.set(`${server}:${reserved}`, app);
+        }
       }
     }
   }
@@ -572,12 +593,18 @@ function allocatePorts(
       continue;
     }
     let port = preferredPort(app.name);
-    while (on.some((server) => taken.has(`${server}:${port}`))) {
+    const rangeTaken = (base: number): boolean =>
+      instancePortRange(app, base).some((candidate) =>
+        on.some((server) => taken.has(`${server}:${candidate}`)),
+      );
+    while (rangeTaken(port)) {
       port += 1;
     }
     ports.set(app.id, port);
     for (const server of on) {
-      taken.set(`${server}:${port}`, app);
+      for (const reserved of instancePortRange(app, port)) {
+        taken.set(`${server}:${reserved}`, app);
+      }
     }
   }
   return ports;

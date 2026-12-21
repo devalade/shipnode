@@ -36,6 +36,25 @@ The app needs a `.domain()` and the fleet needs two or more servers. Both are re
 
 One balancer is a single point of failure: if its server is down, the app is unreachable even when the replicas are healthy. For higher availability, leave `.balancer()` out and use a provider load balancer as described below.
 
+## Several copies on one server
+
+A Node.js process uses one CPU core. `.instances(n)` runs `n` copies of a backend on each server, so a 4-core server can do four times the work.
+
+```ts
+import { backend, defineConfig, server } from '@devalade/shipnode';
+
+export default defineConfig([
+  server('203.0.113.10'),
+  backend('api').port(3000).instances(4).domain('api.example.com').healthCheck('/health'),
+]);
+```
+
+- The copies listen on consecutive ports: 3000, 3001, 3002, 3003. Your app must listen on `process.env.PORT`.
+- Caddy on the server balances across them, retries another copy when one refuses a connection, and leaves a failed copy alone for 10 seconds.
+- Deploy checks every copy before it calls the release healthy.
+- It combines with a fleet: `.instances(4)` on three servers is twelve copies.
+- With the `watt` runtime, `.instances(n)` is the number of worker threads on one port instead.
+
 ## Replicas from a pool
 
 By default an app runs on every server of its fleet. `.replicas(n)` makes the fleet a pool and lets ShipNode pick `n` servers for the app.

@@ -28,6 +28,8 @@ All notable changes to `@devalade/shipnode` will be documented here.
 - `postgres().database(name)` and `.databasePerApp()` give connected apps a non-superuser role and their own database. `shipnode init` writes `.database()` for new projects.
 
 ### Fixed
+
+- `.instances(n)` on a backend under PM2 now works. Every copy used to get the same `PORT`, so all but one crashed in a restart loop. Each copy now gets its own port (`port`, `port+1`, …), Caddy balances across them and skips one that fails, and the deploy health check probes every copy. Your app must listen on `process.env.PORT`.
 - Changing a Postgres `.password()` no longer breaks the app: every deploy sets the password inside the database.
 - `logs`, `status`, `graph`, `monitor` and other read-only commands no longer fail when the database password is not set.
 - `shipnode init` no longer writes an app name containing a dot, which the config then rejected.
