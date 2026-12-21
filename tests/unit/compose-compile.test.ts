@@ -2114,6 +2114,34 @@ describe('autoscaled apps on provider fleets', () => {
     ]);
   });
 
+  it('refuses a balanced app whose autoscale min is 1, whatever number of servers there is now', async () => {
+    const web = fleet('web').provider(hetzner(options)).balancer();
+    const api = backend('api').on(web).autoscale({ min: 1, max: 3, load: 70 }).domain('api.example.com');
+    // Two servers now: without this rule the config compiled, and stopped
+    // compiling the moment autoscale shrank the fleet to one.
+    expect(await compileIssues(composition([api]), state(2))).toContainEqual({
+      resource: 'app:api',
+      message: 'a balanced app needs two or more servers, but autoscale min is 1',
+      hint: 'raise min to 2 or remove .balancer()',
+    });
+  });
+
+  it('allows autoscale min 1 on a fleet without a balancer', () => {
+    const web = fleet('web').provider(hetzner(options));
+    const api = backend('api').on(web).autoscale({ min: 1, max: 3, load: 70 });
+    expect(runCompose(composition([api]), state(2)).apps[0]?.autoscale).toEqual({ min: 1, max: 3, load: 70 });
+  });
+
+  it('refuses a balanced app with one replica before the fleet has any server', async () => {
+    const web = fleet('web').provider(hetzner(options)).balancer();
+    const api = backend('api').on(web).replicas(1).domain('api.example.com');
+    expect(await compileIssues(composition([api]), state(0))).toContainEqual({
+      resource: 'app:api',
+      message: 'a balanced app needs two or more replicas',
+      hint: 'raise .replicas() or remove .balancer()',
+    });
+  });
+
   it('requires min to be above the fleet minReplicas', async () => {
     const web = fleet('web').provider(hetzner(options)).balancer().minReplicas(2);
     const api = backend('api').on(web).autoscale({ min: 2, max: 6, load: 70 }).domain('api.example.com');

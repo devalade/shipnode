@@ -227,6 +227,8 @@ export default defineConfig([backend('api').on(web).replicas(1).domain('api.exam
       host: '203.0.113.10',
       user: 'deploy',
       port: 22,
+      // Uploads to a server a provider created trust the project's own known_hosts.
+      knownHostsFile: join(dir, '.shipnode/known_hosts'),
     });
     expect(config.apps[0]?.on).toEqual(['shop-web-1']);
     const fleets = await loadProviderFleets(dir);

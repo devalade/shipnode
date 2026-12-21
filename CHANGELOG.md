@@ -9,6 +9,15 @@ All notable changes to `@devalade/shipnode` will be documented here.
 - Configs are now written with `defineConfig([...resources])`. `shipnode init` and `shipnode up` generate this form, and the README and docs teach only it. A database or Redis chosen during `init` now runs in Docker and is connected to the app with `.connect()`.
 - The 3.x builder (`shipnode.backend()…build()`, `app()`) is deprecated. Existing configs keep working. See the mapping in the [composition docs](https://shipnode.dev/docs/composition/).
 
+### Fixed
+- `shipnode scale` and `shipnode autoscale`, after their first run on real Hetzner servers (ADR 0025):
+  - The first deploy to a new server no longer fails with "Host key verification failed". `scale` records each new server's host key in `.shipnode/known_hosts` and uploads trust that file next to your own. Commit it with `servers.json`.
+  - Scaling up by more than one server at once (for example `replicas(2)` on an empty fleet) no longer fails at the first setup. Every server is created before any is set up.
+  - An app that grows from one server to several is set up and deployed again on its first server, so that server becomes a replica.
+  - `.balancer()` with `autoscale({ min: 1 })` or `.replicas(1)` is refused when the config loads. Before, it loaded and then every shrink to one server failed.
+  - The balancer's first reload no longer fails with "permission denied" on its log file.
+  - `identityFile: '~/.ssh/id_ed25519'` works: a leading `~/` is expanded.
+
 ### Added
 - A one-server config is now a few lines: `defineConfig([server('1.2.3.4'), backend('shop').domain('api.example.com').connect(postgres())])`. `server()` takes an IP address or hostname directly, `postgres()` and `redis()` need no name, `.on()` and `.port()` are optional, and `shipnode init` writes this form.
 - `.autoscale({ min, max, load })` on an app and `shipnode autoscale`: one pass that measures the 5-minute load per core on a Hetzner fleet and adds or removes servers between the limits. Meant to run on a schedule; it deletes servers without asking.

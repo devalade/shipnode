@@ -8,12 +8,26 @@ import { hostForRsync } from '../../domain/validation/ip.js';
  * `identityFile`, which rsync's own ssh would otherwise ignore: uploads then
  * only worked when the key happened to be in the agent or ~/.ssh/config.
  */
-export function rsyncRemoteShell(ssh: Pick<SshConfig, 'port' | 'identityFile'>): string {
+export function rsyncRemoteShell(ssh: Pick<SshConfig, 'port' | 'identityFile' | 'knownHostsFile'>): string {
   const identity = ssh.identityFile ? ` -i '${ssh.identityFile.replace(/'/g, `'\\''`)}' -o IdentitiesOnly=yes` : '';
-  return `ssh -p ${ssh.port ?? 22}${identity}`;
+  return `ssh -p ${ssh.port ?? 22}${identity}${knownHostsOption(ssh.knownHostsFile)}`;
 }
 
-type RsyncTarget = Pick<SshConfig, 'host' | 'user' | 'port' | 'identityFile'>;
+/**
+ * Trust the project's own `known_hosts` as well as the user's. Without it the
+ * first upload to a server `scale` just created stops with "Host key
+ * verification failed": nobody has logged in to that server before. The
+ * user's files stay in the list, so every other server behaves as before.
+ */
+function knownHostsOption(file: string | undefined): string {
+  if (file === undefined || /["\n]/.test(file)) {
+    return '';
+  }
+  const value = `UserKnownHostsFile="${file}" ~/.ssh/known_hosts ~/.ssh/known_hosts2`;
+  return ` -o '${value.replace(/'/g, `'\\''`)}'`;
+}
+
+type RsyncTarget = Pick<SshConfig, 'host' | 'user' | 'port' | 'identityFile' | 'knownHostsFile'>;
 
 /** Real file uploads over rsync/SSH. */
 export class RsyncTransport implements FileTransport {

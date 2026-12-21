@@ -130,11 +130,23 @@ function resolveBalancer(
       });
     }
   }
-  if (app.definition.replicas !== undefined && (placed?.length ?? 0) === 1) {
+  // `replicas === 1` is checked on its own: a provider fleet with no servers yet places nothing.
+  if (app.definition.replicas !== undefined && ((placed?.length ?? 0) === 1 || app.definition.replicas === 1)) {
     issues.push({
       resource: app.id,
       message: 'a balanced app needs two or more replicas',
       hint: 'raise .replicas() or remove .balancer()',
+    });
+  }
+  // Checked against the limit, not the servers there are now: with min 1 the
+  // config compiled at two servers and stopped compiling the moment autoscale
+  // shrank the fleet to one, which left every later command failing.
+  const autoscale = app.definition.autoscale;
+  if (autoscale !== undefined && autoscale.min === 1) {
+    issues.push({
+      resource: app.id,
+      message: `a balanced app needs two or more servers, but autoscale min is ${autoscale.min}`,
+      hint: 'raise min to 2 or remove .balancer()',
     });
   }
   if (app.definition.domain === undefined) {

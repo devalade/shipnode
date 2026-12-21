@@ -31,8 +31,14 @@ Change `.replicas(4)` to another number and run `scale` again. It creates the mi
 
 1. Creates it at the provider and waits until it is running.
 2. Records it in `.shipnode/servers.json` straight away.
-3. Sets it up and deploys the apps placed on it, the same way `shipnode setup` and `shipnode deploy` do.
-4. Rewrites the balancer so it receives traffic.
+
+Once every missing server exists:
+
+3. Records each new server's SSH host key in `.shipnode/known_hosts`, on first contact.
+4. Sets each one up and deploys the apps placed on it, the same way `shipnode setup` and `shipnode deploy` do.
+5. Rewrites the balancer so they receive traffic.
+
+An app that ran on one server and now runs on several is set up and deployed again on that first server too, so it becomes a replica like the others.
 
 **Scaling down**, for each extra server, highest number first:
 
@@ -52,7 +58,7 @@ Change `.replicas(4)` to another number and run `scale` again. It creates the mi
 | `user` | no | SSH user ShipNode deploys as. Defaults to `deploy`. |
 | `identityFile` | no | Path to the private key to connect with. |
 
-An app on a fleet with a provider must say `.replicas(n)` or `.autoscale(...)`. The fleet gets as many servers as its most demanding app. A fleet can also hold servers you added yourself with `.add()`; they count towards the total and `scale` never touches them.
+An app on a fleet with a provider must say `.replicas(n)` or `.autoscale(...)`. With `.balancer()` it needs at least two: `.replicas(2)` or `autoscale({ min: 2, ... })`. The fleet gets as many servers as its most demanding app. A fleet can also hold servers you added yourself with `.add()`; they count towards the total and `scale` never touches them.
 
 ## What it will and will not touch
 
@@ -65,9 +71,11 @@ An app on a fleet with a provider must say `.replicas(n)` or `.autoscale(...)`. 
 
 A new server carries the label `shipnode.pending` at Hetzner (other providers keep their own mark) until it is set up, deployed and in the balancer. If a step fails, run `shipnode scale` again: it finishes pending servers first. A server created with `--no-deploy` stays pending until a run without that flag. A pending server is never deleted for being pending.
 
-## The state file
+## The state files
 
 `.shipnode/servers.json` lists the servers of each fleet that has a provider. The other commands read it, so `validate`, `plan` and `deploy` work without the token. Commit it. In CI, or after someone else scaled, run `shipnode scale --sync` to rebuild it from Hetzner.
+
+`.shipnode/known_hosts` holds the SSH host key of each server `scale` created. Nobody has logged in to a brand-new server before, so without it the first upload would stop with "Host key verification failed". Uploads check this file and your own `~/.ssh/known_hosts`. A server's key is removed when the server leaves the fleet. Commit it too, so a scheduled job trusts the servers that exist. `--sync` does not fetch keys.
 
 ## After scaling
 

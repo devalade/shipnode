@@ -42,6 +42,10 @@ export interface ApplyScaleInput {
  *   then is destroyed. A failure before that step deletes nothing.
  * - Only servers in `plan.remove` are ever destroyed. A pending server is never
  *   destroyed because it is pending: it is finished, or left pending.
+ * - SETUP comes after every create: it loads the config, which only compiles
+ *   once the fleet has the servers its apps ask for.
+ * - RESHAPE: an app that goes from one server to several is set up and deployed
+ *   again on the server it already had, so that server becomes a replica.
  * - READY: a server is created pending. Only after setup, deploy and balancer
  *   all worked is the pending label taken off. Any failure leaves it pending,
  *   and the next run finishes it first.
@@ -90,24 +94,10 @@ export function applyScale(input: ApplyScaleInput): Effect.Effect<ScaleReport, S
       yield* ops.saveState(fleet.name, stateFromServers(plan.keep));
     }
 
-    // FINISH servers from earlier runs, one at a time, before anything new is created.
-    if (options.deploy) {
-      const recordedKept = stateFromServers(plan.keep);
-      for (const pending of plan.finish) {
-        const entry = recordedKept.find((candidate) => candidate.id === pending.id);
-        if (entry === undefined) {
-          return yield* Effect.fail(new ScaleFailed({
-            step: 'finish',
-            server: pending.name,
-            message: 'the provider gave the server no public address, so it cannot be set up',
-          }));
-        }
-        yield* ops.waitForSsh(entry, fleet);
-        yield* ops.setup(pending.name);
-      }
-    }
-
-    // UP, one server at a time.
+    // UP: create every missing server first, recording each the moment it exists.
+    // Setup comes after, because it loads the config, and the config only
+    // compiles once the fleet has the servers its apps ask for: setting up the
+    // first of two new servers failed with "asks for 2 replicas but the fleet has 1".
     const live: ProvidedServer[] = [...plan.keep];
     const createdServers: ProvidedServer[] = [];
     for (const name of plan.create) {
@@ -115,19 +105,23 @@ export function applyScale(input: ApplyScaleInput): Effect.Effect<ScaleReport, S
       live.push(server);
       createdServers.push(server);
       report.created.push(name);
+      yield* ops.saveState(fleet.name, stateFromServers(live));
+    }
+
+    // SET UP, one server at a time: the ones left pending by earlier runs, then the new ones.
+    if (options.deploy) {
       const recorded = stateFromServers(live);
-      yield* ops.saveState(fleet.name, recorded);
-      if (options.deploy) {
+      for (const server of [...plan.finish, ...createdServers]) {
         const entry = recorded.find((candidate) => candidate.id === server.id);
         if (entry === undefined) {
           return yield* Effect.fail(new ScaleFailed({
-            step: 'create',
-            server: name,
+            step: createdServers.includes(server) ? 'create' : 'finish',
+            server: server.name,
             message: 'the provider gave the server no public address, so it cannot be set up',
           }));
         }
         yield* ops.waitForSsh(entry, fleet);
-        yield* ops.setup(name);
+        yield* ops.setup(server.name);
       }
     }
 
@@ -164,6 +158,29 @@ export function applyScale(input: ApplyScaleInput): Effect.Effect<ScaleReport, S
       }
     }
 
+    // RESHAPE: an app that ran on one server and now runs on several changed
+    // role there. Alone it served its domain itself; in a fleet it is a replica
+    // behind the balancer, which needs Caddy and a replica site. So that one
+    // older server is set up and deployed again. "Older" means not created or
+    // finished by this run, which holds on a retry too: until the run succeeds
+    // the new servers stay pending, so the next run reshapes again.
+    const newNames = new Set([...plan.finish, ...createdServers].map((server) => server.name));
+    const reshapes: { app: string; server: string }[] = [];
+    if (options.deploy && newNames.size > 0) {
+      for (const app of fleet.apps) {
+        const now = after[app.name] ?? [];
+        const older = now.filter((server) => !newNames.has(server));
+        const only = older[0];
+        if (now.length >= 2 && older.length === 1 && only !== undefined) {
+          reshapes.push({ app: app.name, server: only });
+          changedApps.add(app.name);
+        }
+      }
+      for (const server of new Set(reshapes.map((reshape) => reshape.server))) {
+        yield* ops.setup(server);
+      }
+    }
+
     if (options.deploy) {
       for (const gain of gains) {
         yield* ops.deploy(gain.app, gain.server);
@@ -179,6 +196,13 @@ export function applyScale(input: ApplyScaleInput): Effect.Effect<ScaleReport, S
             yield* ops.deploy(item.app, item.server);
             report.deployed.push(item);
           }
+        }
+      }
+      // Last, so the new replicas are up before the older server changes role.
+      for (const reshape of reshapes) {
+        if (!gains.some((gain) => gain.app === reshape.app && gain.server === reshape.server)) {
+          yield* ops.deploy(reshape.app, reshape.server);
+          report.deployed.push(reshape);
         }
       }
     }

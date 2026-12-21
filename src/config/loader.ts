@@ -9,6 +9,7 @@ import { ConfigError } from '../shared/errors.js';
 import type { ShipnodeBuilder } from './builder.js';
 import { isComposition, runCompose } from '../compose/compile.js';
 import { listProviderFleets, type ProviderFleet } from '../compose/provider-fleets.js';
+import { KNOWN_HOSTS_PATH } from './known-hosts.js';
 import { readProviderState } from './provider-state.js';
 import { readProjectName } from './project-name.js';
 import type { SecretsMode } from '../shared/secrets.js';
@@ -87,11 +88,20 @@ export async function loadConfig(
 
   let config: ShipnodeConfig;
   if (isComposition(raw)) {
+    const providerServers = (await readProviderState(cwd)).fleets;
     config = runCompose(raw, {
       secrets: options.secrets ?? 'required',
       defaultRemotePath: '/var/www/' + (await readProjectName(cwd)),
-      providerServers: (await readProviderState(cwd)).fleets,
+      providerServers,
     });
+    // Uploads to a server a provider created trust the key `scale` recorded for it.
+    const knownHostsFile = resolve(cwd, KNOWN_HOSTS_PATH);
+    for (const created of Object.values(providerServers).flat()) {
+      const entry = config.servers?.[created.name];
+      if (entry !== undefined) {
+        entry.knownHostsFile = knownHostsFile;
+      }
+    }
   } else if (raw && typeof raw === 'object' && 'build' in raw && typeof (raw as ShipnodeBuilder).build === 'function') {
     config = (raw as ShipnodeBuilder).build();
   } else {

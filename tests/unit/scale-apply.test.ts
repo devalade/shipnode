@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, writeFile, mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProviderFleet } from '../../src/compose/provider-fleets.js';
@@ -120,19 +123,25 @@ describe('applyScale: scale up', () => {
     const report = await runScale(applyScale({ plan, fleet: fleet(), options: DEFAULTS }), ops);
 
     expect(states).toEqual([NAMES([1, 2]), NAMES([1, 2, 3])]);
+    // Every create comes before any setup: setup loads the config, which only
+    // compiles once the fleet has all the servers the apps ask for. The apps ran
+    // on shop-web-1 alone, so that server is set up and deployed again as a replica.
     expect(calls.filter((call) => call !== 'placements')).toEqual([
       'create:shop-web-2',
       'saveState',
-      'waitForSsh:shop-web-2',
-      'setup:shop-web-2',
       'create:shop-web-3',
       'saveState',
+      'waitForSsh:shop-web-2',
+      'setup:shop-web-2',
       'waitForSsh:shop-web-3',
       'setup:shop-web-3',
+      'setup:shop-web-1',
       'deploy:api:shop-web-2',
       'deploy:api:shop-web-3',
       'deploy:worker:shop-web-2',
       'deploy:worker:shop-web-3',
+      'deploy:api:shop-web-1',
+      'deploy:worker:shop-web-1',
       'rebalance:api',
       'rebalance:worker',
       'markReady:shop-web-2',
@@ -145,9 +154,51 @@ describe('applyScale: scale up', () => {
       { app: 'api', server: 'shop-web-3' },
       { app: 'worker', server: 'shop-web-2' },
       { app: 'worker', server: 'shop-web-3' },
+      { app: 'api', server: 'shop-web-1' },
+      { app: 'worker', server: 'shop-web-1' },
     ]);
     expect(report.removed).toEqual([]);
     expect(report.orphaned).toEqual([]);
+  });
+
+  it('creates both servers of a new fleet before it sets either up, and reshapes nothing', async () => {
+    const two = fleet({ apps: [{ name: 'api', replicas: 2 }] });
+    const plan = planOf([], 2, two);
+    const { ops, calls } = fakeOps({ placements: [{}, { api: NAMES([1, 2]) }] });
+    await runScale(applyScale({ plan, fleet: two, options: DEFAULTS }), ops);
+    expect(calls.filter((call) => call !== 'placements')).toEqual([
+      'create:shop-web-1',
+      'saveState',
+      'create:shop-web-2',
+      'saveState',
+      'waitForSsh:shop-web-1',
+      'setup:shop-web-1',
+      'waitForSsh:shop-web-2',
+      'setup:shop-web-2',
+      'deploy:api:shop-web-1',
+      'deploy:api:shop-web-2',
+      'rebalance:api',
+      'markReady:shop-web-1',
+      'markReady:shop-web-2',
+    ]);
+  });
+
+  it('does not reshape a fleet that already had two or more servers', async () => {
+    const three = fleet({ apps: [{ name: 'api', replicas: 3 }] });
+    const plan = planOf([server(1), server(2)], 3, three);
+    const { ops, calls } = fakeOps({ placements: [{ api: NAMES([1, 2]) }, { api: NAMES([1, 2, 3]) }] });
+    await runScale(applyScale({ plan, fleet: three, options: DEFAULTS }), ops);
+    expect(calledWith(calls, 'setup')).toEqual(['setup:shop-web-3']);
+    expect(calledWith(calls, 'deploy')).toEqual(['deploy:api:shop-web-3']);
+  });
+
+  it('with deploy off reshapes nothing', async () => {
+    const two = fleet({ apps: [{ name: 'api', replicas: 2 }] });
+    const plan = planOf([server(1)], 2, two);
+    const { ops, calls } = fakeOps({ placements: [{ api: NAMES([1]) }, { api: NAMES([1, 2]) }] });
+    await runScale(applyScale({ plan, fleet: two, options: { ...DEFAULTS, deploy: false } }), ops);
+    expect(calledWith(calls, 'setup')).toEqual([]);
+    expect(calledWith(calls, 'deploy')).toEqual([]);
   });
 
   it('treats an app the config could not place before as gaining all its servers (first servers of a fleet)', async () => {
@@ -425,7 +476,9 @@ describe('applyScale: pending servers (made ready only when everything worked)',
       'saveState',
       'waitForSsh:shop-web-2',
       'setup:shop-web-2',
+      'setup:shop-web-1',
       'deploy:api:shop-web-2',
+      'deploy:api:shop-web-1',
       'rebalance:api',
       'markReady:shop-web-2',
     ]);
@@ -482,8 +535,13 @@ describe('applyScale: pending servers (made ready only when everything worked)',
       'saveState',
       'waitForSsh:shop-web-2',
       'setup:shop-web-2',
+      // The run that created shop-web-2 failed before shop-web-1 became a replica,
+      // so this run reshapes it: the only older server next to a pending one.
+      'setup:shop-web-1',
       'deploy:api:shop-web-2',
       'deploy:worker:shop-web-2',
+      'deploy:api:shop-web-1',
+      'deploy:worker:shop-web-1',
       'rebalance:api',
       'rebalance:worker',
       'markReady:shop-web-2',
@@ -495,6 +553,8 @@ describe('applyScale: pending servers (made ready only when everything worked)',
     expect(report.deployed).toEqual([
       { app: 'api', server: 'shop-web-2' },
       { app: 'worker', server: 'shop-web-2' },
+      { app: 'api', server: 'shop-web-1' },
+      { app: 'worker', server: 'shop-web-1' },
     ]);
     expect(calledWith(calls, 'create')).toEqual([]);
     expect(calledWith(calls, 'destroy')).toEqual([]);
@@ -509,8 +569,13 @@ describe('applyScale: pending servers (made ready only when everything worked)',
       ],
     });
     const report = await runScale(applyScale({ plan, fleet: fleet(), options: DEFAULTS }), ops);
-    expect(calledWith(calls, 'deploy')).toEqual(['deploy:api:shop-web-2', 'deploy:worker:shop-web-2']);
-    expect(report.deployed).toHaveLength(2);
+    expect(calledWith(calls, 'deploy')).toEqual([
+      'deploy:api:shop-web-2',
+      'deploy:worker:shop-web-2',
+      'deploy:api:shop-web-1',
+      'deploy:worker:shop-web-1',
+    ]);
+    expect(report.deployed).toHaveLength(4);
   });
 
   it('deploys only the apps the config places on the pending server', async () => {
@@ -522,11 +587,12 @@ describe('applyScale: pending servers (made ready only when everything worked)',
       ],
     });
     await runScale(applyScale({ plan, fleet: fleet(), options: DEFAULTS }), ops);
-    expect(calledWith(calls, 'deploy')).toEqual(['deploy:api:shop-web-2']);
+    // worker stays on one server, so only api is reshaped on shop-web-1.
+    expect(calledWith(calls, 'deploy')).toEqual(['deploy:api:shop-web-2', 'deploy:api:shop-web-1']);
     expect(calledWith(calls, 'markReady')).toEqual(['markReady:shop-web-2']);
   });
 
-  it('sets pending servers up before it creates new ones, and makes both ready', async () => {
+  it('creates the missing servers before it sets the pending one up, and makes both ready', async () => {
     const plan = planOf([pendingServer(1)], 2, fleet({ apps: [{ name: 'api', replicas: 2 }] }));
     expect(plan.create).toEqual(NAMES([2]));
     const { ops, calls } = fakeOps({ placements: [{ api: NAMES([1]) }, { api: NAMES([1, 2]) }] });
@@ -535,8 +601,12 @@ describe('applyScale: pending servers (made ready only when everything worked)',
       ops,
     );
     const order = calls.filter((call) => call !== 'placements');
-    expect(order.indexOf('setup:shop-web-1')).toBeGreaterThanOrEqual(0);
-    expect(order.indexOf('setup:shop-web-1')).toBeLessThan(order.indexOf('create:shop-web-2'));
+    // Setting shop-web-1 up first would load a config that asks for 2 replicas on a fleet of 1.
+    expect(order.indexOf('create:shop-web-2')).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf('create:shop-web-2')).toBeLessThan(order.indexOf('setup:shop-web-1'));
+    expect(order.indexOf('setup:shop-web-1')).toBeLessThan(order.indexOf('setup:shop-web-2'));
+    // Both servers are new to this run, so nothing is reshaped.
+    expect(calledWith(calls, 'deploy')).toEqual(['deploy:api:shop-web-2', 'deploy:api:shop-web-1']);
     expect(order.indexOf('markReady:shop-web-1')).toBeGreaterThan(order.indexOf('rebalance:api'));
     expect(order.indexOf('markReady:shop-web-2')).toBeGreaterThan(order.indexOf('rebalance:api'));
     expect(report.finished).toEqual(NAMES([1, 2]));
@@ -626,6 +696,9 @@ describe('applyScale: pending servers (made ready only when everything worked)',
   });
 });
 
+/** A raw SSH public key blob: a length-prefixed type name, then the key bytes. */
+const HOST_KEY = Buffer.concat([Buffer.from([0, 0, 0, 11]), Buffer.from('ssh-ed25519'), Buffer.from([0, 0, 0, 2, 7, 7])]);
+
 describe('liveScaleOps', () => {
   const ENV = { SOME_TOKEN: 'secret-for-tests' };
 
@@ -635,6 +708,7 @@ describe('liveScaleOps', () => {
       project: PROJECT,
       env: ENV,
       sleep: () => Promise.resolve(),
+      hostKey: () => Promise.resolve(HOST_KEY),
       ...extra,
     });
   }
@@ -746,7 +820,8 @@ describe('liveScaleOps', () => {
         throw new Error('denied');
       }
     });
-    const ops = liveOps({ sshProbe: probe });
+    const cwd = await mkdtemp(join(tmpdir(), 'shipnode-scale-'));
+    const ops = liveOps({ sshProbe: probe, cwd });
     const entry: ProviderServer = { name: 'shop-web-1', id: '1', host: '10.0.0.1' };
     await runScale(ops.waitForSsh(entry, fleet()), ops);
     expect(attempts).toEqual(['deploy', 'root']);
@@ -772,9 +847,39 @@ describe('liveScaleOps', () => {
     const probe = vi.fn(async (ssh: { user: string; identityFile?: string }) => {
       seen.push({ user: ssh.user, ...(ssh.identityFile === undefined ? {} : { identityFile: ssh.identityFile }) });
     });
-    const ops = liveOps({ sshProbe: probe });
+    const cwd = await mkdtemp(join(tmpdir(), 'shipnode-scale-'));
+    const ops = liveOps({ sshProbe: probe, cwd });
     const web = fleetOf(fakeProvider({ ssh: { user: 'ops', identityFile: '/keys/web' } }).provider);
     await runScale(ops.waitForSsh({ name: 'shop-web-1', id: '1', host: '10.0.0.1' }, web), ops);
     expect(seen).toEqual([{ user: 'ops', identityFile: '/keys/web' }]);
+  });
+
+  it('records the host key of a server on first contact, replacing an older key for the same address', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'shipnode-scale-'));
+    await mkdir(join(cwd, '.shipnode'));
+    await writeFile(join(cwd, '.shipnode/known_hosts'), '10.0.0.1 ssh-ed25519 OLDKEY\n10.0.0.9 ssh-ed25519 OTHER\n');
+    const ops = liveOps({ sshProbe: () => Promise.resolve(), cwd });
+    await runScale(ops.waitForSsh({ name: 'shop-web-1', id: '1', host: '10.0.0.1' }, fleet()), ops);
+    expect(await readFile(join(cwd, '.shipnode/known_hosts'), 'utf8')).toBe(
+      `10.0.0.9 ssh-ed25519 OTHER\n10.0.0.1 ssh-ed25519 ${HOST_KEY.toString('base64')}\n`,
+    );
+  });
+
+  it('fails the ssh step, and never reads a key, when the server cannot be reached', async () => {
+    const hostKey = vi.fn(() => Promise.resolve(HOST_KEY));
+    const ops = liveOps({ sshProbe: () => Promise.reject(new Error('down')), hostKey });
+    await expect(
+      runScale(ops.waitForSsh({ name: 'shop-web-1', id: '1', host: '10.0.0.1' }, fleet()), ops),
+    ).rejects.toThrow('scale: ssh on shop-web-1 failed');
+    expect(hostKey).not.toHaveBeenCalled();
+  });
+
+  it('drops the host key of a server when it leaves the state file', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'shipnode-scale-'));
+    await mkdir(join(cwd, '.shipnode'));
+    await writeFile(join(cwd, '.shipnode/known_hosts'), '10.0.0.1 ssh-ed25519 ONE\n10.0.0.2 ssh-ed25519 TWO\n');
+    const ops = liveOps({ cwd });
+    await runScale(ops.saveState('web', [{ name: 'shop-web-1', id: '1', host: '10.0.0.1' }]), ops);
+    expect(await readFile(join(cwd, '.shipnode/known_hosts'), 'utf8')).toBe('10.0.0.1 ssh-ed25519 ONE\n');
   });
 });

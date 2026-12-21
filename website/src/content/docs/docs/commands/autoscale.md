@@ -24,7 +24,7 @@ npx shipnode autoscale --dry-run
 npx shipnode autoscale
 ```
 
-`.autoscale({ min, max, load })` replaces `.replicas(n)`. The app runs on every server of the fleet.
+`.autoscale({ min, max, load })` replaces `.replicas(n)`. The app runs on every server of the fleet. On a fleet with `.balancer()`, `min` must be 2 or more.
 
 ## One pass
 
@@ -72,6 +72,8 @@ jobs:
 ```
 
 The count now changes outside your repository. Any other job that deploys should run `npx shipnode scale --sync` first, so it sees the servers that exist.
+
+Each pass also changes `.shipnode/known_hosts`, the host keys of the servers it created. A job that starts from a fresh checkout every time loses them, and its next upload to a server from an earlier pass fails on the host key. Have the job commit `.shipnode/` back, or keep that folder between runs with a cache.
 
 ## What to know before you turn it on
 

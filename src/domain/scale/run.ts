@@ -1,7 +1,9 @@
 import { Cause, Effect, Exit } from 'effect';
 import type { ProviderFleet } from '../../compose/provider-fleets.js';
 import { loadConfig } from '../../config/loader.js';
+import { pruneHostKeys, recordHostKey } from '../../config/known-hosts.js';
 import { readProviderState, withFleet, writeProviderState, type ProviderServer } from '../../config/provider-state.js';
+import { fetchHostKey } from '../../infrastructure/ssh/host-key.js';
 import { SshConnection } from '../../infrastructure/ssh/connection.js';
 import { applyBalancer } from '../../services/balancer.service.js';
 import type { SshConfig } from '../../shared/types.js';
@@ -47,6 +49,8 @@ export interface LiveScaleInput {
   sshProbe?: ((ssh: SshConfig) => Promise<void>) | undefined;
   /** For tests: replaces the sleep between SSH login attempts. */
   sleep?: ((ms: number) => Promise<void>) | undefined;
+  /** For tests: replaces reading the host key a new server presents. */
+  hostKey?: ((host: string) => Promise<Buffer>) | undefined;
 }
 
 const SSH_RETRY_MS = 5000;
@@ -91,6 +95,7 @@ interface FleetSession {
 export function liveScaleOps(input: LiveScaleInput): ScaleOps['Service'] {
   const sleep = input.sleep ?? realSleep;
   const probe = input.sshProbe ?? probeSsh;
+  const hostKey = input.hostKey ?? ((host: string) => fetchHostKey(host));
   const connect = async (ssh: SshConfig): Promise<{ executor: SshConnection; close: () => void }> => {
     const connection = new SshConnection();
     await connection.connect(ssh);
@@ -163,8 +168,12 @@ export function liveScaleOps(input: LiveScaleInput): ScaleOps['Service'] {
 
     saveState: (fleet, servers) =>
       attempt('save state', undefined, async () => {
-        const state = await readProviderState(input.cwd);
-        await writeProviderState(input.cwd, withFleet(state, fleet, servers));
+        const state = withFleet(await readProviderState(input.cwd), fleet, servers);
+        await writeProviderState(input.cwd, state);
+        // A server that left the fleet takes its host key with it, so a later
+        // server on the same address is never checked against the old key.
+        const hosts = new Set(Object.values(state.fleets).flat().map((server) => server.host));
+        await pruneHostKeys(input.cwd, hosts);
       }),
 
     placements: () =>
@@ -189,18 +198,25 @@ export function liveScaleOps(input: LiveScaleInput): ScaleOps['Service'] {
           const { identityFile, user } = fleet.provider.ssh;
           const base = { host: server.host, port: 22, ...(identityFile === undefined ? {} : { identityFile: expandHome(identityFile) }) };
           const users = user === 'root' ? ['root'] : [user, 'root'];
-          for (let tries = 0; tries < SSH_ATTEMPTS; tries += 1) {
-            for (const user of users) {
-              try {
-                await probe({ ...base, user });
-                return;
-              } catch {
-                // not up yet; try the next user, then wait
+          const reachable = async (): Promise<boolean> => {
+            for (let tries = 0; tries < SSH_ATTEMPTS; tries += 1) {
+              for (const user of users) {
+                try {
+                  await probe({ ...base, user });
+                  return true;
+                } catch {
+                  // not up yet; try the next user, then wait
+                }
               }
+              await sleep(SSH_RETRY_MS);
             }
-            await sleep(SSH_RETRY_MS);
+            return false;
+          };
+          if (!(await reachable())) {
+            throw new Error(`no SSH login on ${server.host} after ${(SSH_ATTEMPTS * SSH_RETRY_MS) / 1000} seconds`);
           }
-          throw new Error(`no SSH login on ${server.host} after ${(SSH_ATTEMPTS * SSH_RETRY_MS) / 1000} seconds`);
+          // First contact: record the key, so the upload that follows trusts this server.
+          await recordHostKey(input.cwd, server.host, await hostKey(server.host));
         },
         (message) => `${message}. The server is recorded; finish with: shipnode setup --on ${server.name}`,
       ),

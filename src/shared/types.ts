@@ -34,6 +34,11 @@ export interface SshConfig {
   user: string;
   port: number;
   identityFile?: string;
+  /**
+   * An extra `known_hosts` file the uploads trust, next to the user's own. Set
+   * for servers a provider created: `.shipnode/known_hosts` (ADR 0025).
+   */
+  knownHostsFile?: string;
   proxyMode?: 'cloudflare';
   proxyCommand?: string;
 }
