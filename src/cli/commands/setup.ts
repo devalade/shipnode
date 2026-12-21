@@ -13,7 +13,7 @@ import {
   buildRedisConfigureCommand,
   buildRedisProbeCommand,
 } from '../../infrastructure/provisioning/commands.js';
-import { isFleet } from '../../domain/servers.js';
+import { hostsBalancer, isFleet } from '../../domain/servers.js';
 import { loadUsersYml, saveUsersYml, syncUsers, upsertUser } from './user.js';
 import { isWatt } from '../../domain/runtime/watt.js';
 import { Pm2StartupError } from '../../shared/result-errors.js';
@@ -31,11 +31,13 @@ interface SetupOptions {
 export async function cmdSetup(cwd: string, options: SetupOptions): Promise<void> {
   await runRemoteCommandForTargets(
     cwd,
-    async ({ config, executor, serverName, ssh }) => {
+    async ({ config, workspace, executor, serverName, ssh }) => {
       ui.banner();
       ui.step(`Setting up ${serverName} (${ssh.user}@${ssh.host})`);
       const created = !options.noDeployUser && (await bootstrapDeployUser(cwd, config, executor, options.firstDeployKey));
-      await buildTasks(executor, config, created ? DEPLOY_USER : null).run();
+      await buildTasks(executor, config, created ? DEPLOY_USER : null, {
+        balancer: hostsBalancer(workspace, serverName),
+      }).run();
       if (created && config.ssh.user !== DEPLOY_USER) {
         ui.note(
           [
@@ -143,7 +145,21 @@ function needsCaddy(config: ShipnodeConfig): boolean {
   return config.apps.some((app) => app.domain !== undefined || isFleet(config, app));
 }
 
-export function buildTasks(executor: RemoteExecutor, config: ShipnodeConfig, ownerUser: string | null) {
+const CADDY_INCLUDE_COMMAND =
+  'SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; ' +
+  '$SUDO mkdir -p /etc/caddy/conf.d /var/log/caddy && ' +
+  'grep -q "import /etc/caddy/conf.d" /etc/caddy/Caddyfile 2>/dev/null || ' +
+  'echo "import /etc/caddy/conf.d/*.caddy" | $SUDO tee -a /etc/caddy/Caddyfile > /dev/null && ' +
+  '$SUDO systemctl reload caddy 2>/dev/null || true';
+
+export function buildTasks(
+  executor: RemoteExecutor,
+  config: ShipnodeConfig,
+  ownerUser: string | null,
+  /** `balancer`: this server hosts a load balancer, so it needs Caddy even with no app of its own. */
+  options: { balancer?: boolean } = {},
+) {
+  const balancerOnly = options.balancer === true && !(config.apps.length > 0 && needsCaddy(config));
   const nodeVersion = config.nodeVersion === 'lts' ? '24' : config.nodeVersion;
   const mise = `export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"`;
   // When a deploy user was bootstrapped, install mise/node/pm2 into their home
@@ -235,7 +251,7 @@ export function buildTasks(executor: RemoteExecutor, config: ShipnodeConfig, own
           },
         ], { concurrent: false }),
       }] : []),
-      ...(hasApps && needsCaddy(config) ? [{
+      ...((hasApps && needsCaddy(config)) || balancerOnly ? [{
         title: 'Caddy',
         task: () =>
           executor.execOrThrow(
@@ -319,15 +335,13 @@ export function buildTasks(executor: RemoteExecutor, config: ShipnodeConfig, own
           },
           ...(needsCaddy(config) ? [{
             title: 'Configure Caddy include',
-            task: () => executor.execOrThrow(
-              'SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; ' +
-              '$SUDO mkdir -p /etc/caddy/conf.d /var/log/caddy && ' +
-              'grep -q "import /etc/caddy/conf.d" /etc/caddy/Caddyfile 2>/dev/null || ' +
-              'echo "import /etc/caddy/conf.d/*.caddy" | $SUDO tee -a /etc/caddy/Caddyfile > /dev/null && ' +
-              '$SUDO systemctl reload caddy 2>/dev/null || true',
-            ),
+            task: () => executor.execOrThrow(CADDY_INCLUDE_COMMAND),
           }] : []),
         ], { concurrent: false }),
+      }] : []),
+      ...(balancerOnly ? [{
+        title: 'Configure Caddy include',
+        task: () => executor.execOrThrow(CADDY_INCLUDE_COMMAND),
       }] : []),
     ],
     { rendererOptions: { collapseErrors: false } },

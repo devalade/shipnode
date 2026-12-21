@@ -102,6 +102,7 @@ export class ServerResource {
 
 export interface FleetDefinition {
   readonly servers: readonly ServerResource[];
+  readonly balancer?: ServerResource | true;
 }
 
 export class FleetResource {
@@ -118,8 +119,30 @@ export class FleetResource {
   }
 
   add(...servers: ServerResource[]): FleetResource {
-    return new FleetResource(this.name, {
+    const definition: { servers: readonly ServerResource[]; balancer?: ServerResource | true } = {
       servers: appendById(this.definition.servers, servers),
+    };
+    if (this.definition.balancer !== undefined) {
+      definition.balancer = this.definition.balancer;
+    }
+    return new FleetResource(this.name, definition);
+  }
+
+  balancer(target: ServerResource | boolean = true): FleetResource {
+    if (typeof target === 'boolean') {
+      if (target) {
+        return new FleetResource(this.name, {
+          servers: this.definition.servers,
+          balancer: true,
+        });
+      }
+      return new FleetResource(this.name, {
+        servers: this.definition.servers,
+      });
+    }
+    return new FleetResource(this.name, {
+      servers: this.definition.servers,
+      balancer: target,
     });
   }
 }

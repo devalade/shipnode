@@ -4,7 +4,7 @@ import { isResource, type Resource } from './resources.js';
 
 export type ResourceInput = Resource | ReadonlyArray<ResourceInput>;
 
-export type EdgeKind = 'on' | 'connect' | 'member';
+export type EdgeKind = 'on' | 'connect' | 'member' | 'balancer';
 
 export interface Edge {
   readonly from: string;
@@ -127,8 +127,14 @@ function referencesOf(resource: Resource): ReadonlyArray<unknown> {
   switch (resource.kind) {
     case 'server':
       return [];
-    case 'fleet':
-      return resource.definition.servers;
+    case 'fleet': {
+      const references: unknown[] = [...resource.definition.servers];
+      const balancer = resource.definition.balancer;
+      if (balancer !== undefined && balancer !== true) {
+        references.push(balancer);
+      }
+      return references;
+    }
     case 'app': {
       const references: unknown[] = [];
       if (resource.definition.on !== undefined) {
@@ -175,6 +181,18 @@ function validateResource(
           continue;
         }
         addEdge(resource.id, member.id, 'member');
+      }
+      const balancer: unknown = resource.definition.balancer;
+      if (balancer !== undefined && balancer !== true) {
+        if (!isResource(balancer) || balancer.kind !== 'server') {
+          issues.push({
+            resource: resource.id,
+            message: `cannot balance on ${referencedId(balancer)}`,
+            hint: 'balancer() takes a server',
+          });
+        } else {
+          addEdge(resource.id, balancer.id, 'balancer');
+        }
       }
       return;
     }

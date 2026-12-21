@@ -1,5 +1,5 @@
 import type { AccessoryConfig, ShipnodeConfig } from '../shared/types.js';
-import { expandTarget } from './servers.js';
+import { BALANCED_FLEET_PORT, expandTarget } from './servers.js';
 
 /**
  * Reaching an accessory that lives on another server.
@@ -160,6 +160,16 @@ export function fleetFirewallRules(config: ShipnodeConfig, serverName: string): 
         add({ port, from, comment: `shipnode ${name} accessory`, docker: true });
       }
     }
+  }
+
+  for (const app of config.apps) {
+    if (!app.balancer) continue;
+    if (!expandTarget(config, app.on).includes(serverName)) continue;
+    if (app.balancer.on === serverName) continue;
+
+    const balancerServer = config.servers[app.balancer.on];
+    const from = balancerServer?.privateAddress ?? balancerServer?.host ?? app.balancer.on;
+    add({ port: BALANCED_FLEET_PORT, from, comment: `shipnode ${app.name} balancer` });
   }
 
   return rules;

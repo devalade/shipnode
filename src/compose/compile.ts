@@ -87,6 +87,43 @@ function resolveAppOn(
   return isFleet ? names : names[0];
 }
 
+function resolveBalancer(
+  app: AppResource,
+  issues: CompositionIssue[],
+  reportedFleets: Set<string>,
+): string | undefined {
+  const target = app.definition.on;
+  if (!isResource(target) || target.kind !== 'fleet') {
+    return undefined;
+  }
+  const balancer = target.definition.balancer;
+  if (balancer === undefined) {
+    return undefined;
+  }
+  if (target.definition.servers.length < 2) {
+    if (!reportedFleets.has(target.id)) {
+      reportedFleets.add(target.id);
+      issues.push({
+        resource: target.id,
+        message: 'needs two or more servers to balance',
+        hint: 'call .add(server(...)) or remove .balancer()',
+      });
+    }
+  }
+  if (app.definition.domain === undefined) {
+    issues.push({
+      resource: app.id,
+      message: 'needs a domain to be load balanced',
+      hint: 'call .domain("app.example.com")',
+    });
+  }
+  if (balancer === true) {
+    const first = target.definition.servers[0];
+    return first === undefined ? undefined : first.name;
+  }
+  return balancer.name;
+}
+
 /** `accessoryServerName`, reporting an accessory that cannot be placed. */
 function resolveAccessoryOn(
   accessory: AccessoryResource,
@@ -482,6 +519,7 @@ function compileApp(
   dependsOn: ReadonlyArray<string>,
   injectedEnv: Readonly<Record<string, string>>,
   port: number | undefined,
+  balancer: string | undefined,
 ): AppInput {
   const def = app.definition;
   const base = (appType: 'backend' | 'frontend'): AppInput => {
@@ -494,6 +532,9 @@ function compileApp(
     }
     if (def.domain !== undefined) {
       input.domain = def.domain;
+    }
+    if (balancer !== undefined) {
+      input.balancer = { on: balancer };
     }
     if (def.envFile !== undefined) {
       input.envFile = def.envFile;
@@ -923,6 +964,7 @@ export function compileComposition(
     const ports = allocatePorts(appResources, serverResources, issues);
     const apps: AppInput[] = [];
     const appIds: string[] = [];
+    const reportedBalancers = new Set<string>();
     const crossServerConsumers = new Map<string, Set<string>>();
     for (const resource of graph.resources) {
       if (resource.kind !== 'app') {
@@ -960,7 +1002,8 @@ export function compileComposition(
         ports,
         passwords,
       );
-      apps.push(compileApp(resource, on, dependsOn, injectedEnv, ports.get(resource.id)));
+      const balancer = resolveBalancer(resource, issues, reportedBalancers);
+      apps.push(compileApp(resource, on, dependsOn, injectedEnv, ports.get(resource.id), balancer));
       appIds.push(resource.id);
     }
 

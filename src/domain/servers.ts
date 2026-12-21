@@ -59,6 +59,19 @@ export function isFleet(config: ServerTargetSource, app: { on?: string | string[
 /** The port a fleet replica serves the load balancer on. TLS terminates at the LB. */
 export const FLEET_PORT = 80;
 
+/** The port a replica of a balanced fleet serves the managed load balancer on. */
+export const BALANCED_FLEET_PORT = 8480;
+
+/** The port a replica serves the load balancer on: 8480 for a balanced app, else 80. */
+export function fleetListenPort(app: { balancer?: { on: string } }): number {
+  return app.balancer ? BALANCED_FLEET_PORT : FLEET_PORT;
+}
+
+/** Whether a ShipNode-managed load balancer runs on this server. */
+export function hostsBalancer(config: { apps: { balancer?: { on: string } }[] }, serverName: string): boolean {
+  return config.apps.some((app) => app.balancer?.on === serverName);
+}
+
 /** Every server an app or accessory runs on. Empty is never returned — it errors. */
 export function resolveServerNamesResult(
   config: ShipnodeConfig,

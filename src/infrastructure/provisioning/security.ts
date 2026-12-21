@@ -87,6 +87,16 @@ export function ufwAllowRule(rule: FirewallRule): string {
     : `ufw allow from ${rule.from} to any port ${rule.port} proto tcp ${comment}`;
 }
 
+/**
+ * Add one rule, but only where ufw is already running. Deploy uses this for a
+ * hole a new layout needs, so a hardened server does not stay closed until
+ * someone remembers to run `shipnode harden` again. A server without an active
+ * firewall is left alone: turning one on is harden's decision.
+ */
+export function ufwAllowIfActiveCommand(rule: FirewallRule): string {
+  return `${SUDO}; if command -v ufw >/dev/null 2>&1 && $SUDO ufw status | grep -q "Status: active"; then $SUDO ${ufwAllowRule(rule)}; fi`;
+}
+
 export function fail2banCheckActiveCommand(): string {
   return `command -v fail2ban-server &>/dev/null && systemctl is-active --quiet fail2ban && echo "ACTIVE" || echo "NOT_ACTIVE"`;
 }

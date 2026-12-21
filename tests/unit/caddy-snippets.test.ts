@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { CaddyService } from '../../src/services/caddy.service.js';
+import {
+  CaddyService,
+  balancerUpstreams,
+  generateBalancerCaddyfile,
+  generateFleetCaddyfile,
+} from '../../src/services/caddy.service.js';
 import { FakeRemoteExecutor } from '../testing/fake-executor.js';
 import type { ShipnodeApp, ShipnodeConfig } from '../../src/shared/types.js';
 
@@ -155,5 +160,115 @@ describe('configureAll reloads what it writes', () => {
     await new CaddyService(executor, noSites).configureAll();
 
     expect(executor.getHistory().some((e) => e.command.includes('reload caddy'))).toBe(false);
+  });
+});
+
+describe('managed balancer Caddy output', () => {
+  const twoServers: ShipnodeConfig = {
+    ...config,
+    servers: {
+      a: { host: '203.0.113.10', privateAddress: '10.0.0.1', user: 'deploy', port: 22 },
+      b: { host: '203.0.113.11', privateAddress: '10.0.0.2', user: 'deploy', port: 22 },
+      c: { host: '203.0.113.12', user: 'deploy', port: 22 },
+      v6: { host: '2001:db8::1', user: 'deploy', port: 22 },
+    },
+    ssh: { host: '203.0.113.10', user: 'deploy', port: 22 },
+  };
+
+  it('gives a balanced replica only its domain address on port 8480', async () => {
+    const app: ShipnodeApp = {
+      ...baseApp,
+      zeroDowntime: false,
+      on: ['a', 'b'],
+      balancer: { on: 'a' },
+    };
+    const executor = new FakeRemoteExecutor();
+    const fleetConfig: ShipnodeConfig = { ...twoServers, apps: [app] };
+
+    await new CaddyService(executor, fleetConfig).configureBackend(app);
+
+    const site = executor.getLastCommand()?.command ?? '';
+    expect(site).toContain('http://api.example.com:8480 {');
+    expect(site).not.toContain('http://:8480');
+    expect(site).not.toContain('http://api.example.com:80');
+    expect(site).toContain('reverse_proxy localhost:3000');
+  });
+
+  it('leaves an unbalanced fleet site unchanged', () => {
+    const app: ShipnodeApp = { ...baseApp, zeroDowntime: false, on: [ 'a', 'b' ] };
+
+    const site = generateFleetCaddyfile(app, { listen: 80, upstream: 3000 });
+
+    expect(site).toContain('http://:80, http://api.example.com:80 {');
+  });
+
+  it('lists balancer upstreams with loopback, private address, host fallback and IPv6 brackets', () => {
+    const app: ShipnodeApp = {
+      ...baseApp,
+      on: ['a', 'b', 'c', 'v6'],
+      balancer: { on: 'a' },
+    };
+
+    expect(balancerUpstreams(twoServers, app)).toEqual([
+      '127.0.0.1:8480',
+      '10.0.0.2:8480',
+      '203.0.113.12:8480',
+      '[2001:db8::1]:8480',
+    ]);
+  });
+
+  it('emits active health checks and Host header for a strict health check', () => {
+    const app: ShipnodeApp = {
+      ...baseApp,
+      on: ['a', 'b'],
+      balancer: { on: 'a' },
+      healthCheck: { ...baseApp.healthCheck, enabled: true, path: '/health' },
+    };
+
+    const site = generateBalancerCaddyfile(app, ['127.0.0.1:8480', '10.0.0.2:8480']);
+
+    expect(site).toContain('reverse_proxy 127.0.0.1:8480 10.0.0.2:8480 {');
+    expect(site).toContain('lb_try_duration 5s');
+    expect(site).toContain('fail_duration 10s');
+    expect(site).toContain('health_uri /health');
+    expect(site).toContain('health_interval 2s');
+    expect(site).toContain('health_timeout 2s');
+    expect(site).toContain('Host api.example.com');
+    expect(site).toContain('output file /var/log/caddy/api-balancer.log');
+  });
+
+  it('emits no active health check lines when the health check is not strict', () => {
+    const app: ShipnodeApp = {
+      ...baseApp,
+      on: ['a', 'b'],
+      balancer: { on: 'a' },
+      healthCheck: { ...baseApp.healthCheck, enabled: true, path: '/health', strict: false },
+    };
+
+    const site = generateBalancerCaddyfile(app, ['127.0.0.1:8480', '10.0.0.2:8480']);
+
+    expect(site).toContain('lb_try_duration 5s');
+    expect(site).toContain('fail_duration 10s');
+    expect(site).not.toContain('health_uri');
+    expect(site).not.toContain('health_headers');
+    expect(site).not.toContain('Host api.example.com');
+  });
+
+  it('writes the balancer site without reloading', async () => {
+    const app: ShipnodeApp = {
+      ...baseApp,
+      zeroDowntime: false,
+      on: ['a', 'b'],
+      balancer: { on: 'a' },
+    };
+    const executor = new FakeRemoteExecutor();
+    const fleetConfig: ShipnodeConfig = { ...twoServers, apps: [app] };
+
+    await new CaddyService(executor, fleetConfig).configureBalancer(app);
+
+    const command = executor.getLastCommand()?.command ?? '';
+    expect(command).toContain('$SUDO tee /etc/caddy/conf.d/api-balancer.caddy');
+    expect(command).toContain('reverse_proxy 127.0.0.1:8480 10.0.0.2:8480');
+    expect(command).not.toContain('reload caddy');
   });
 });

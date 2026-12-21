@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ShipnodeConfigSchema } from '../../src/config/schema.js';
 import { accessoryHostVar, fleetFirewallRules, isLoopbackOnly } from '../../src/domain/networking.js';
-import { dockerUserRules, sanitizeUfwComment, ufwAllowRule, ufwConfigureCommands } from '../../src/infrastructure/provisioning/security.js';
+import { dockerUserRules, sanitizeUfwComment, ufwAllowIfActiveCommand, ufwAllowRule, ufwConfigureCommands } from '../../src/infrastructure/provisioning/security.js';
 import type { ShipnodeConfig } from '../../src/shared/types.js';
 
 function workspace(overrides: Record<string, unknown> = {}): unknown {
@@ -147,6 +147,57 @@ describe('fleetFirewallRules', () => {
     }), '1.1.1.3');
 
     expect(rules).toEqual([]);
+  });
+
+  it('opens the balanced fleet port on a replica to the balancer address only', () => {
+    const config = parsed({
+      servers: {
+        'web-a': { host: '203.0.113.11', privateAddress: '10.0.0.11', user: 'deploy', port: 22 },
+        'web-b': { host: '203.0.113.12', user: 'deploy', port: 22 },
+        'lb': { host: '203.0.113.20', privateAddress: '10.0.0.20', user: 'deploy', port: 22 },
+      },
+      accessories: {},
+      apps: [{
+        name: 'api',
+        appType: 'backend',
+        on: ['web-a', 'web-b'],
+        domain: 'api.example.com',
+        balancer: { on: 'lb' },
+        pm2: { apps: [{ name: 'api', port: 3333 }] },
+      }],
+    });
+
+    expect(fleetFirewallRules(config, 'web-a')).toEqual([
+      { port: 8480, from: '10.0.0.20', comment: 'shipnode api balancer' },
+    ]);
+    expect(fleetFirewallRules(config, 'lb')).toEqual([]);
+  });
+
+  it('opens no balancer port on the replica that hosts the balancer', () => {
+    const config = parsed({
+      servers: {
+        'web-a': { host: '203.0.113.11', user: 'deploy', port: 22 },
+        'web-b': { host: '203.0.113.12', user: 'deploy', port: 22 },
+      },
+      accessories: {},
+      apps: [{
+        name: 'api',
+        appType: 'backend',
+        on: ['web-a', 'web-b'],
+        domain: 'api.example.com',
+        balancer: { on: 'web-a' },
+        pm2: { apps: [{ name: 'api', port: 3333 }] },
+      }],
+    });
+
+    expect(fleetFirewallRules(config, 'web-a')).toEqual([]);
+    expect(fleetFirewallRules(config, 'web-b')).toEqual([
+      { port: 8480, from: '203.0.113.11', comment: 'shipnode api balancer' },
+    ]);
+  });
+
+  it('opens no balancer port for apps without a balancer', () => {
+    expect(fleetFirewallRules(parsed(), '1.1.1.1')).toEqual([]);
   });
 });
 
@@ -318,5 +369,15 @@ describe('dockerUserRules', () => {
   it('emits nothing for a host-listening port, which ufw already covers', () => {
     expect(dockerUserRules([{ port: 8080, comment: 'replica port' }])).toEqual([]);
     expect(dockerUserRules([])).toEqual([]);
+  });
+});
+
+describe('ufwAllowIfActiveCommand', () => {
+  it('adds the rule only where ufw is already active', () => {
+    const command = ufwAllowIfActiveCommand({ port: 8480, from: '10.0.0.1', comment: 'shipnode api balancer' });
+
+    expect(command).toContain('grep -q "Status: active"');
+    expect(command).toContain('ufw allow from 10.0.0.1 to any port 8480 proto tcp');
+    expect(command.indexOf('Status: active')).toBeLessThan(command.indexOf('ufw allow from'));
   });
 });

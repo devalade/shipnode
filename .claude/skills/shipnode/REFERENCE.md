@@ -107,6 +107,7 @@ Configs are written with `defineConfig([...resources], options)`. Every method r
 |---|---|
 | `server(name)` | A machine reached over SSH |
 | `fleet(name).add(server, …)` | Several servers running the same app |
+| `fleet(name).add(…).balancer(server?)` | Same, with a Caddy load balancer ShipNode manages (on the first server, or the one given) |
 | `backend(name)` | A Node.js web app |
 | `frontend(name)` | A static site, built locally |
 | `worker(name)` | A long-running process with no port |

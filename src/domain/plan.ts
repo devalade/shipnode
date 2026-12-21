@@ -4,7 +4,9 @@ import type { AccessoryConfig, AppRuntime, ShipnodeApp, ShipnodeConfig } from '.
 import type { ServerTargetError } from '../shared/result-errors.js';
 import { accessoryMounts } from '../services/accessory.service.js';
 import {
+  balancerUpstreams,
   generateBackendCaddyfile,
+  generateBalancerCaddyfile,
   generateFleetCaddyfile,
   generateFrontendCaddyfile,
 } from '../services/caddy.service.js';
@@ -13,8 +15,8 @@ import { resolveFilteredBuildCommand } from './framework/monorepo.js';
 import { getPm2Name } from './pm2/apps.js';
 import { accessoryHostVar } from './networking.js';
 import {
-  FLEET_PORT,
   expandTarget,
+  fleetListenPort,
   getServerTargets,
   resolveServerNamesResult,
   resolveSingleServerNameResult,
@@ -66,6 +68,8 @@ export interface PlanApp {
   steps: string[];
   hints: string[];
   caddy?: string;
+  balancerCaddy?: string;
+  balancerOn?: string;
 }
 
 export interface PlanAccessory {
@@ -322,6 +326,9 @@ function planSteps(app: ShipnodeApp, replicas: string[]): string[] {
   if (replicas.length > 1) {
     steps.push('Repeat for the next replica');
   }
+  if (replicas.length > 1 && app.balancer !== undefined) {
+    steps.push(`Configure the load balancer on ${app.balancer.on}`);
+  }
   return steps;
 }
 
@@ -335,7 +342,8 @@ function caddyPreview(
 
   if (replicas.length > 1) {
     return generateFleetCaddyfile(app, {
-      listen: FLEET_PORT,
+      listen: fleetListenPort(app),
+      balanced: app.balancer !== undefined,
       upstream: web?.port,
       servePath: app.appType === 'frontend' ? servePath : undefined,
     });
@@ -413,6 +421,10 @@ function buildAppPlan(
   }
   if (caddy !== undefined) {
     plan.caddy = caddy;
+  }
+  if (app.balancer !== undefined) {
+    plan.balancerCaddy = generateBalancerCaddyfile(app, balancerUpstreams(workspace, app));
+    plan.balancerOn = app.balancer.on;
   }
   return Result.ok(plan);
 }

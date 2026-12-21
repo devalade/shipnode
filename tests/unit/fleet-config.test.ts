@@ -271,6 +271,83 @@ describe('fleet config', () => {
     expect(isFleet(config, config.apps[0]!)).toBe(false);
   });
 
+  it('accepts a balancer on a fleet app with a domain', () => {
+    const result = ShipnodeConfigSchema.safeParse(fleetWorkspace({
+      apps: [{
+        name: 'api',
+        appType: 'backend',
+        on: ['10.0.0.11', '10.0.0.12'],
+        domain: 'api.example.com',
+        balancer: { on: '10.0.0.11' },
+        pm2: { apps: [{ name: 'api', port: 3333 }] },
+      }],
+    }));
+
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects a balancer naming an unknown server', () => {
+    const result = ShipnodeConfigSchema.safeParse(fleetWorkspace({
+      apps: [{
+        name: 'api',
+        appType: 'backend',
+        on: ['10.0.0.11', '10.0.0.12'],
+        domain: 'api.example.com',
+        balancer: { on: 'ghost' },
+        pm2: { apps: [{ name: 'api', port: 3333 }] },
+      }],
+    }));
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues).toContainEqual(expect.objectContaining({
+        message: 'balancer server is not a known server',
+        path: ['apps', 0, 'balancer'],
+      }));
+    }
+  });
+
+  it('rejects a balancer on an app that is not a fleet', () => {
+    const result = ShipnodeConfigSchema.safeParse(fleetWorkspace({
+      apps: [{
+        name: 'api',
+        appType: 'backend',
+        on: '10.0.0.11',
+        domain: 'api.example.com',
+        balancer: { on: '10.0.0.11' },
+        pm2: { apps: [{ name: 'api', port: 3333 }] },
+      }],
+    }));
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues).toContainEqual(expect.objectContaining({
+        message: 'a balancer needs a fleet: put the app on two or more servers',
+        path: ['apps', 0, 'balancer'],
+      }));
+    }
+  });
+
+  it('rejects a balanced app without a domain', () => {
+    const result = ShipnodeConfigSchema.safeParse(fleetWorkspace({
+      apps: [{
+        name: 'api',
+        appType: 'backend',
+        on: ['10.0.0.11', '10.0.0.12'],
+        balancer: { on: '10.0.0.11' },
+        pm2: { apps: [{ name: 'api', port: 3333 }] },
+      }],
+    }));
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues).toContainEqual(expect.objectContaining({
+        message: 'a balanced app needs a domain',
+        path: ['apps', 0, 'balancer'],
+      }));
+    }
+  });
+
   it('rejects an unknown target', () => {
     const result = ShipnodeConfigSchema.safeParse(fleetWorkspace({
       apps: [{ name: 'api', appType: 'backend', on: 'ghost' }],

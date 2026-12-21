@@ -69,7 +69,14 @@ export async function runRemoteCommand(
  */
 export async function runRemoteCommandForTargets(
   cwd: string,
-  command: (ctx: { config: ShipnodeConfig; executor: RemoteExecutor; serverName: string; ssh: SshConfig }) => Promise<void>,
+  command: (ctx: {
+    config: ShipnodeConfig;
+    /** The whole workspace, before it was scoped to this server. */
+    workspace: ShipnodeConfig;
+    executor: RemoteExecutor;
+    serverName: string;
+    ssh: SshConfig;
+  }) => Promise<void>,
   options: {
     configPath?: string;
     includeEmpty?: boolean;
@@ -117,7 +124,7 @@ export async function runRemoteCommandForTargets(
     const ssh = new SshConnection();
     try {
       const connectedAs = await connectWithFallback(ssh, target.ssh, options.sshFallback);
-      await command({ config: targetConfig, executor: ssh, serverName: target.name, ssh: connectedAs });
+      await command({ config: targetConfig, workspace, executor: ssh, serverName: target.name, ssh: connectedAs });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       ui.error(`${target.name}: ${message}`);

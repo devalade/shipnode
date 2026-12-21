@@ -8,7 +8,7 @@ import { CompositionInvalid, type CompositionIssue } from './errors.js';
 import { analyzeGraph, type Edge } from './graph.js';
 import type { AccessoryService, AppKind, Resource } from './resources.js';
 
-type GraphEdge = { from: string; to: string; kind: 'on' | 'connect' | 'member' };
+type GraphEdge = { from: string; to: string; kind: 'on' | 'connect' | 'member' | 'balancer' };
 
 export type GraphView =
   | {

@@ -6,16 +6,42 @@ vi.mock('../../src/config/loader.js', () => ({
   loadConfig: vi.fn(),
 }));
 
+vi.mock('../../src/services/generated-secrets.js', () => ({
+  loadResolvedConfig: vi.fn(),
+}));
+
+vi.mock('../../src/domain/deploy/fleet.js', () => ({
+  rollFleet: vi.fn(),
+}));
+
+vi.mock('../../src/infrastructure/ssh/connection.js', () => ({
+  SshConnection: class {
+    async connect(): Promise<void> {}
+    disconnect(): void {}
+  },
+}));
+
+vi.mock('../../src/services/balancer.service.js', () => ({
+  applyBalancer: vi.fn(),
+}));
+
 vi.mock('../../src/cli/ui.js', () => ({
   ui: {
     banner: vi.fn(),
     error: vi.fn(),
     note: vi.fn(),
+    step: vi.fn(),
+    success: vi.fn(),
+    warn: vi.fn(),
+    outro: vi.fn(),
   },
 }));
 
 const { ui } = await import('../../src/cli/ui.js');
 const { loadConfig } = await import('../../src/config/loader.js');
+const { loadResolvedConfig } = await import('../../src/services/generated-secrets.js');
+const { rollFleet } = await import('../../src/domain/deploy/fleet.js');
+const { applyBalancer } = await import('../../src/services/balancer.service.js');
 
 describe('deploy command dry run', () => {
   const config: ShipnodeConfig = {
@@ -221,6 +247,54 @@ describe('deploy command dry run', () => {
     expect(output.indexOf('afterFleet')).toBeLessThan(output.indexOf('Clean old releases'));
     // The footgun the hooks exist to solve, stated where someone will read it.
     expect(output).toContain('preDeploy runs once per replica — 2 times for this roll');
+  });
+
+  it('configures the balancer after a fleet roll', async () => {
+    vi.clearAllMocks();
+    const workspace: ShipnodeConfig = {
+      ssh: { host: '1.1.1.1', user: 'deploy', port: 22 },
+      servers: {
+        'web-a': { host: '1.1.1.1', privateAddress: '10.0.0.1', user: 'deploy', port: 22 },
+        'web-b': { host: '1.1.1.2', privateAddress: '10.0.0.2', user: 'deploy', port: 22 },
+      },
+      remotePath: '/var/www/app',
+      nodeVersion: '22',
+      apps: [{
+        name: 'api',
+        appType: 'backend',
+        on: ['web-a', 'web-b'],
+        domain: 'api.example.com',
+        balancer: { on: 'web-a' },
+        pm2: { apps: [{ name: 'api', port: 3000 }] },
+        healthCheck: { enabled: true, path: '/health', timeout: 30, retries: 3, startupDelay: 3, strict: true },
+        envFile: '.env',
+        keepReleases: 5,
+        zeroDowntime: true,
+        blueGreenRetention: 'warm',
+      }],
+    };
+    vi.mocked(loadResolvedConfig).mockResolvedValue(workspace);
+    vi.mocked(rollFleet).mockResolvedValue({
+      releaseId: 'rel-1',
+      applied: ['web-a', 'web-b'],
+      skipped: [],
+    });
+    vi.mocked(applyBalancer).mockResolvedValue(undefined);
+
+    await cmdDeploy('/project', { app: 'api' });
+
+    expect(rollFleet).toHaveBeenCalledTimes(1);
+    expect(applyBalancer).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(applyBalancer)).toHaveBeenCalledWith(
+      workspace,
+      expect.objectContaining({ name: 'api', balancer: { on: 'web-a' } }),
+      expect.any(Function),
+    );
+    expect(vi.mocked(rollFleet).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(applyBalancer).mock.invocationCallOrder[0] ?? 0,
+    );
+    expect(ui.step).toHaveBeenCalledWith('Balancer for api on web-a');
+    expect(ui.success).toHaveBeenCalledWith('api.example.com is balanced across web-a, web-b');
   });
 
   it('prints a clean error for an unknown dry-run app', async () => {

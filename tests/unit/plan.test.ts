@@ -279,6 +279,80 @@ describe('buildDeployPlan', () => {
     expect(app.caddy).toContain('http://:80, http://api.example.com:80 {');
   });
 
+  it('plans the managed balancer site for a balanced fleet app', () => {
+    const config = baseConfig({
+      servers: {
+        'web-a': { host: '1.1.1.1', privateAddress: '10.0.0.1', user: 'deploy', port: 22 },
+        'web-b': { host: '1.1.1.2', privateAddress: '10.0.0.2', user: 'deploy', port: 22 },
+      },
+      accessories: {},
+      apps: [{
+        name: 'api',
+        appType: 'backend',
+        on: ['web-a', 'web-b'],
+        domain: 'api.example.com',
+        balancer: { on: 'web-a' },
+        pm2: { apps: [{ name: 'api', port: 3000 }] },
+        healthCheck: { enabled: true, path: '/health', timeout: 30, retries: 3, startupDelay: 3, strict: true },
+        envFile: '.env',
+        keepReleases: 5,
+        zeroDowntime: true,
+        blueGreenRetention: 'warm',
+      }],
+    });
+
+    const result = buildDeployPlan(config, { skipBuild: true });
+    expect(result.isOk()).toBe(true);
+    if (result.isErr()) {
+      return;
+    }
+    const app = result.value.apps[0];
+    expect(app).toBeDefined();
+    if (app === undefined) {
+      return;
+    }
+    expect(app.balancerOn).toBe('web-a');
+    expect(app.balancerCaddy).toContain('reverse_proxy');
+    expect(app.balancerCaddy).toContain(':8480');
+    expect(app.steps[app.steps.length - 1]).toBe('Configure the load balancer on web-a');
+  });
+
+  it('leaves an unbalanced fleet app without a balancer plan', () => {
+    const config = baseConfig({
+      servers: {
+        'web-a': { host: '1.1.1.1', privateAddress: '10.0.0.1', user: 'deploy', port: 22 },
+        'web-b': { host: '1.1.1.2', privateAddress: '10.0.0.2', user: 'deploy', port: 22 },
+      },
+      accessories: {},
+      apps: [{
+        name: 'api',
+        appType: 'backend',
+        on: ['web-a', 'web-b'],
+        domain: 'api.example.com',
+        pm2: { apps: [{ name: 'api', port: 3000 }] },
+        healthCheck: { enabled: true, path: '/health', timeout: 30, retries: 3, startupDelay: 3, strict: true },
+        envFile: '.env',
+        keepReleases: 5,
+        zeroDowntime: true,
+        blueGreenRetention: 'warm',
+      }],
+    });
+
+    const result = buildDeployPlan(config, { skipBuild: true });
+    expect(result.isOk()).toBe(true);
+    if (result.isErr()) {
+      return;
+    }
+    const app = result.value.apps[0];
+    expect(app).toBeDefined();
+    if (app === undefined) {
+      return;
+    }
+    expect(app.balancerOn).toBeUndefined();
+    expect(app.balancerCaddy).toBeUndefined();
+    expect(app.steps.some((step) => step.startsWith('Configure the load balancer'))).toBe(false);
+  });
+
   it('returns a target error instead of throwing for an unknown server', () => {
     const config = baseConfig({
       apps: [

@@ -6,15 +6,16 @@ import { LoggingExecutor } from '../../infrastructure/ssh/logging-executor.js';
 import { runRemoteCommandForTargets } from '../runner.js';
 import { ui } from '../ui.js';
 import type { AccessoryConfig, ShipnodeConfig, ShipnodeApp } from '../../shared/types.js';
-import { configForAppResult, configForServer, getServerTargets, isFleet } from '../../domain/servers.js';
+import { BALANCED_FLEET_PORT, configForAppResult, configForServer, getServerTargets, isFleet } from '../../domain/servers.js';
 import { runDeployWatch } from './deploy-watch.js';
 import type { BuildLocation } from '../../domain/deploy/hot-sync.js';
 import { rollFleet, type FleetEvent } from '../../domain/deploy/fleet.js';
 import { newReleaseId } from '../../domain/deploy/orchestrator.js';
 import { SshConnection } from '../../infrastructure/ssh/connection.js';
 import { AccessoryService } from '../../services/accessory.service.js';
+import { applyBalancer } from '../../services/balancer.service.js';
 import { fleetFirewallRules } from '../../domain/networking.js';
-import { dockerUserRules } from '../../infrastructure/provisioning/security.js';
+import { dockerUserRules, ufwAllowIfActiveCommand } from '../../infrastructure/provisioning/security.js';
 import {
   buildDeployPlan,
   dependencyWarnings,
@@ -220,11 +221,41 @@ async function rollFleetApp(
     },
     applyToReplica: async ({ serverName, executor, releaseId, role }) => {
       const replicaConfig = { ...configForServer(appConfig, serverName), apps: [app], accessories: {} };
+      if (app.balancer !== undefined) {
+        // The balancer reaches this replica on a port a hardened server keeps
+        // closed. Open it to the balancer before the replica starts serving.
+        for (const rule of fleetFirewallRules(config, serverName)) {
+          if (rule.port !== BALANCED_FLEET_PORT) {
+            continue;
+          }
+          const opened = await executor.exec(ufwAllowIfActiveCommand(rule));
+          if (opened.exitCode !== 0) {
+            ui.warn(`${serverName}: could not open port ${rule.port} to the balancer. Run: shipnode harden`);
+          }
+        }
+      }
       const deployer = new DeployService(new LoggingExecutor(executor), replicaConfig);
       await deployer.execute(cwd, options.skipBuild ?? false, releaseId, role);
     },
     onEvent: (event) => reportFleetEvent(app, event),
   });
+
+  if (app.balancer !== undefined) {
+    ui.step(`Balancer for ${app.name} on ${app.balancer.on}`);
+    try {
+      await applyBalancer(config, app, async (ssh) => {
+        const connection = new SshConnection();
+        await connection.connect(ssh);
+        return { executor: connection, close: () => connection.disconnect() };
+      });
+      ui.success(`${app.domain} is balanced across ${allReplicas.join(', ')}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      ui.error(`${app.name}: balancer on ${app.balancer.on} failed: ${message}`);
+      process.exit(1);
+      return;
+    }
+  }
 
   if (result.failed) {
     ui.error(
@@ -238,7 +269,12 @@ async function rollFleetApp(
   }
 
   ui.note(
-    [`release  ${result.releaseId}`, `servers  ${result.applied.join(', ')}`, ...(app.domain ? [`url      https://${app.domain}`] : [])].join('\n'),
+    [
+      `release  ${result.releaseId}`,
+      `servers  ${result.applied.join(', ')}`,
+      ...(app.domain ? [`url      https://${app.domain}`] : []),
+      ...(app.balancer ? [`balancer ${app.balancer.on}`] : []),
+    ].join('\n'),
     `${app.name} rolled`,
   );
 }
@@ -386,6 +422,9 @@ function renderAppPlan(app: PlanApp): string {
   if (app.domain) {
     serverRows.push(['Domain', app.domain]);
   }
+  if (app.balancerOn !== undefined) {
+    serverRows.push(['Balancer on', app.balancerOn]);
+  }
   if (app.dependsOn.length > 0) {
     serverRows.push(['Depends on', app.dependsOn.join(', ')]);
   }
@@ -422,6 +461,9 @@ function renderAppPlan(app: PlanApp): string {
     ...(fleetHints.length ? ['', chalk.bold('  Fleet hints'), ...fleetHints.map((line) => `    ${line}`)] : []),
     ...(dependencyHints.length ? ['', chalk.bold('  Dependency hints'), ...dependencyHints.map((line) => `    ${line}`)] : []),
     ...(app.caddy ? ['', chalk.bold('  Caddy'), app.caddy.split('\n').map((line) => `    ${line}`).join('\n')] : []),
+    ...(app.balancerCaddy
+      ? ['', chalk.bold('  Balancer Caddy'), app.balancerCaddy.split('\n').map((line) => `    ${line}`).join('\n')]
+      : []),
   ].join('\n');
 }
 

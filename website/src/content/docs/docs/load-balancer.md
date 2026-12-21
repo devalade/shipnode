@@ -1,9 +1,44 @@
 ---
 title: Load balancer
-description: Fleets sit behind a load balancer you provision. Shipnode's entire integration is your app's own health path.
+description: A fleet sits behind a load balancer. ShipNode can run one for you with Caddy, or you can bring your own.
 ---
 
-When an app's `on` target names more than one host, it becomes a **fleet** — the same app on N servers, deployed by rolling through the replicas one at a time. The replicas sit behind a load balancer that you provision: Hetzner, DigitalOcean, an ALB, an nginx box someone else runs. Shipnode never talks to it — no provider APIs, no credentials, and no shipnode-specific settings to enter. SSH is still the only thing shipnode needs.
+When an app's `on` target names more than one host, it becomes a **fleet** — the same app on N servers, deployed by rolling through the replicas one at a time. The replicas sit behind a load balancer. ShipNode can run one for you with Caddy, or you can provision your own: Hetzner, DigitalOcean, an ALB, an nginx box someone else runs.
+
+## Let ShipNode run it
+
+Add `.balancer()` to the fleet and ShipNode sets up a Caddy load balancer on deploy. There is nothing to provision.
+
+```ts
+import { backend, defineConfig, fleet, server } from '@devalade/shipnode';
+
+const web = fleet('web')
+  .add(server('203.0.113.10').privateAddress('10.0.0.1'))
+  .add(server('203.0.113.11').privateAddress('10.0.0.2'))
+  .balancer();
+
+export default defineConfig([
+  backend('api').on(web).domain('api.example.com').healthCheck('/health'),
+]);
+```
+
+Point the DNS for `api.example.com` at the balancer server, then run `shipnode deploy`.
+
+- **Where it runs.** `.balancer()` uses the fleet's first server. `.balancer(server('203.0.113.20'))` uses a dedicated one, which does not have to be listed anywhere else.
+- **TLS.** The balancer gets the certificate. Replicas serve plain HTTP on port 8480.
+- **Health.** With a health check path, Caddy probes each replica every 2 seconds and stops sending it traffic when it fails. A request that hits a dead replica is retried on another one.
+- **Firewall.** `shipnode harden` opens port 8480 on each replica to the balancer only, and deploy adds that rule itself on a replica that is already hardened. Run `shipnode harden` on a fleet that has no firewall yet, or the replicas can be reached directly over plain HTTP.
+- **Setup.** Run `shipnode setup` after adding a dedicated balancer server, so Caddy is installed there.
+- **Private addresses.** Traffic between the balancer and the replicas is plain HTTP. Give the servers a `.privateAddress()` so it stays on your private network.
+- **What you see.** `shipnode plan` prints the balancer site before anything changes, and `shipnode status` shows the balancer next to the replicas.
+
+The app needs a `.domain()` and the fleet needs two or more servers. Both are reported when the config loads.
+
+One balancer is a single point of failure: if its server is down, the app is unreachable even when the replicas are healthy. For higher availability, leave `.balancer()` out and use a provider load balancer as described below.
+
+## Bring your own
+
+Without `.balancer()`, the replicas sit behind a load balancer you provision. Everything from here on describes that setup.
 
 ## The whole integration
 

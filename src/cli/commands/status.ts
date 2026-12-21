@@ -1,6 +1,8 @@
 import { loadConfig } from '../../config/loader.js';
-import { observeStateJson, printObserveStatus, takeSnapshot } from '../observe.js';
+import { printObserveStatus, takeSnapshot } from '../observe.js';
 import { ui } from '../ui.js';
+import type { ObserveState } from '../../services/observe/session.js';
+import type { ShipnodeConfig } from '../../shared/types.js';
 
 function writeStatusErrorJson(message: string): void {
   const payload = {
@@ -9,6 +11,36 @@ function writeStatusErrorJson(message: string): void {
   };
   process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
   process.exitCode = 1;
+}
+
+function statusJson(state: ObserveState, config: ShipnodeConfig): string {
+  const fleets = state.fleets.map((fleet) => {
+    const app = config.apps.find((candidate) => candidate.name === fleet.app);
+    if (app?.balancer === undefined) {
+      return fleet;
+    }
+    return { ...fleet, balancer: { on: app.balancer.on } };
+  });
+  return `${JSON.stringify(
+    {
+      servers: state.servers,
+      fleets,
+      events: state.events,
+      lastUpdate: state.lastUpdate,
+    },
+    null,
+    2,
+  )}\n`;
+}
+
+function printBalancers(state: ObserveState, config: ShipnodeConfig): void {
+  for (const fleet of state.fleets) {
+    const app = config.apps.find((candidate) => candidate.name === fleet.app);
+    if (app?.balancer === undefined || app.domain === undefined) {
+      continue;
+    }
+    ui.info(`balancer  ${app.balancer.on}  https://${app.domain}`);
+  }
 }
 
 export async function cmdStatus(
@@ -23,7 +55,7 @@ export async function cmdStatus(
         writeStatusErrorJson(snapshot.error.message);
         return;
       }
-      process.stdout.write(observeStateJson(snapshot.value));
+      process.stdout.write(statusJson(snapshot.value, config));
     } catch (error) {
       writeStatusErrorJson(error instanceof Error ? error.message : String(error));
     }
@@ -38,4 +70,5 @@ export async function cmdStatus(
     return;
   }
   printObserveStatus(snapshot.value, { narrowed: options.on !== undefined });
+  printBalancers(snapshot.value, config);
 }

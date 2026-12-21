@@ -66,6 +66,11 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         signature: 'add(...servers: ServerResource[]): FleetResource',
         summary: 'Add servers as members of the fleet.',
       },
+      {
+        name: 'balancer',
+        signature: 'balancer(target?: ServerResource | boolean): FleetResource',
+        summary: 'Put a ShipNode-managed Caddy load balancer in front of the fleet, on the first server or the given one.',
+      },
     ],
   },
   {

@@ -217,6 +217,37 @@ describe('fleet builders', () => {
       'server:app-b',
     ]);
   });
+
+  it('sets the balancer target immutably and clears it with false', () => {
+    const a = server('app-a');
+    const b = server('app-b');
+    const lb = server('lb');
+    const base = fleet('production').add(a, b);
+    const onFirst = base.balancer();
+    const onDedicated = base.balancer(lb);
+    const cleared = onDedicated.balancer(false);
+
+    expect(onFirst).not.toBe(base);
+    expect(onDedicated).not.toBe(base);
+    expect(cleared).not.toBe(onDedicated);
+    expect(base.definition.balancer).toBeUndefined();
+    expect(onFirst.definition.balancer).toBe(true);
+    expect(onDedicated.definition.balancer).toBe(lb);
+    expect(onDedicated.definition.servers).toEqual([a, b]);
+    expect(cleared.definition.balancer).toBeUndefined();
+    expect(onDedicated.definition.balancer).toBe(lb);
+  });
+
+  it('keeps the balancer setting across add()', () => {
+    const a = server('app-a');
+    const added = fleet('production').add(a).balancer().add(server('app-b'));
+
+    expect(added.definition.balancer).toBe(true);
+    expect(added.definition.servers.map((item) => item.id)).toEqual([
+      'server:app-a',
+      'server:app-b',
+    ]);
+  });
 });
 
 describe('app placement and edges', () => {

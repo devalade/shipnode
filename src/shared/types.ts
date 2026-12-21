@@ -295,6 +295,10 @@ export interface ShipnodeApp {
    */
   prebuilt?: PrebuiltConfig;
   domain?: string;
+  /**
+   * A Caddy load balancer ShipNode manages for this fleet app, on the named server.
+   */
+  balancer?: { on: string };
   caddy?: {
     append?: string;
     /** Serve plain HTTP on the domain; TLS terminates upstream (e.g. Cloudflare Flexible). */

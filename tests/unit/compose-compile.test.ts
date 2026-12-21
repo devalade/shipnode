@@ -244,6 +244,80 @@ describe('compiling apps and servers', () => {
     ]);
   });
 
+  it('compiles a balancer on the first fleet server for balancer()', () => {
+    const first = server('first').ssh('203.0.113.10').privateAddress('10.0.0.1');
+    const second = server('second').ssh('203.0.113.11').privateAddress('10.0.0.2');
+    const web = fleet('web').add(first, second).balancer();
+    const api = backend('api').on(web).port(3000).domain('api.example.com').healthCheck('/health');
+
+    const config = runCompose(composition([api]));
+
+    expect(config.apps[0]?.on).toEqual(['first', 'second']);
+    expect(config.apps[0]?.balancer).toEqual({ on: 'first' });
+  });
+
+  it('compiles a dedicated balancer server and includes it in servers', () => {
+    const first = server('first').ssh('203.0.113.10');
+    const second = server('second').ssh('203.0.113.11');
+    const lb = server('lb').ssh('203.0.113.20').privateAddress('10.0.0.20');
+    const web = fleet('web').add(first, second).balancer(lb);
+    const api = backend('api').on(web).port(3000).domain('api.example.com');
+
+    const config = runCompose(composition([api]));
+
+    expect(config.apps[0]?.balancer).toEqual({ on: 'lb' });
+    expect(config.servers.lb).toEqual({
+      host: '203.0.113.20',
+      privateAddress: '10.0.0.20',
+      user: 'deploy',
+      port: 22,
+    });
+  });
+
+  it('reports a balanced app without a domain on the app id', async () => {
+    const first = server('first').ssh('203.0.113.10');
+    const second = server('second').ssh('203.0.113.11');
+    const web = fleet('web').add(first, second).balancer();
+    const api = backend('api').on(web).port(3000);
+
+    const issues = await compileIssues(composition([api]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'app:api',
+        message: 'needs a domain to be load balanced',
+        hint: 'call .domain("app.example.com")',
+      },
+    ]);
+  });
+
+  it('reports a one-server fleet with a balancer on the fleet id', async () => {
+    const first = server('first').ssh('203.0.113.10');
+    const web = fleet('web').add(first).balancer();
+    const api = backend('api').on(web).port(3000).domain('api.example.com');
+
+    const issues = await compileIssues(composition([api]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'fleet:web',
+        message: 'needs two or more servers to balance',
+        hint: 'call .add(server(...)) or remove .balancer()',
+      },
+    ]);
+  });
+
+  it('leaves a fleet app without a balancer without a balancer field', () => {
+    const first = server('first').ssh('203.0.113.10');
+    const second = server('second').ssh('203.0.113.11');
+    const web = fleet('web').add(first, second);
+    const api = backend('api').on(web).port(3000).domain('api.example.com');
+
+    const config = runCompose(composition([api]));
+
+    expect(config.apps[0]?.balancer).toBeUndefined();
+  });
+
   it('compiles a worker without a port and with health checks disabled', () => {
     const production = server('production').ssh('203.0.113.10');
     const jobs = worker('jobs')

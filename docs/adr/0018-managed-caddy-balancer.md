@@ -19,7 +19,8 @@ export default defineConfig([backend('api').on(web).domain('api.example.com')]);
 - **Health.** When the app has a health check path, Caddy probes it on each replica every 2 seconds. Without one, only passive checks apply: a replica that fails a connection is skipped for 10 seconds.
 - **Replica port.** Replicas of a balanced app serve on port **8480**, bound to the app's domain, instead of port 80. The balancer may share a server with a replica, and on port 80 the replica's plain-HTTP site for the domain would shadow the balancer's HTTP-to-HTTPS redirect.
 - **Addresses.** The balancer reaches a replica on `127.0.0.1` when they share a server, otherwise on the replica's `privateAddress`, else its SSH host. Traffic between balancer and replicas is plain HTTP, so private addresses are recommended.
-- **Firewall.** `fleetFirewallRules` opens 8480 on each replica to the balancer's address only. `shipnode harden` applies it.
+- **Firewall.** `fleetFirewallRules` opens 8480 on each replica to the balancer's address only. `shipnode harden` applies it, and deploy adds the same rule on a replica whose firewall is already active, so a hardened fleet does not need a second `harden`. Deploy never turns a firewall on: without one, port 8480 is reachable by anyone who can reach the replica.
+- **Setup.** `shipnode setup` installs Caddy on a server that only hosts a balancer.
 - **Deploy.** After a fleet app is rolled, deploy writes the balancer site and reloads Caddy on the balancer server. It also does so when a roll stops partway, because every replica is still serving one release or the other.
 - **Requirements.** A balanced app needs a `.domain()`. The app must run on a fleet. Both are reported as config errors.
 - **DNS.** The domain points at the balancer server only.
@@ -31,3 +32,7 @@ One balancer is a single point of failure: if its server is down, the app is unr
 ## Not in this decision
 
 A minimum healthy replica count that guards a roll, several balancers, and making the balancer the default for fleets. Each builds on this.
+
+## Verified
+
+The generated replica and balancer sites were run on Caddy 2 in containers: HTTPS through a balancer that shares a server with one replica, the HTTP redirect, no failed request when a replica is stopped, and the replica rejoining after a restart. A full `shipnode deploy` of a balanced fleet on real servers has not been run yet.

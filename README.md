@@ -243,7 +243,9 @@ export default defineConfig([api], { remotePath: '/var/www/example' });
 
 `shipnode deploy` now rolls: deploy the first replica (blue-green, health-checked) → deploy the next → … The server name is its identity everywhere — `--on web-a`, status output — and the order of `.add()` is the roll order.
 
-**You bring the load balancer.** Shipnode never talks to it. Point your Hetzner / DigitalOcean / ALB / nginx load balancer at each replica on port 80 and set its health check to your app's own health path (e.g. `/health`). No provider APIs, no credentials, and no shipnode-specific settings on the load balancer — the full setup and verification walkthrough is in the [load balancer guide](https://shipnode.dev/docs/load-balancer).
+**ShipNode can run the load balancer.** Add `.balancer()` to the fleet and deploy puts a Caddy load balancer on the first server (or on `.balancer(server('203.0.113.20'))`): it holds the certificate, health-checks each replica, and retries on another replica when one fails. Point DNS at that server. It is one server, so it is a single point of failure; for higher availability bring your own.
+
+**Or you bring the load balancer.** Shipnode never talks to it. Point your Hetzner / DigitalOcean / ALB / nginx load balancer at each replica on port 80 and set its health check to your app's own health path (e.g. `/health`). No provider APIs, no credentials, and no shipnode-specific settings on the load balancer — the full setup and verification walkthrough is in the [load balancer guide](https://shipnode.dev/docs/load-balancer).
 
 Blue-green is enabled automatically for fleet backends: a replica boots the new release on its idle colour, health-checks it, and only then does Caddy's upstream flip — so a bad release never reaches your users and the fleet never skips a beat mid-roll.
 
@@ -307,6 +309,7 @@ const api = backend('api').connect(search); // gets SEARCH_HOST and SEARCH_PORT
 |---|---|
 | `server(name)` | A machine reached over SSH |
 | `fleet(name).add(server, …)` | Several servers running the same app |
+| `fleet(name).add(…).balancer(server?)` | Same, with a Caddy load balancer ShipNode manages (on the first server, or the one given) |
 | `backend(name)` | A Node.js web app |
 | `frontend(name)` | A static site, built locally |
 | `worker(name)` | A long-running process with no port |

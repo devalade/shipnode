@@ -93,6 +93,29 @@ describe('composition graph discovery', () => {
     expect(graph.resources.map((resource) => resource.id)).toEqual(['app:api']);
   });
 
+  it('discovers a dedicated balancer server without declaring it at the top level', async () => {
+    const a = server('a').ssh('203.0.113.10');
+    const b = server('b').ssh('203.0.113.11');
+    const lb = server('lb').ssh('203.0.113.20');
+    const web = fleet('web').add(a, b).balancer(lb);
+    const api = backend('api').on(web).domain('api.example.com');
+
+    const graph = await runGraph([api]);
+
+    expect(graph.resources.map((resource) => resource.id)).toEqual([
+      'server:a',
+      'server:b',
+      'server:lb',
+      'fleet:web',
+      'app:api',
+    ]);
+    expect(graph.edges).toContainEqual({
+      from: 'fleet:web',
+      to: 'server:lb',
+      kind: 'balancer',
+    });
+  });
+
   it('accepts equal duplicates returned by a component called twice', async () => {
     function apiComponent(): Resource {
       const production = server('production').ssh('203.0.113.10');
@@ -164,6 +187,19 @@ describe('composition graph reference checks', () => {
     expect(issues[0]).toMatchObject({
       resource: 'app:self',
       message: 'cannot connect to itself',
+    });
+  });
+
+  it('reports a non-server balancer target', async () => {
+    const a = server('a');
+    const notAServer = backend('api');
+    const web = fleet('web').add(a).balancer(notAServer as unknown as typeof a);
+    const issues = await failureIssues([backend('consumer').on(web)]);
+
+    expect(issues).toContainEqual({
+      resource: 'fleet:web',
+      message: 'cannot balance on app:api',
+      hint: 'balancer() takes a server',
     });
   });
 });

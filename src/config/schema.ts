@@ -298,6 +298,7 @@ export const ShipnodeAppSchema = z.object({
   appRoot: z.string().optional(),
   prebuilt: PrebuiltConfigSchema.optional(),
   domain: z.string().refine(isValidDomain, 'Must be a valid domain (no protocol)').optional(),
+  balancer: z.object({ on: z.string().min(1) }).optional(),
   caddy: z.object({
     append: z.string().optional(),
     http: z.boolean().optional(),
@@ -477,6 +478,32 @@ const ShipnodeConfigBaseSchema = z.object({
 
   cfg.apps.forEach((app, index) => {
     validateTarget(app.on, ['apps', index, 'on']);
+  });
+
+  cfg.apps.forEach((app, index) => {
+    if (!app.balancer) return;
+    const path = ['apps', index, 'balancer'];
+    if (!serverNames.has(app.balancer.on)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'balancer server is not a known server',
+        path,
+      });
+    }
+    if (expandTarget(source, app.on).length < 2) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'a balancer needs a fleet: put the app on two or more servers',
+        path,
+      });
+    }
+    if (!app.domain) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'a balanced app needs a domain',
+        path,
+      });
+    }
   });
 
   Object.entries(cfg.accessories ?? {}).forEach(([name, accessory]) => {

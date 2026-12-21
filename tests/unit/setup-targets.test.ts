@@ -15,6 +15,26 @@ function baseConfig(overrides: Partial<ShipnodeConfig>): ShipnodeConfig {
 }
 
 describe('setup target dependency selection', () => {
+  it('installs Caddy and its include on a server that only hosts a load balancer', async () => {
+    const executor = new FakeRemoteExecutor();
+
+    await buildTasks(executor, baseConfig({}), null, { balancer: true }).run();
+
+    const commands = executor.getHistory().map((entry) => entry.command).join('\n');
+    expect(commands).toContain('caddy-stable');
+    expect(commands).toContain('import /etc/caddy/conf.d/*.caddy');
+    expect(commands).not.toContain('mise install');
+  });
+
+  it('installs no Caddy on an empty server without a load balancer', async () => {
+    const executor = new FakeRemoteExecutor();
+
+    await buildTasks(executor, baseConfig({}), null).run();
+
+    const commands = executor.getHistory().map((entry) => entry.command).join('\n');
+    expect(commands).not.toContain('caddy-stable');
+  });
+
   it('installs Docker but not Node or Caddy for accessory-only targets', async () => {
     const executor = new FakeRemoteExecutor();
     const config = baseConfig({

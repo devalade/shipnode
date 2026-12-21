@@ -1,7 +1,8 @@
 import type { ShipnodeConfig, ShipnodeApp } from '../shared/types.js';
 import type { RemoteExecutor } from '../domain/remote/executor.js';
 import { getWebApp } from '../domain/pm2/apps.js';
-import { FLEET_PORT, isFleet } from '../domain/servers.js';
+import { BALANCED_FLEET_PORT, fleetListenPort, fleetReplicas, isFleet } from '../domain/servers.js';
+import { hostForUrl } from '../domain/validation/ip.js';
 
 export function renderCaddyAppend(app: ShipnodeApp): string {
   const append = app.caddy?.append?.trim();
@@ -58,9 +59,14 @@ export function generateFleetCaddyfile(
     upstream?: number;
     /** Static root, for a frontend replica. */
     servePath?: string;
+    /** Balanced replicas bind only the app's domain, so the balancer owns port 80. */
+    balanced?: boolean;
   },
 ): string {
-  const addresses = [`http://:${options.listen}`];
+  const addresses: string[] = [];
+  if (!(options.balanced === true && app.domain)) {
+    addresses.push(`http://:${options.listen}`);
+  }
   if (app.domain) addresses.push(`http://${app.domain}:${options.listen}`);
   const address = addresses.join(', ');
   const append = renderCaddyAppend(app);
@@ -81,6 +87,44 @@ ${body}
 
     log {
         output file /var/log/caddy/${app.name}.log
+    }
+${append}}`;
+}
+
+/** Upstream addresses the managed balancer proxies to, in replica order. */
+export function balancerUpstreams(config: ShipnodeConfig, app: ShipnodeApp): string[] {
+  return fleetReplicas(config, app).map((replica) => {
+    const balancerServer = app.balancer?.on;
+    const address = replica === balancerServer
+      ? '127.0.0.1'
+      : config.servers[replica]?.privateAddress ?? config.servers[replica]?.host ?? replica;
+    return `${hostForUrl(address)}:${BALANCED_FLEET_PORT}`;
+  });
+}
+
+export function generateBalancerCaddyfile(app: ShipnodeApp, upstreams: string[]): string {
+  const append = renderCaddyAppend(app);
+  const strictHealth = app.healthCheck.enabled === true && app.healthCheck.strict !== false;
+  const health = strictHealth
+    ? `        health_uri ${app.healthCheck.path}
+        health_interval 2s
+        health_timeout 2s
+        health_headers {
+            Host ${app.domain}
+        }
+`
+    : '';
+  return `${siteAddress(app)} {
+    reverse_proxy ${upstreams.join(' ')} {
+        lb_policy least_conn
+        lb_try_duration 5s
+        fail_duration 10s
+${health}    }
+
+    encode gzip
+
+    log {
+        output file /var/log/caddy/${app.name}-balancer.log
     }
 ${append}}`;
 }
@@ -134,11 +178,11 @@ export class CaddyService {
     if (wrote) await this.reload();
   }
 
-  private async writeSite(app: ShipnodeApp, contents: string): Promise<void> {
+  private async writeSite(fileName: string, contents: string): Promise<void> {
     const escaped = contents.replace(/'/g, "'\"'\"'");
     await this.executor.execOrThrow(
       `SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; ` +
-      `echo '${escaped}' | $SUDO tee /etc/caddy/conf.d/${app.name}.caddy > /dev/null`,
+      `echo '${escaped}' | $SUDO tee /etc/caddy/conf.d/${fileName}.caddy > /dev/null`,
     );
   }
 
@@ -155,30 +199,39 @@ export class CaddyService {
     const upstream = portOverride ?? webApp.port!;
 
     if (isFleet(this.config, app)) {
-      await this.writeSite(app, generateFleetCaddyfile(app, {
-        listen: FLEET_PORT,
+      await this.writeSite(app.name, generateFleetCaddyfile(app, {
+        listen: fleetListenPort(app),
+        balanced: app.balancer !== undefined,
         upstream,
       }));
       return;
     }
 
     if (!app.domain) return;
-    await this.writeSite(app, generateBackendCaddyfile(app, upstream));
+    await this.writeSite(app.name, generateBackendCaddyfile(app, upstream));
   }
 
   async configureFrontend(app: ShipnodeApp): Promise<void> {
     const servePath = `${this.config.remotePath}/${app.name}/current`;
 
     if (isFleet(this.config, app)) {
-      await this.writeSite(app, generateFleetCaddyfile(app, {
-        listen: FLEET_PORT,
+      await this.writeSite(app.name, generateFleetCaddyfile(app, {
+        listen: fleetListenPort(app),
+        balanced: app.balancer !== undefined,
         servePath,
       }));
       return;
     }
 
     if (!app.domain) return;
-    await this.writeSite(app, generateFrontendCaddyfile(app, servePath));
+    await this.writeSite(app.name, generateFrontendCaddyfile(app, servePath));
+  }
+
+  async configureBalancer(app: ShipnodeApp): Promise<void> {
+    await this.writeSite(
+      `${app.name}-balancer`,
+      generateBalancerCaddyfile(app, balancerUpstreams(this.config, app)),
+    );
   }
 
   async reload(): Promise<void> {
