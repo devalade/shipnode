@@ -115,6 +115,7 @@ function fake(
     placements: () => record('placements', { api: [], web: [] }),
     waitForSsh: (server) => record(`waitForSsh:${server.name}`, undefined),
     setup: (name) => record(`setup:${name}`, undefined),
+    firewall: (name) => record(`firewall:${name}`, undefined),
     deploy: (app, name) => record(`deploy:${app}:${name}`, undefined),
     rebalance: (app) => record(`rebalance:${app}`, undefined),
     confirm: () => record('confirm', true),
@@ -137,7 +138,7 @@ function use(f: Fake): void {
   mocks.liveAutoscaleOps.mockReturnValue(f.auto);
 }
 
-const CHANGING = /^(create|destroy|markReady|saveState|setup|deploy|rebalance|waitForSsh)/;
+const CHANGING = /^(create|destroy|markReady|saveState|setup|firewall|deploy|rebalance|waitForSsh)/;
 const changes = (calls: string[]): string[] => calls.filter((call) => CHANGING.test(call));
 const creates = (calls: string[]): string[] => calls.filter((call) => call.startsWith('create:'));
 const destroys = (calls: string[]): string[] => calls.filter((call) => call.startsWith('destroy:'));
@@ -390,7 +391,7 @@ describe('cmdAutoscale: a pass', () => {
     expect(f.calls).toContain('waitForSsh:shop-web-4');
     expect(f.calls).toContain('rebalance:api');
     expect(mocks.ui.success).toHaveBeenCalledWith('Created shop-web-3');
-    expect(mocks.ui.warn).toHaveBeenCalledWith('New servers have no firewall. Run: shipnode harden --on shop-web-3');
+    expect(f.calls).toContain('firewall:shop-web-3');
     expect(destroys(f.calls)).toEqual([]);
   });
 

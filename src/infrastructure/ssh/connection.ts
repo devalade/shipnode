@@ -68,6 +68,12 @@ export function resolveSshAuthentication(
   return Result.err(new SshAuthenticationUnavailableError());
 }
 
+const CONNECT_ATTEMPTS = 3;
+
+// Failures before login that a lossy link causes; nothing has run on the server yet.
+const TRANSIENT_CONNECT_ERROR =
+  /Timed out while waiting for handshake|Connection lost before handshake|ECONNRESET|closed before ready/;
+
 export interface SshConnectionOptions {
   onReady?: () => void;
   onError?: (err: Error) => void;
@@ -83,16 +89,11 @@ export class SshConnection extends RemoteExecutor {
   }
 
   async connect(config: SshConfig): Promise<void> {
-    // Start from a fresh client so a reconnect (watch sessions do this after an
-    // idle drop) doesn't accumulate listeners on a client that already ended.
-    this.client.removeAllListeners();
-    this.client = new Client();
-
     const sshConfig: ConnectConfig = {
       host: config.host,
       port: config.port,
       username: config.user,
-      readyTimeout: 30000,
+      readyTimeout: 15000,
       // Long-lived sessions (`deploy --watch`, `monitor`) sit idle between
       // commands; without keepalives a NAT or firewall timeout silently drops
       // the connection and the next exec fails with "Not connected".
@@ -113,6 +114,32 @@ export class SshConnection extends RemoteExecutor {
       throw new SshError('Cloudflare Access proxy requires external connector. Use ssh2-http-proxy-agent.');
     }
 
+    for (let attempt = 1; ; attempt++) {
+      // A fresh client per attempt and per reconnect (watch sessions do this after
+      // an idle drop), so listeners don't accumulate on a client that already ended.
+      this.replaceClient();
+      try {
+        await this.openClient(sshConfig);
+        return;
+      } catch (error: unknown) {
+        const transient = error instanceof Error && TRANSIENT_CONNECT_ERROR.test(error.message);
+        if (!transient || attempt >= CONNECT_ATTEMPTS) {
+          throw error;
+        }
+      }
+    }
+  }
+
+  private replaceClient(): void {
+    const discarded = this.client;
+    discarded.removeAllListeners();
+    // A late socket error without a listener would crash the process.
+    discarded.on('error', () => {});
+    discarded.end();
+    this.client = new Client();
+  }
+
+  private openClient(sshConfig: ConnectConfig): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       this.client.on('ready', () => {
         this.connected = true;

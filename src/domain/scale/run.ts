@@ -6,6 +6,7 @@ import { readProviderState, withFleet, writeProviderState, type ProviderServer }
 import { fetchHostKey } from '../../infrastructure/ssh/host-key.js';
 import { SshConnection } from '../../infrastructure/ssh/connection.js';
 import { applyBalancer } from '../../services/balancer.service.js';
+import { applyFirewall } from '../../services/firewall.service.js';
 import type { SshConfig } from '../../shared/types.js';
 import { confirm } from '../../cli/prompt.js';
 import { cmdDeploy } from '../../cli/commands/deploy.js';
@@ -198,25 +199,40 @@ export function liveScaleOps(input: LiveScaleInput): ScaleOps['Service'] {
           const { identityFile, user } = fleet.provider.ssh;
           const base = { host: server.host, port: 22, ...(identityFile === undefined ? {} : { identityFile: expandHome(identityFile) }) };
           const users = user === 'root' ? ['root'] : [user, 'root'];
-          const reachable = async (): Promise<boolean> => {
+          const login = async (): Promise<boolean> => {
+            for (const user of users) {
+              try {
+                await probe({ ...base, user });
+                return true;
+              } catch {
+                // not up yet; try the next user
+              }
+            }
+            return false;
+          };
+          // A handshake can time out right after a good login, so both are retried together.
+          const readHostKey = async (): Promise<Buffer> => {
+            let loggedIn = false;
             for (let tries = 0; tries < SSH_ATTEMPTS; tries += 1) {
-              for (const user of users) {
+              if (await login()) {
+                loggedIn = true;
                 try {
-                  await probe({ ...base, user });
-                  return true;
+                  return await hostKey(server.host);
                 } catch {
-                  // not up yet; try the next user, then wait
+                  // wait, then try again
                 }
               }
               await sleep(SSH_RETRY_MS);
             }
-            return false;
+            const seconds = (SSH_ATTEMPTS * SSH_RETRY_MS) / 1000;
+            throw new Error(
+              loggedIn
+                ? `could not read the host key of ${server.host} after ${seconds} seconds`
+                : `no SSH login on ${server.host} after ${seconds} seconds`,
+            );
           };
-          if (!(await reachable())) {
-            throw new Error(`no SSH login on ${server.host} after ${(SSH_ATTEMPTS * SSH_RETRY_MS) / 1000} seconds`);
-          }
           // First contact: record the key, so the upload that follows trusts this server.
-          await recordHostKey(input.cwd, server.host, await hostKey(server.host));
+          await recordHostKey(input.cwd, server.host, await readHostKey());
         },
         (message) => `${message}. The server is recorded; finish with: shipnode setup --on ${server.name}`,
       ),
@@ -227,6 +243,34 @@ export function liveScaleOps(input: LiveScaleInput): ScaleOps['Service'] {
         server,
         () => cmdSetup(input.cwd, { on: server, ...(input.configPath === undefined ? {} : { config: input.configPath }) }),
         (message) => `${message}. The server is recorded; finish with: shipnode setup --on ${server}`,
+      ),
+
+    firewall: (server) =>
+      attempt(
+        'firewall',
+        server,
+        async () => {
+          const config = await loadConfig(input.cwd, input.configPath, { secrets: 'optional' });
+          const ssh = config.servers[server];
+          if (ssh === undefined) {
+            throw new Error(`server ${server} is not in the config`);
+          }
+          const { executor, close } = await connect(ssh);
+          try {
+            const outcome = await applyFirewall(executor, config, server);
+            const refused = [
+              ...outcome.failures.map((failure) => `${failure.label}: ${failure.detail}`),
+              ...outcome.dockerFailures.map((detail) => `DOCKER-USER: ${detail}`),
+            ];
+            if (refused.length > 0) {
+              throw new Error(`firewall rules refused: ${refused.join('; ')}`);
+            }
+          } finally {
+            close();
+          }
+          await probe(ssh);
+        },
+        (message) => `${message}. The server is recorded and still pending; run the command again to finish it`,
       ),
 
     deploy: (app, server) =>

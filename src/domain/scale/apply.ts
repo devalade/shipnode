@@ -44,10 +44,12 @@ export interface ApplyScaleInput {
  *   destroyed because it is pending: it is finished, or left pending.
  * - SETUP comes after every create: it loads the config, which only compiles
  *   once the fleet has the servers its apps ask for.
+ * - FIREWALL follows each new or pending server's setup, before anything is
+ *   deployed to it. Reshaped older servers are left as they are.
  * - RESHAPE: an app that goes from one server to several is set up and deployed
  *   again on the server it already had, so that server becomes a replica.
- * - READY: a server is created pending. Only after setup, deploy and balancer
- *   all worked is the pending label taken off. Any failure leaves it pending,
+ * - READY: a server is created pending. Only after setup, firewall, deploy and
+ *   balancer all worked is the pending label taken off. Any failure leaves it pending,
  *   and the next run finishes it first.
  *
  * A failing step fails the whole Effect. Nothing is rolled back.
@@ -122,6 +124,7 @@ export function applyScale(input: ApplyScaleInput): Effect.Effect<ScaleReport, S
         }
         yield* ops.waitForSsh(entry, fleet);
         yield* ops.setup(server.name);
+        yield* ops.firewall(server.name);
       }
     }
 

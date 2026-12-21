@@ -40,4 +40,4 @@ The order is now: create all (recording each the moment it exists), set up the p
 
 ## Status
 
-Fixes 1 to 4 are covered by unit tests, and the host-key path was checked against a real SSH server with strict checking. They have not yet run against real Hetzner servers; the first test's token was revoked before they were written.
+Run on real Hetzner servers on 2026-12-21. Fixes 2 to 4 held. Fix 1 did not reach `deploy` and was completed; see ADR 0026.

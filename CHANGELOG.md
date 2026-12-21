@@ -17,11 +17,14 @@ All notable changes to `@devalade/shipnode` will be documented here.
   - `.balancer()` with `autoscale({ min: 1 })` or `.replicas(1)` is refused when the config loads. Before, it loaded and then every shrink to one server failed.
   - The balancer's first reload no longer fails with "permission denied" on its log file.
   - `identityFile: '~/.ssh/id_ed25519'` works: a leading `~/` is expanded.
+  - An `autoscale` pass that finishes one server and creates another deploys with the current server list.
+- One lost SSH handshake no longer stops a command: connecting is tried up to three times before login.
 
 ### Added
 - A one-server config is now a few lines: `defineConfig([server('1.2.3.4'), backend('shop').domain('api.example.com').connect(postgres())])`. `server()` takes an IP address or hostname directly, `postgres()` and `redis()` need no name, `.on()` and `.port()` are optional, and `shipnode init` writes this form.
 - `.autoscale({ min, max, load })` on an app and `shipnode autoscale`: one pass that measures the 5-minute load per core on a Hetzner fleet and adds or removes servers between the limits. Meant to run on a schedule; it deletes servers without asking.
 - `fleet.provider(hetzner({ type, location, sshKeys }))` and `shipnode scale`: a fleet whose servers ShipNode creates and deletes through a provider (Hetzner Cloud is built in; others plug in through the provider contract) to match the `.replicas(n)` its apps ask for. Opt-in; needs `HCLOUD_TOKEN`. `deploy` never creates or deletes a server.
+- `shipnode scale` and `shipnode autoscale` turn on the firewall of every server they create, before the first deploy (ADR 0026).
 - `shipnode prune` removes apps, balancer sites and accessory containers the config no longer places on a server. Deploy marks what it creates with the project name, and prune only removes what carries this project's mark.
 - `.replicas(n)` on an app picks `n` servers from its fleet, the same ones on every run.
 - `fleet.minReplicas(n)`: deploy refuses to touch a healthy replica when fewer than `n` others are healthy. `deploy --ignore-min-replicas` skips the check.

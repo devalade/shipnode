@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  loadResolvedConfig,
   pendingGeneratedSecrets,
   resolveGeneratedSecrets,
   secretFetchCommand,
@@ -7,6 +11,16 @@ import {
 import { UNRESOLVED_SECRET } from '../../src/shared/secrets.js';
 import type { ShipnodeConfig } from '../../src/shared/types.js';
 import { FakeRemoteExecutor } from '../testing/fake-executor.js';
+
+vi.mock('../../src/infrastructure/ssh/connection.js', () => ({
+  SshConnection: class {
+    async connect(): Promise<void> {}
+    async exec(): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+      return { stdout: 'd'.repeat(48), stderr: '', exitCode: 0 };
+    }
+    disconnect(): void {}
+  },
+}));
 
 const HEX_ONE = 'a'.repeat(48);
 const HEX_TWO = 'b'.repeat(48);
@@ -142,5 +156,79 @@ describe('resolveGeneratedSecrets', () => {
       expect(caught.message).toContain('box');
     }
     expect(closed).toBe(true);
+  });
+});
+
+describe('loadResolvedConfig with provider servers', () => {
+  const srcIndex = join(process.cwd(), 'src/index.ts').replace(/\\/g, '/');
+  let dir: string;
+
+  function configWith(database: string): string {
+    return `
+import { defineConfig, backend, fleet, hetzner, postgres, server } from '${srcIndex}';
+
+const box = server('box').ssh('203.0.113.10');
+const db = ${database};
+const web = fleet('web').provider(hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] }));
+const api = backend('api').on(web).replicas(1).domain('api.example.com');
+
+export default defineConfig([api, db, box]);
+`;
+  }
+
+  async function writeServers(count: number): Promise<void> {
+    const web = Array.from({ length: count }, (_, index) => ({
+      name: `shop-web-${index + 1}`,
+      id: String(index + 1),
+      host: `203.0.113.${20 + index}`,
+    }));
+    await writeFile(
+      join(dir, '.shipnode', 'servers.json'),
+      JSON.stringify({ version: 1, fleets: { web } }),
+    );
+  }
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'shipnode-resolved-'));
+    await mkdir(join(dir, '.shipnode'));
+    await writeServers(1);
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('sets knownHostsFile only on provider servers without generated secrets', async () => {
+    await writeFile(
+      join(dir, 'shipnode.config.ts'),
+      configWith("postgres('database').on(box).password('secret')"),
+    );
+
+    const config = await loadResolvedConfig(dir);
+
+    expect(config.servers['shop-web-1']?.knownHostsFile).toBe(join(dir, '.shipnode/known_hosts'));
+    expect(config.servers['box']).toBeDefined();
+    expect(config.servers['box']?.knownHostsFile).toBeUndefined();
+  });
+
+  it('keeps knownHostsFile after resolving a generated postgres password', async () => {
+    await writeFile(join(dir, 'shipnode.config.ts'), configWith("postgres('database').on(box)"));
+
+    const config = await loadResolvedConfig(dir);
+
+    expect(config.accessories?.['database']?.env?.['POSTGRES_PASSWORD']).toBe('d'.repeat(48));
+    expect(config.servers['shop-web-1']?.knownHostsFile).toBe(join(dir, '.shipnode/known_hosts'));
+    expect(config.servers['box']?.knownHostsFile).toBeUndefined();
+  });
+
+  it('compiles again when the provider state changes, and caches it otherwise', async () => {
+    await writeFile(join(dir, 'shipnode.config.ts'), configWith("postgres('database').on(box)"));
+    const first = await loadResolvedConfig(dir);
+    expect(await loadResolvedConfig(dir)).toBe(first);
+
+    await writeServers(2);
+    const second = await loadResolvedConfig(dir);
+
+    expect(Object.keys(second.servers)).toEqual(expect.arrayContaining(['shop-web-1', 'shop-web-2']));
   });
 });

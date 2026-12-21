@@ -1,9 +1,8 @@
 import type { RemoteExecutor } from '../domain/remote/executor.js';
 import type { ShipnodeConfig, SshConfig } from '../shared/types.js';
 import { UNRESOLVED_SECRET } from '../shared/secrets.js';
-import { importConfigModule, loadConfig } from '../config/loader.js';
-import { isComposition, runCompose } from '../compose/compile.js';
-import { readProjectName } from '../config/project-name.js';
+import { compileComposition, importConfigModule, loadConfig } from '../config/loader.js';
+import { isComposition } from '../compose/compile.js';
 import { readProviderState } from '../config/provider-state.js';
 import { SshConnection } from '../infrastructure/ssh/connection.js';
 import { ui } from '../cli/ui.js';
@@ -105,28 +104,21 @@ async function resolveConfig(cwd: string, configPath?: string): Promise<Shipnode
   if (!isComposition(raw)) {
     return loadConfig(cwd, configPath);
   }
-  const projectName = await readProjectName(cwd);
-  const defaultRemotePath = '/var/www/' + projectName;
-  const providerServers = (await readProviderState(cwd)).fleets;
-  const first = runCompose(raw, { secrets: 'required', defaultRemotePath, providerServers });
+  const first = await compileComposition(raw, cwd, { secrets: 'required' });
   const pending = pendingGeneratedSecrets(first);
   if (pending.length === 0) {
-    return first.project === undefined ? { ...first, project: projectName } : first;
+    return first;
   }
   const passwords = await resolveGeneratedSecrets(first, sshConnect);
-  const resolved = runCompose(raw, {
-    secrets: 'required',
-    passwords,
-    defaultRemotePath,
-    providerServers,
-  });
-  return resolved.project === undefined ? { ...resolved, project: projectName } : resolved;
+  return compileComposition(raw, cwd, { secrets: 'required', passwords });
 }
 
 const resolvedConfigCache = new Map<string, Promise<ShipnodeConfig>>();
 
-export function loadResolvedConfig(cwd: string, configPath?: string): Promise<ShipnodeConfig> {
-  const key = `${cwd}\0${configPath ?? ''}`;
+export async function loadResolvedConfig(cwd: string, configPath?: string): Promise<ShipnodeConfig> {
+  // `scale` rewrites the provider state and deploys again in the same process.
+  const providerState = JSON.stringify(await readProviderState(cwd));
+  const key = `${cwd}\0${configPath ?? ''}\0${providerState}`;
   const cached = resolvedConfigCache.get(key);
   if (cached !== undefined) {
     return cached;

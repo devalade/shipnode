@@ -80,6 +80,7 @@ function fakeOps(servers: ProvidedServer[]): Fake {
     placements: () => record('placements', {}),
     waitForSsh: (server) => record(`waitForSsh:${server.name}`, undefined),
     setup: (name) => record(`setup:${name}`, undefined),
+    firewall: (name) => record(`firewall:${name}`, undefined),
     deploy: (app, name) => record(`deploy:${app}:${name}`, undefined),
     rebalance: (app) => record(`rebalance:${app}`, undefined),
     confirm: () => record('confirm', true),
@@ -88,7 +89,7 @@ function fakeOps(servers: ProvidedServer[]): Fake {
   return { ops, calls };
 }
 
-const CHANGING = /^(create|destroy|markReady|saveState|setup|deploy|rebalance|waitForSsh)/;
+const CHANGING = /^(create|destroy|markReady|saveState|setup|firewall|deploy|rebalance|waitForSsh)/;
 const changes = (calls: string[]): string[] => calls.filter((call) => CHANGING.test(call));
 
 let output: string;
@@ -307,13 +308,13 @@ describe('cmdScale', () => {
     expect(changes(fake.calls)).toEqual([]);
   });
 
-  it('scales up, deploys and tells the user to harden the new servers', async () => {
+  it('scales up, sets up, firewalls and deploys the new servers', async () => {
     const fake = fakeOps([live(1)]);
     mocks.liveScaleOps.mockReturnValue(fake.ops);
     await cmdScale(process.cwd(), undefined, {});
     expect(fake.calls).toContain('create:shop-web-2');
     expect(fake.calls).toContain('setup:shop-web-2');
-    expect(mocks.ui.warn).toHaveBeenCalledWith('New servers have no firewall. Run: shipnode harden --on shop-web-2');
+    expect(fake.calls).toContain('firewall:shop-web-2');
   });
 
   it('--no-deploy creates and records without setup', async () => {

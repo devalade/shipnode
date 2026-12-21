@@ -26,6 +26,8 @@ export class ScaleOps extends Context.Service<ScaleOps, {
   readonly waitForSsh: (server: ProviderServer, fleet: ProviderFleet) => Effect.Effect<void, ScaleFailed>;
   /** `shipnode setup --on <server>`. */
   readonly setup: (server: string) => Effect.Effect<void, ScaleFailed>;
+  /** Turn on the server's firewall with the workspace's rules, then prove SSH login still works. */
+  readonly firewall: (server: string) => Effect.Effect<void, ScaleFailed>;
   /** `shipnode deploy --app <app> --on <server>`. */
   readonly deploy: (app: string, server: string) => Effect.Effect<void, ScaleFailed>;
   /** Rewrite the app's balancer from the current config; nothing for an app without one. */

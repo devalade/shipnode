@@ -148,6 +148,7 @@ describe('scale through a provider that is not Hetzner', () => {
         placements: () => Effect.succeed({}),
         waitForSsh: (server) => note(`waitForSsh:${server.name}`),
         setup: (name) => note(`setup:${name}`),
+        firewall: (name) => note(`firewall:${name}`),
         deploy: (app, name) => note(`deploy:${app}:${name}`),
         rebalance: (app) => note(`rebalance:${app}`),
         confirm: (message) => Effect.sync(() => { asked.push(message); return false; }),

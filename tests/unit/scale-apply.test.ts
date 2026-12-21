@@ -84,6 +84,7 @@ function fakeOps(setup: Setup = {}): { ops: ScaleOps['Service']; calls: string[]
     },
     waitForSsh: (target) => step(`waitForSsh:${target.name}`, undefined),
     setup: (name) => step(`setup:${name}`, undefined),
+    firewall: (name) => step(`firewall:${name}`, undefined),
     deploy: (app, name) => step(`deploy:${app}:${name}`, undefined),
     rebalance: (app) => step(`rebalance:${app}`, undefined),
     confirm: (message) => {
@@ -133,8 +134,10 @@ describe('applyScale: scale up', () => {
       'saveState',
       'waitForSsh:shop-web-2',
       'setup:shop-web-2',
+      'firewall:shop-web-2',
       'waitForSsh:shop-web-3',
       'setup:shop-web-3',
+      'firewall:shop-web-3',
       'setup:shop-web-1',
       'deploy:api:shop-web-2',
       'deploy:api:shop-web-3',
@@ -173,8 +176,10 @@ describe('applyScale: scale up', () => {
       'saveState',
       'waitForSsh:shop-web-1',
       'setup:shop-web-1',
+      'firewall:shop-web-1',
       'waitForSsh:shop-web-2',
       'setup:shop-web-2',
+      'firewall:shop-web-2',
       'deploy:api:shop-web-1',
       'deploy:api:shop-web-2',
       'rebalance:api',
@@ -476,6 +481,7 @@ describe('applyScale: pending servers (made ready only when everything worked)',
       'saveState',
       'waitForSsh:shop-web-2',
       'setup:shop-web-2',
+      'firewall:shop-web-2',
       'setup:shop-web-1',
       'deploy:api:shop-web-2',
       'deploy:api:shop-web-1',
@@ -490,6 +496,16 @@ describe('applyScale: pending servers (made ready only when everything worked)',
     await expect(
       runScale(applyScale({ plan: twoNew(), fleet: fleet(), options: DEFAULTS }), ops),
     ).rejects.toThrow('setup failed');
+    expect(calledWith(calls, 'markReady')).toEqual([]);
+  });
+
+  it('leaves the server pending and deploys nothing when the firewall fails', async () => {
+    const { ops, calls } = fakeOps({ failOn: 'firewall:shop-web-2', placements: placed() });
+    await expect(
+      runScale(applyScale({ plan: twoNew(), fleet: fleet(), options: DEFAULTS }), ops),
+    ).rejects.toThrow('firewall failed');
+    expect(calls.indexOf('setup:shop-web-2')).toBeLessThan(calls.indexOf('firewall:shop-web-2'));
+    expect(calledWith(calls, 'deploy')).toEqual([]);
     expect(calledWith(calls, 'markReady')).toEqual([]);
   });
 
@@ -535,6 +551,7 @@ describe('applyScale: pending servers (made ready only when everything worked)',
       'saveState',
       'waitForSsh:shop-web-2',
       'setup:shop-web-2',
+      'firewall:shop-web-2',
       // The run that created shop-web-2 failed before shop-web-1 became a replica,
       // so this run reshapes it: the only older server next to a pending one.
       'setup:shop-web-1',
@@ -863,6 +880,39 @@ describe('liveScaleOps', () => {
     expect(await readFile(join(cwd, '.shipnode/known_hosts'), 'utf8')).toBe(
       `10.0.0.9 ssh-ed25519 OTHER\n10.0.0.1 ssh-ed25519 ${HOST_KEY.toString('base64')}\n`,
     );
+  });
+
+  it('retries when reading the host key fails once, then records it', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'shipnode-scale-'));
+    const hostKey = vi
+      .fn<(host: string) => Promise<Buffer>>()
+      .mockRejectedValueOnce(new Error('handshake timeout'))
+      .mockResolvedValue(HOST_KEY);
+    const sleeps: number[] = [];
+    const ops = liveOps({
+      cwd,
+      hostKey,
+      sshProbe: () => Promise.resolve(),
+      sleep: (ms: number) => {
+        sleeps.push(ms);
+        return Promise.resolve();
+      },
+    });
+    await runScale(ops.waitForSsh({ name: 'shop-web-1', id: '1', host: '10.0.0.1' }, fleet()), ops);
+    expect(hostKey).toHaveBeenCalledTimes(2);
+    expect(sleeps).toEqual([5000]);
+    expect(await readFile(join(cwd, '.shipnode/known_hosts'), 'utf8')).toBe(
+      `10.0.0.1 ssh-ed25519 ${HOST_KEY.toString('base64')}\n`,
+    );
+  });
+
+  it('says the host key could not be read when login works but every read fails', async () => {
+    const hostKey = vi.fn(() => Promise.reject(new Error('handshake timeout')));
+    const ops = liveOps({ sshProbe: () => Promise.resolve(), hostKey });
+    await expect(
+      runScale(ops.waitForSsh({ name: 'shop-web-1', id: '1', host: '10.0.0.1' }, fleet()), ops),
+    ).rejects.toThrow('could not read the host key of 10.0.0.1 after 180 seconds');
+    expect(hostKey).toHaveBeenCalledTimes(36);
   });
 
   it('fails the ssh step, and never reads a key, when the server cannot be reached', async () => {

@@ -82,9 +82,6 @@ function printReport(report: ScaleReport): void {
   for (const item of report.orphaned) {
     ui.warn(`app ${item.app} no longer runs on ${item.server}: run shipnode prune`);
   }
-  for (const name of report.created) {
-    ui.warn(`New servers have no firewall. Run: shipnode harden --on ${name}`);
-  }
 }
 
 function printPreview(plan: ScalePlan, finish: readonly string[]): void {

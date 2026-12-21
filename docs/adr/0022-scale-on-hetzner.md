@@ -54,6 +54,8 @@ It takes no number. It compares what the config asks for with what exists and cl
 
 ### Firewall
 
+Replaced by ADR 0026: `scale` now turns on the firewall itself.
+
 New servers have no firewall, so a balanced app's replica port is reachable from the internet until `shipnode harden --on <server>` is run. `scale` says so when it finishes. Using `network` keeps balancer traffic on private addresses.
 
 ## Consequences

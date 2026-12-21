@@ -7,7 +7,7 @@ import type { ShipnodeConfig } from '../shared/types.js';
 import { assembleConfig } from './assembly.js';
 import { ConfigError } from '../shared/errors.js';
 import type { ShipnodeBuilder } from './builder.js';
-import { isComposition, runCompose } from '../compose/compile.js';
+import { isComposition, runCompose, type Composition } from '../compose/compile.js';
 import { listProviderFleets, type ProviderFleet } from '../compose/provider-fleets.js';
 import { KNOWN_HOSTS_PATH } from './known-hosts.js';
 import { readProviderState } from './provider-state.js';
@@ -79,6 +79,30 @@ export async function loadProviderFleets(cwd: string, configPath?: string): Prom
   return isComposition(raw) ? listProviderFleets(raw) : [];
 }
 
+/** Compile a composition with the project name and provider servers of `cwd`. */
+export async function compileComposition(
+  raw: Composition,
+  cwd: string,
+  options: { secrets: SecretsMode; passwords?: Readonly<Record<string, string>> },
+): Promise<ShipnodeConfig> {
+  const project = await readProjectName(cwd);
+  const providerServers = (await readProviderState(cwd)).fleets;
+  const config = runCompose(raw, {
+    ...options,
+    defaultRemotePath: '/var/www/' + project,
+    providerServers,
+  });
+  // Uploads to a server a provider created trust the key `scale` recorded for it.
+  const knownHostsFile = resolve(cwd, KNOWN_HOSTS_PATH);
+  for (const created of Object.values(providerServers).flat()) {
+    const entry = config.servers?.[created.name];
+    if (entry !== undefined) {
+      entry.knownHostsFile = knownHostsFile;
+    }
+  }
+  return config.project === undefined ? { ...config, project } : config;
+}
+
 export async function loadConfig(
   cwd: string,
   configPath?: string,
@@ -88,20 +112,7 @@ export async function loadConfig(
 
   let config: ShipnodeConfig;
   if (isComposition(raw)) {
-    const providerServers = (await readProviderState(cwd)).fleets;
-    config = runCompose(raw, {
-      secrets: options.secrets ?? 'required',
-      defaultRemotePath: '/var/www/' + (await readProjectName(cwd)),
-      providerServers,
-    });
-    // Uploads to a server a provider created trust the key `scale` recorded for it.
-    const knownHostsFile = resolve(cwd, KNOWN_HOSTS_PATH);
-    for (const created of Object.values(providerServers).flat()) {
-      const entry = config.servers?.[created.name];
-      if (entry !== undefined) {
-        entry.knownHostsFile = knownHostsFile;
-      }
-    }
+    config = await compileComposition(raw, cwd, { secrets: options.secrets ?? 'required' });
   } else if (raw && typeof raw === 'object' && 'build' in raw && typeof (raw as ShipnodeBuilder).build === 'function') {
     config = (raw as ShipnodeBuilder).build();
   } else {

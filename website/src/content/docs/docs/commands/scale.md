@@ -79,7 +79,7 @@ A new server carries the label `shipnode.pending` at Hetzner (other providers ke
 
 ## After scaling
 
-- New servers have no firewall. Run `shipnode harden --on <server>` for each one. Until then a balanced app's replica port is reachable directly over plain HTTP; a `network` keeps balancer traffic private.
+- Each new server gets a firewall before its first deploy: SSH, 80 and 443 are open, a balanced app's replica port only answers the balancer, and everything else is closed. If that step fails, the server stays pending and the next run tries again. For SSH hardening and fail2ban, run `shipnode harden --on <server>`.
 - If an app has fewer replicas than the fleet has servers, growing or shrinking the fleet can move it to a different server. `scale` deploys it where it is newly placed and tells you which old copy to remove with [`shipnode prune`](/docs/commands/prune/).
 
 ## Options
