@@ -438,6 +438,7 @@ shipnode metrics                    # Open PM2 monit dashboard
 ```bash
 shipnode harden                # SSH hardening, UFW firewall, fail2ban
 shipnode unlock                # Clear a stuck deployment lock
+shipnode prune                 # Remove what the config no longer places on a server (asks first)
 ```
 
 ### Users

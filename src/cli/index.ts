@@ -189,6 +189,24 @@ program
   .action(async (opts) => (await import('./commands/stop.js')).cmdStop(process.cwd(), opts));
 
 program
+  .command('prune')
+  .description('Remove apps, balancer sites and accessories the config no longer places on a server')
+  .option('--on <server>', 'Target a specific server')
+  .option('--config <path>', 'Use a specific config file')
+  .option('--dry-run', 'Show what would be removed without removing anything')
+  .option('--yes', 'Remove without confirmation (for CI and scripts)')
+  .option('--unmarked', 'Also remove items without an ownership marker')
+  .option('--json', 'Print the plan as JSON and remove nothing')
+  .action(async (opts) => (await import('./commands/prune.js')).cmdPrune(process.cwd(), {
+    config: opts.config,
+    on: opts.on,
+    dryRun: opts.dryRun,
+    yes: opts.yes,
+    unmarked: opts.unmarked,
+    json: opts.json,
+  }));
+
+program
   .command('metrics')
   .description('Open PM2 monit (or systemctl status for watt apps) over SSH (escape hatch; shipnode monitor is namespaced)')
   .option('--app <name>', 'Target a specific app')

@@ -50,3 +50,7 @@ The config is the only source of truth: running prune with a config that leaves 
 ## Not in this decision
 
 Removing accessory data, wattpm units, the OpenOrange engine, old servers that left the config entirely (they are not in the config, so prune cannot reach them), and pruning automatically during deploy.
+
+## Verified
+
+The built CLI was run over real SSH against a throwaway server (a local container; PM2, Docker and Caddy were stand-ins that record their calls) holding a mix of items. It removed this project's orphaned app (folder, both PM2 processes, Caddy site), balancer site and accessory container. It left alone the app still in the config, another project's app, balancer site and container, the unmarked app and container, the wattpm app, a folder without `releases`, and a sibling folder outside `remotePath`. Without `--yes` and without a terminal it removed nothing. A second run found nothing. It has not been run against a production server.

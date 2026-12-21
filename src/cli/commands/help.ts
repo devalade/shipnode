@@ -30,6 +30,7 @@ ${chalk.bold('PROCESS MANAGEMENT')}
   ${chalk.green('stop')}              Stop the application
   ${chalk.green('metrics')}           Open process monitoring (pm2 monit, or systemctl status for watt)
   ${chalk.green('monitor')}           Live TUI dashboard with stats and logs
+  ${chalk.green('prune')}             Remove apps, balancer sites and accessories the config no longer places on a server
 
 ${chalk.bold('SECURITY & MAINTENANCE')}
   ${chalk.green('harden')}            Apply server security hardening

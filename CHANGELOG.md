@@ -11,6 +11,7 @@ All notable changes to `@devalade/shipnode` will be documented here.
 
 ### Added
 - A one-server config is now a few lines: `defineConfig([server('1.2.3.4'), backend('shop').domain('api.example.com').connect(postgres())])`. `server()` takes an IP address or hostname directly, `postgres()` and `redis()` need no name, `.on()` and `.port()` are optional, and `shipnode init` writes this form.
+- `shipnode prune` removes apps, balancer sites and accessory containers the config no longer places on a server. Deploy marks what it creates with the project name, and prune only removes what carries this project's mark.
 - `.replicas(n)` on an app picks `n` servers from its fleet, the same ones on every run.
 - `fleet.minReplicas(n)`: deploy refuses to touch a healthy replica when fewer than `n` others are healthy. `deploy --ignore-min-replicas` skips the check.
 - `fleet.balancer()`: ShipNode sets up a Caddy load balancer for a fleet on deploy. It holds the certificate, health-checks the replicas and retries on another replica when one fails. Opt-in; without it you still bring your own.

@@ -56,7 +56,7 @@ export default defineConfig([
 - The pick depends only on the app name and the server names, so it is the same on every machine and every run.
 - Different apps spread across the pool. Raising `n` only adds servers, and changing the pool moves as few replicas as possible.
 - `shipnode graph` and `shipnode plan` show which servers were chosen.
-- When the pick changes, the copy on a server that is no longer chosen keeps running. Remove it with `shipnode prune`.
+- When the pick changes, the copy on a server that is no longer chosen keeps running. Remove it with [`shipnode prune`](/docs/commands/prune/).
 
 ## A minimum that guards the roll
 
