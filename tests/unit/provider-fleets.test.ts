@@ -118,4 +118,15 @@ describe('listProviderFleets: autoscale', () => {
       { name: 'jobs', replicas: 2, autoscale: undefined },
     ]);
   });
+
+  it('marks only the apps on the Watt runtime', () => {
+    const web = fleet('web').provider(hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] }));
+    const [found] = listProviderFleets(
+      composition([
+        backend('api').on(web).watt({ main: 'dist/server.js' }).domain('api.example.com'),
+        backend('jobs').on(web).replicas(2),
+      ]),
+    );
+    expect(found?.apps.map((app) => app.watt)).toEqual([true, undefined]);
+  });
 });

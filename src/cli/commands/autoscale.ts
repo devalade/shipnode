@@ -59,11 +59,24 @@ function round(value: number): string {
   return String(Math.round(value * 10) / 10);
 }
 
-function describe(fleet: ProviderFleet, decision: AutoscaleDecision): string {
-  const target = limits(fleet).targets.join('/');
+/** What was measured against which target: the server load, the event loop use of Watt apps, or both. */
+function measurements(fleet: ProviderFleet, decision: AutoscaleDecision): string {
   const load = decision.measured === undefined ? 'load not measured' : `load ${round(decision.measured)}%`;
+  if (decision.eventLoop.length === 0) {
+    return `${load} (target ${limits(fleet).targets.join('/')}%)`;
+  }
+  const byLoad = limits({ ...fleet, apps: fleet.apps.filter((app) => app.watt !== true) }).targets;
+  const parts = byLoad.length === 0 ? [] : [`${load} (target ${byLoad.join('/')}%)`];
+  for (const item of decision.eventLoop) {
+    const percent = item.percent === undefined ? 'not read' : `${round(item.percent)}%`;
+    parts.push(`${item.app} event loop ${percent} (target ${item.target}%)`);
+  }
+  return parts.join(', ');
+}
+
+function describe(fleet: ProviderFleet, decision: AutoscaleDecision): string {
   const notReady = decision.pending.length === 0 ? '' : ` (${decision.pending.length} not ready yet)`;
-  return `fleet ${decision.fleet}: ${decision.current} server(s), ${load} (target ${target}%), wants ${decision.wanted}: ${decision.reason}${notReady}`;
+  return `fleet ${decision.fleet}: ${decision.current} server(s), ${measurements(fleet, decision)}, wants ${decision.wanted}: ${decision.reason}${notReady}`;
 }
 
 function printReport(report: ScaleReport): void {
@@ -279,6 +292,7 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
       fleet: result.fleet,
       servers: result.decision?.current,
       load: result.decision?.measured,
+      eventLoop: result.decision?.eventLoop,
       wants: result.decision?.wanted,
       reason: result.decision?.reason,
       answered: result.decision?.answered,

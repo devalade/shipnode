@@ -4,7 +4,14 @@ import type { ProviderFleet } from '../../src/compose/provider-fleets.js';
 import type { ProvidedServer } from '../../src/domain/provider/contract.js';
 import { fakeProvider } from '../testing/fake-provider.js';
 import { AutoscaleFailed } from '../../src/domain/autoscale/errors.js';
-import { averageLoad, LOAD_COMMAND, parseLoad } from '../../src/domain/autoscale/measure.js';
+import {
+  averageLoad,
+  EVENT_LOOP_WINDOW_SECONDS,
+  eventLoopCommand,
+  LOAD_COMMAND,
+  parseEventLoop,
+  parseLoad,
+} from '../../src/domain/autoscale/measure.js';
 import { autoscalePass } from '../../src/domain/autoscale/pass.js';
 import { runAutoscale } from '../../src/domain/autoscale/run.js';
 import { AutoscaleOps } from '../../src/domain/autoscale/services.js';
@@ -80,14 +87,18 @@ function live(index: number, created?: string): ProvidedServer {
   };
 }
 
-function fakeOps(answers: Record<string, number | undefined>): { ops: AutoscaleOps['Service']; measured: string[] } {
+function fakeOps(
+  answers: Record<string, number | undefined>,
+  loops: Record<string, Record<string, number | undefined>> = {},
+): { ops: AutoscaleOps['Service']; measured: string[] } {
   const measured: string[] = [];
   return {
     measured,
     ops: {
       measure: (server) => {
         measured.push(server);
-        return Effect.succeed(answers[server]);
+        const load = answers[server];
+        return Effect.succeed(load === undefined ? undefined : { load, eventLoop: loops[server] ?? {} });
       },
       reachable: () => Effect.succeed(true),
       now: () => Effect.succeed(new Date('2026-06-01T12:00:00Z')),
@@ -237,5 +248,90 @@ describe('autoscalePass', () => {
     await expect(
       runAutoscale(autoscalePass({ pending: [], fleet: plain, servers: ['a', 'b'], live: [] }), fakeOps({}).ops),
     ).rejects.toThrow('autoscale web:');
+  });
+});
+
+describe('parseEventLoop', () => {
+  const line = (worker: number, value: string): string =>
+    `nodejs_eventloop_utilization{applicationId="web",workerId="${worker}"} ${value}`;
+
+  it('is the mean over the workers, in percent', () => {
+    expect(parseEventLoop(`${line(0, '0.2')}\n${line(1, '0.6')}\n`)).toBeCloseTo(40);
+    expect(parseEventLoop(line(0, '1.2e-05'))).toBeCloseTo(0.0012);
+    expect(parseEventLoop(line(0, '1'))).toBe(100);
+    expect(parseEventLoop(line(0, '0'))).toBe(0);
+  });
+
+  it('is undefined without a line or with a bad value', () => {
+    expect(parseEventLoop('')).toBeUndefined();
+    expect(parseEventLoop('curl: (7) Failed to connect')).toBeUndefined();
+    expect(parseEventLoop(line(0, 'NaN'))).toBeUndefined();
+    expect(parseEventLoop(line(0, ''))).toBeUndefined();
+    expect(parseEventLoop(`${line(0, '0.5')}\n${line(1, '1.5')}`)).toBeUndefined();
+    expect(parseEventLoop(line(0, '-0.1'))).toBeUndefined();
+  });
+});
+
+describe('eventLoopCommand', () => {
+  it('reads twice, one window apart', () => {
+    const command = eventLoopCommand('shipnode-shop-api');
+    expect(command).toContain('systemctl show shipnode-shop-api -p MainPID --value');
+    expect(command.match(/curl /g)).toHaveLength(2);
+    expect(command).toContain(`>/dev/null && sleep ${EVENT_LOOP_WINDOW_SECONDS} && curl `);
+  });
+});
+
+describe('autoscalePass: Watt apps', () => {
+  const limits = { min: 2, max: 8, load: 70 };
+  const api = { name: 'api', replicas: undefined, autoscale: limits, watt: true as const };
+  const watt = fleet({ apps: [api] });
+  const names = (count: number): string[] => Array.from({ length: count }, (_, i) => `shop-web-${i + 1}`);
+
+  function pass(loads: number[], loops: (number | undefined)[], on: ProviderFleet = watt) {
+    const servers = names(loads.length);
+    const { ops } = fakeOps(
+      Object.fromEntries(servers.map((server, i) => [server, loads[i]])),
+      Object.fromEntries(servers.map((server, i) => [server, { api: loops[i] }])),
+    );
+    return runAutoscale(
+      autoscalePass({ pending: [], fleet: on, servers, live: servers.map((_, i) => live(i + 1)) }),
+      ops,
+    );
+  }
+
+  it('grows on event loop use while the load is low', async () => {
+    expect(await pass([5, 5], [100, 80])).toMatchObject({
+      wanted: 3,
+      measured: 5,
+      eventLoop: [{ app: 'api', percent: 90, target: 70 }],
+    });
+  });
+
+  it('does not grow on load alone', async () => {
+    expect(await pass([140, 140], [70, 70])).toMatchObject({ wanted: 2 });
+  });
+
+  it('holds when no server could be read', async () => {
+    expect(await pass([5, 5, 5], [undefined, undefined, undefined])).toMatchObject({
+      wanted: 3,
+      reason: 'api: event loop use could not be read',
+      eventLoop: [{ app: 'api', percent: undefined, target: 70 }],
+    });
+  });
+
+  it('does not shrink, but may grow, when one server of three could not be read', async () => {
+    expect(await pass([5, 5, 5], [5, 5, undefined])).toMatchObject({
+      wanted: 3,
+      reason: "not scaling down: api's event loop use could not be read on 1 server(s)",
+    });
+    expect(await pass([5, 5, 5], [100, 100, undefined])).toMatchObject({ wanted: 5 });
+  });
+
+  it('takes the highest of a PM2 app and a Watt app', async () => {
+    const mixed = fleet({
+      apps: [api, { name: 'web', replicas: undefined, autoscale: { min: 2, max: 8, load: 40 } }],
+    });
+    expect(await pass([80, 80], [30, 30], mixed)).toMatchObject({ wanted: 4 });
+    expect(await pass([10, 10], [100, 100], mixed)).toMatchObject({ wanted: 3 });
   });
 });

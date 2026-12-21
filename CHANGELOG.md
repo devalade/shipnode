@@ -9,6 +9,7 @@ All notable changes to `@devalade/shipnode` will be documented here.
 - **`remotePath` now defaults to `/var/www/<name in package.json>`** for `defineConfig([...])` configs, instead of `/var/www/app`. If you relied on the old default, add `remotePath: '/var/www/app'` to keep deploying to the same folder.
 - Configs are now written with `defineConfig([...resources])`. `shipnode init` and `shipnode up` generate this form, and the README and docs teach only it. A database or Redis chosen during `init` now runs in Docker and is connected to the app with `.connect()`.
 - The 3.x builder (`shipnode.backend()…build()`, `app()`) is deprecated. Existing configs keep working. See the mapping in the [composition docs](https://shipnode.dev/docs/composition/).
+- `shipnode autoscale` judges apps with `.watt()` by their event loop use, not by server load. `load: 70` then means 70% event loop use. Apps on PM2, the default, are measured as before (ADR 0028).
 
 ### Fixed
 - `shipnode scale` and `shipnode autoscale`, after their first run on real Hetzner servers (ADR 0025):

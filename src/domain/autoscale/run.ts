@@ -5,8 +5,9 @@ import { SshConnection } from '../../infrastructure/ssh/connection.js';
 import { ui } from '../../cli/ui.js';
 import type { ShipnodeConfig } from '../../shared/types.js';
 import { AutoscaleFailed, describeAutoscaleError } from './errors.js';
-import { LOAD_COMMAND, parseLoad } from './measure.js';
+import { eventLoopCommand, LOAD_COMMAND, parseEventLoop, parseLoad } from './measure.js';
 import { AutoscaleOps } from './services.js';
+import { resolveWattUnits } from '../runtime/watt.js';
 
 /**
  * The seam between Effect and the Promise-based CLI. A typed failure becomes an
@@ -42,6 +43,28 @@ function connects(host: string, port: number): Promise<boolean> {
   });
 }
 
+/** The event loop use of one Watt app on a connected server; undefined on any failure. */
+async function readEventLoop(connection: SshConnection, config: ShipnodeConfig, name: string): Promise<number | undefined> {
+  try {
+    const app = config.apps.find((item) => item.name === name);
+    const web = app?.pm2?.apps.find((item) => item.port !== undefined);
+    if (app === undefined || web === undefined) {
+      return undefined;
+    }
+    const [unit] = await resolveWattUnits(connection, `${config.remotePath}/${app.name}`, app, {
+      process: web.name,
+      colors: 'active',
+    });
+    if (unit === undefined) {
+      return undefined;
+    }
+    const result = await connection.exec(eventLoopCommand(unit));
+    return result.exitCode === 0 ? parseEventLoop(result.stdout) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface LiveAutoscaleInput {
   cwd: string;
   configPath?: string | undefined;
@@ -59,7 +82,7 @@ export function liveAutoscaleOps(input: LiveAutoscaleInput): AutoscaleOps['Servi
   };
 
   return {
-    measure: (server) =>
+    measure: (server, wattApps) =>
       Effect.promise(async () => {
         const connection = new SshConnection();
         try {
@@ -70,7 +93,14 @@ export function liveAutoscaleOps(input: LiveAutoscaleInput): AutoscaleOps['Servi
           }
           await connection.connect(ssh);
           const result = await connection.exec(LOAD_COMMAND);
-          return result.exitCode === 0 ? parseLoad(result.stdout) : undefined;
+          const load = result.exitCode === 0 ? parseLoad(result.stdout) : undefined;
+          if (load === undefined) {
+            return undefined;
+          }
+          const eventLoop = await Promise.all(
+            wattApps.map(async (name) => [name, await readEventLoop(connection, loaded, name)] as const),
+          );
+          return { load, eventLoop: Object.fromEntries(eventLoop) };
         } catch {
           return undefined;
         } finally {

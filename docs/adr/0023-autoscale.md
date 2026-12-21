@@ -1,5 +1,7 @@
 # `shipnode autoscale`: the replica count follows the load
 
+> Since ADR 0028, apps with `.watt()` are judged by event loop use instead of server load.
+
 ## Context
 
 With ADR 0022 the number of replicas is written in the config and `shipnode scale` makes a Hetzner fleet match it. The owner wants the next step towards an orchestrator: the count moves by itself with load, between limits they set. Kubernetes does this with a controller that never stops. ShipNode runs a command and exits, and that stays true: autoscaling is one pass of a command, run on a schedule.

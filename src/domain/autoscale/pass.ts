@@ -19,6 +19,8 @@ export interface AutoscaleDecision {
   /** Servers created earlier and not ready yet: counted, never measured, never silent. */
   pending: string[];
   reason: string;
+  /** One per autoscaled Watt app: its mean event loop use in percent, and its target. */
+  eventLoop: { app: string; percent: number | undefined; target: number }[];
 }
 
 export interface AutoscalePassInput {
@@ -58,7 +60,9 @@ export function autoscalePass(
   const { fleet, servers, live, pending } = input;
   return Effect.gen(function* () {
     const ops = yield* AutoscaleOps;
-    const apps = fleet.apps.flatMap((app) => (app.autoscale === undefined ? [] : [{ name: app.name, ...app.autoscale }]));
+    const apps = fleet.apps.flatMap((app) =>
+      app.autoscale === undefined ? [] : [{ name: app.name, watt: app.watt === true, ...app.autoscale }],
+    );
     if (apps.length === 0) {
       return yield* Effect.fail(new AutoscaleFailed({
         fleet: fleet.name,
@@ -77,6 +81,7 @@ export function autoscalePass(
         silent: [],
         pending,
         reason: 'below min',
+        eventLoop: [],
       };
     }
 
@@ -89,12 +94,13 @@ export function autoscalePass(
       }));
     }
 
+    const wattApps = apps.filter((app) => app.watt).map((app) => app.name);
     const samples = yield* Effect.forEach(
       measurable,
-      (server) => ops.measure(server).pipe(Effect.map((percent) => ({ server, percent }))),
+      (server) => ops.measure(server, wattApps).pipe(Effect.map((measure) => ({ server, measure }))),
       { concurrency: 5 },
     );
-    const average = averageLoad(samples);
+    const average = averageLoad(samples.map(({ server, measure }) => ({ server, percent: measure?.load })));
     if (average === undefined) {
       return yield* Effect.fail(new AutoscaleFailed({
         fleet: fleet.name,
@@ -105,16 +111,42 @@ export function autoscalePass(
     const now = yield* ops.now();
     const newestCreatedAt = newest(live);
     let best: { wanted: number; reason: string } | undefined;
+    const eventLoop: AutoscaleDecision['eventLoop'] = [];
     for (const app of apps) {
-      const decision = decide({
-        current,
-        min: app.min,
-        max: app.max,
-        target: app.load,
-        measured: average.percent,
-        newestCreatedAt,
-        now,
-      });
+      let percent: number | undefined = average.percent;
+      let unread = 0;
+      if (app.watt) {
+        const values = samples.flatMap(({ measure }) => {
+          const value = measure?.eventLoop[app.name];
+          return value === undefined ? [] : [value];
+        });
+        percent = values.length === 0 ? undefined : values.reduce((sum, value) => sum + value, 0) / values.length;
+        unread = average.answered.length - values.length;
+        eventLoop.push({ app: app.name, percent, target: app.load });
+      }
+      let decision: { wanted: number; reason: string };
+      if (percent === undefined) {
+        decision = {
+          wanted: Math.min(Math.max(current, app.min), app.max),
+          reason: `${app.name}: event loop use could not be read`,
+        };
+      } else {
+        decision = decide({
+          current,
+          min: app.min,
+          max: app.max,
+          target: app.load,
+          measured: percent,
+          newestCreatedAt,
+          now,
+        });
+        if (unread > 0 && decision.wanted < current) {
+          decision = {
+            wanted: current,
+            reason: `not scaling down: ${app.name}'s event loop use could not be read on ${unread} server(s)`,
+          };
+        }
+      }
       if (best === undefined || decision.wanted > best.wanted) {
         best = decision;
       }
@@ -139,6 +171,7 @@ export function autoscalePass(
       silent: average.silent,
       pending,
       reason: best.reason,
+      eventLoop,
     };
   });
 }

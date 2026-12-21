@@ -17,7 +17,7 @@ export interface ProviderFleet {
   balancer: boolean;
   /** The server named by `.balancer(server(...))`; absent for `.balancer()`, which means the first member. */
   balancerServer?: string;
-  apps: { name: string; replicas: number | undefined; autoscale: AutoscaleOptions | undefined }[];
+  apps: { name: string; replicas: number | undefined; autoscale: AutoscaleOptions | undefined; watt?: true }[];
 }
 
 /**
@@ -96,6 +96,7 @@ export function listProviderFleets(value: Composition): ProviderFleet[] {
           name: app.name,
           replicas: app.definition.replicas,
           autoscale: app.definition.autoscale === undefined ? undefined : { ...app.definition.autoscale },
+          ...(app.definition.runtime === 'watt' ? { watt: true as const } : {}),
         });
       }
     }

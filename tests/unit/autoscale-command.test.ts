@@ -88,6 +88,8 @@ interface Fake {
   calls: string[];
   /** Server names whose ports 22 and 80 are both closed. */
   dead: Set<string>;
+  /** The event loop use every answering server reports, per Watt app. */
+  eventLoop: Record<string, number | undefined>;
 }
 
 /**
@@ -101,6 +103,7 @@ function fake(
 ): Fake {
   const calls: string[] = [];
   const dead = new Set<string>();
+  const eventLoop: Record<string, number | undefined> = {};
   let listed = 0;
   const record = <A>(label: string, value: A): Effect.Effect<A> => {
     calls.push(label);
@@ -130,7 +133,7 @@ function fake(
     measure: (server) => {
       calls.push(`measure:${server}`);
       const answer = typeof load === 'object' ? load[server] : load;
-      return Effect.succeed(answer);
+      return Effect.succeed(answer === undefined ? undefined : { load: answer, eventLoop });
     },
     reachable: (server) => {
       calls.push(`reachable:${server}`);
@@ -139,7 +142,7 @@ function fake(
     now: () => Effect.succeed(new Date('2026-06-01T12:00:00Z')),
     log: () => Effect.void,
   };
-  return { scale, auto, calls, dead };
+  return { scale, auto, calls, dead, eventLoop };
 }
 
 function use(f: Fake): void {
@@ -345,7 +348,7 @@ describe('cmdAutoscale: safety', () => {
 
   it('does not delete below min even when the decision says so', async () => {
     const wrong: AutoscaleDecision = {
-      fleet: 'web', current: 3, wanted: 1, measured: 5, answered: [], silent: [], pending: [], reason: 'test',
+      fleet: 'web', current: 3, wanted: 1, measured: 5, answered: [], silent: [], pending: [], reason: 'test', eventLoop: [],
     };
     mocks.pass.override = () => Effect.succeed(wrong);
     const f = fake([live(1), live(2), live(3)], 5);
@@ -381,6 +384,17 @@ describe('cmdAutoscale: a pass', () => {
     use(f);
     await cmdAutoscale(process.cwd(), undefined, { dryRun: true });
     expect(output).toContain('fleet web: 2 server(s), load 90% (target 70%), wants 3: load 90% is above the 70% target');
+  });
+
+  it('prints the event loop use of a Watt app instead of the load', async () => {
+    mocks.loadProviderFleets.mockResolvedValue([
+      fleet({ apps: [{ name: 'api', replicas: undefined, autoscale: LIMITS, watt: true }] }),
+    ]);
+    const f = fake([live(1), live(2)], 10);
+    f.eventLoop['api'] = 82.3;
+    use(f);
+    await cmdAutoscale(process.cwd(), undefined, { dryRun: true });
+    expect(output).toContain('fleet web: 2 server(s), api event loop 82.3% (target 70%), wants 3:');
   });
 
   it('names the servers that did not answer and measures the rest', async () => {

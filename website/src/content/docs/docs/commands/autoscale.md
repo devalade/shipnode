@@ -31,7 +31,7 @@ npx shipnode autoscale
 Each run does this once and exits:
 
 1. Lists the fleet's servers at the provider and updates `.shipnode/servers.json`.
-2. Reads the 5-minute load average of each server over SSH, divided by its CPU cores.
+2. Reads the 5-minute load average of each server over SSH, divided by its CPU cores. For a [Watt app](#watt-apps) it reads the app's event loop use instead.
 3. Computes `wanted = current × measured ÷ load`, kept between `min` and `max`.
 4. Creates or deletes servers the same way [`shipnode scale`](/docs/commands/scale/) does.
 
@@ -106,3 +106,17 @@ With `replaceAfter: 3`, a server that is dead for 3 passes in a row is replaced:
 - One server is replaced per pass.
 - The server that hosts the balancer is never replaced, because your DNS points at its address. The pass tells you when it is dead. Servers added with `.add()` are never replaced either.
 - For a moment the fleet has one server more than usual, so your account needs room for it.
+
+## Watt apps
+
+An app with `.watt()` is judged by how busy its event loop is, not by the load of the server. A Node.js worker can be full while the server still looks half idle, so this reacts sooner.
+
+```ts
+backend('api').watt({ main: 'dist/server.js' }).on(web).autoscale({ min: 2, max: 6, load: 70 })
+```
+
+Here `load: 70` means 70% event loop use. There is nothing else to set up. Apps on PM2, the default, keep using server load.
+
+- The value is measured over 30 seconds, so a pass takes about that much longer.
+- If it cannot be read on a server, the fleet is not shrunk in that run.
+- If it cannot be read on any server, the app keeps its current server count and the run says so.
