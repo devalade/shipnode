@@ -53,7 +53,7 @@ describe('applyBalancer', () => {
     expect(commands).toHaveLength(3);
     expect(commands[0]).toContain('/etc/caddy/conf.d/api-balancer.caddy');
     expect(commands[0]).toContain('reverse_proxy 127.0.0.1:8480 10.0.0.2:8480');
-    expect(commands[1]).toContain('caddy validate');
+    expect(commands[1]).toContain('sudo -u caddy caddy validate');
     expect(commands[2]).toContain('systemctl reload caddy');
     expect(close).toHaveBeenCalledTimes(1);
   });
