@@ -77,7 +77,7 @@ The count now changes outside your repository. Any other job that deploys should
 
 - **It deletes servers without asking**, because nobody is there to answer. It only ever deletes servers that carry ShipNode's labels for this project and fleet.
 - **It follows load. It does not replace a dead server.** A server that stops answering is left out of the measurement and stays in the fleet.
-- **A new server whose setup or deploy fails stays in the fleet without the app.** The run fails, so watch for failed runs; finish it with `shipnode setup --on <server>` and `shipnode deploy`.
+- **A new server whose setup or deploy fails is retried.** It stays marked as pending at Hetzner, the run fails, and the next run finishes it before measuring. It is not deleted, so watch for runs that keep failing.
 - **It reacts in minutes.** The schedule, plus the time to create a server and deploy to it.
 - **`shipnode scale` leaves the count alone** while it is between `min` and `max`.
 

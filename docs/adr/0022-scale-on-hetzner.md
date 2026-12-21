@@ -77,3 +77,15 @@ The built CLI was run against a stand-in for the Hetzner API on the developer's 
 - With a balancer that could not be reached during a scale down, the command stopped and deleted nothing.
 
 Not verified: a run against the real Hetzner API, and the setup and deploy steps on a newly created server. Those need the owner's token and create billable servers.
+
+## A server is pending until it serves
+
+Found after the first version: a server whose setup or deploy failed stayed recorded, and the next run saw the count match and did nothing.
+
+- A server is created with the label `shipnode.pending=true`. The label is removed only after the server is set up, the apps placed on it are deployed, and the balancer is rewritten.
+- Every run of `scale` (and `autoscale`) first finishes the pending servers it finds: set up, deploy, rebalance, remove the label. A failure leaves the label, and the next run tries again.
+- The mark lives at Hetzner, not in the state file, because a scheduled run rebuilds the state file from Hetzner each time.
+- A server created with `--no-deploy` stays pending until a run without that flag finishes it.
+- A pending server is never deleted because it is pending. A server that can never be finished is removed by lowering the count, or by hand.
+
+Verified against the stand-in API: servers are created with the pending label; `scale --dry-run` lists them under "finish"; `autoscale --dry-run` refuses to measure a fleet with no ready server; once the label is gone both commands have nothing to do; nothing was deleted. Removing the label after a real setup and deploy is covered by unit tests only.

@@ -10,6 +10,12 @@ import { HetznerHttp, Sleep } from './services.js';
 
 export const FLEET_LABEL = 'shipnode.fleet';
 
+/**
+ * Set from creation until the server is set up, deployed and in the balancer.
+ * `shipnode scale` and `shipnode autoscale` finish pending servers first.
+ */
+export const PENDING_LABEL = 'shipnode.pending';
+
 export interface HetznerServer {
   id: number;
   name: string;
@@ -34,6 +40,11 @@ export function isValidLabelValue(value: string): boolean {
 
 export function fleetLabels(project: string, fleet: string): Record<string, string> {
   return { [PROJECT_LABEL]: project, [FLEET_LABEL]: fleet };
+}
+
+/** True when the server was created but not yet made ready. */
+export function isPending(server: HetznerServer): boolean {
+  return server.labels[PENDING_LABEL] === 'true';
 }
 
 function sanitizeName(text: string): string {
@@ -239,6 +250,21 @@ export function getServer(id: number): Effect.Effect<HetznerServer, ApiFailure, 
     const http = yield* HetznerHttp;
     const { json } = yield* http.request({ method: 'GET', path: `/servers/${id}` });
     return yield* serverFrom('GET /servers/{id}', json);
+  });
+}
+
+/**
+ * Replace the whole label set of a server. Hetzner replaces, it does not merge:
+ * pass every label the server should keep.
+ */
+export function updateLabels(
+  id: number,
+  labels: Record<string, string>,
+): Effect.Effect<HetznerServer, ApiFailure, HetznerHttp> {
+  return Effect.gen(function* () {
+    const http = yield* HetznerHttp;
+    const { json } = yield* http.request({ method: 'PUT', path: `/servers/${id}`, body: { labels } });
+    return yield* serverFrom('PUT /servers/{id}', json);
   });
 }
 

@@ -4,7 +4,7 @@ import { readProjectName } from '../../config/project-name.js';
 import { readProviderState, stateFromServers, type ProviderServer } from '../../config/provider-state.js';
 import { autoscalePass, type AutoscaleDecision } from '../../domain/autoscale/pass.js';
 import { liveAutoscaleOps, runAutoscale } from '../../domain/autoscale/run.js';
-import { FLEET_LABEL, type HetznerServer } from '../../domain/hetzner/client.js';
+import { FLEET_LABEL, isPending, type HetznerServer } from '../../domain/hetzner/client.js';
 import { runHetzner } from '../../domain/hetzner/run.js';
 import { endpointFromEnv, tokenFromEnv } from '../../domain/hetzner/services.js';
 import { applyScale, type ScaleReport } from '../../domain/scale/apply.js';
@@ -26,6 +26,8 @@ interface FleetResult {
   readonly decision: AutoscaleDecision | undefined;
   readonly create: string[];
   readonly remove: string[];
+  /** Pending servers a real run would finish first. */
+  readonly finish: string[];
   /** Why nothing was measured or decided, when that is so. */
   readonly skipped: string | undefined;
 }
@@ -61,7 +63,8 @@ function round(value: number): string {
 function describe(fleet: ProviderFleet, decision: AutoscaleDecision): string {
   const target = limits(fleet).targets.join('/');
   const load = decision.measured === undefined ? 'load not measured' : `load ${round(decision.measured)}%`;
-  return `fleet ${decision.fleet}: ${decision.current} server(s), ${load} (target ${target}%), wants ${decision.wanted}: ${decision.reason}`;
+  const notReady = decision.pending.length === 0 ? '' : ` (${decision.pending.length} not ready yet)`;
+  return `fleet ${decision.fleet}: ${decision.current} server(s), ${load} (target ${target}%), wants ${decision.wanted}: ${decision.reason}${notReady}`;
 }
 
 /** Only servers carrying this project's and this fleet's labels are ever counted, measured or deleted. */
@@ -72,6 +75,9 @@ function ownedBy(project: string, fleet: ProviderFleet): (server: HetznerServer)
 function printReport(report: ScaleReport): void {
   for (const name of report.created) {
     ui.success(`Created ${name}`);
+  }
+  for (const name of report.finished) {
+    ui.success(`Ready ${name}`);
   }
   for (const name of report.removed) {
     ui.success(`Deleted ${name}`);
@@ -90,14 +96,17 @@ function printReport(report: ScaleReport): void {
   }
 }
 
-function printPreview(plan: ScalePlan): void {
+function printPreview(plan: ScalePlan, finish: readonly string[]): void {
+  if (finish.length > 0) {
+    console.log(`  would finish: ${finish.join(', ')}`);
+  }
   if (plan.create.length > 0) {
     console.log(`  would create: ${plan.create.join(', ')}`);
   }
   if (plan.remove.length > 0) {
     console.log(`  would delete: ${plan.remove.map((server) => server.name).join(', ')}`);
   }
-  if (plan.create.length === 0 && plan.remove.length === 0) {
+  if (plan.create.length === 0 && plan.remove.length === 0 && finish.length === 0) {
     console.log('  nothing to do');
   }
 }
@@ -143,8 +152,8 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
   const results: FleetResult[] = [];
 
   for (const fleet of selected) {
-    const live = (await runScale(scaleOps.listLive(fleet), scaleOps)).filter(ownedBy(project, fleet));
-    const servers = [...fleet.fixedServers, ...live.map((server) => server.name)];
+    let live = (await runScale(scaleOps.listLive(fleet), scaleOps)).filter(ownedBy(project, fleet));
+    let servers = [...fleet.fixedServers, ...live.map((server) => server.name)];
 
     // The config on disk must match Hetzner before anything is measured. A preview writes nothing.
     let recorded: ProviderServer[];
@@ -152,6 +161,20 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
       const networkId = await runScale(scaleOps.networkId(fleet), scaleOps);
       recorded = stateFromServers(live, networkId);
       await runScale(scaleOps.saveState(fleet.name, recorded), scaleOps);
+
+      // A server created earlier and never made ready is finished before anything is measured.
+      // The plan keeps the count as it is: this step never creates or deletes a server.
+      if (options.deploy !== false && live.some(isPending)) {
+        const finishPlan = planScale({ project, fleet, recorded, live, wantedTotal: servers.length });
+        const finished = await runScale(
+          applyScale({ plan: finishPlan, fleet, networkId, options: { yes: true, keepServers: false, deploy: true } }),
+          scaleOps,
+        );
+        printReport(finished);
+        live = (await runScale(scaleOps.listLive(fleet), scaleOps)).filter(ownedBy(project, fleet));
+        servers = [...fleet.fixedServers, ...live.map((server) => server.name)];
+        recorded = stateFromServers(live, networkId);
+      }
     } else {
       recorded = stored.fleets[fleet.name] ?? [];
       const placed = await runScale(scaleOps.placements(), scaleOps);
@@ -160,12 +183,18 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
       if (needsMeasuring && !compiles) {
         const skipped = 'the config does not compile with .shipnode/servers.json as it is; run: shipnode scale --sync';
         say(`fleet ${fleet.name}: ${skipped}`);
-        results.push({ fleet: fleet.name, decision: undefined, create: [], remove: [], skipped });
+        results.push({ fleet: fleet.name, decision: undefined, create: [], remove: [], finish: [], skipped });
         continue;
       }
     }
 
-    const decision = await runAutoscale(autoscalePass({ fleet, servers, live }), autoOps);
+    const pending = live.filter(isPending).map((server) => server.name);
+    if (preview && pending.length > 0 && pending.length === servers.length && options.deploy !== false) {
+      // Nothing can be measured yet; say what a real run would do instead of only failing.
+      say(`fleet ${fleet.name}: ${servers.length} server(s), none ready yet`);
+      say(`  would finish: ${pending.join(', ')}`);
+    }
+    const decision = await runAutoscale(autoscalePass({ fleet, servers, live, pending }), autoOps);
     say(describe(fleet, decision));
     for (const name of decision.silent) {
       say(`no answer from ${name}`);
@@ -175,17 +204,20 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
     if (plan.remove.length > 0 && plan.keep.length + fleet.fixedServers.length < limits(fleet).min) {
       throw new Error(`refusing to take fleet ${fleet.name} below its minimum of ${limits(fleet).min} servers; nothing was changed`);
     }
+    // A preview finishes nothing; it says what a real run would finish first.
+    const finish = preview && options.deploy !== false ? pending : [];
     results.push({
       fleet: fleet.name,
       decision,
       create: plan.create,
       remove: plan.remove.map((server) => server.name),
+      finish,
       skipped: undefined,
     });
 
     if (preview) {
       if (!quiet) {
-        printPreview(plan);
+        printPreview(plan, finish);
       }
       continue;
     }
@@ -212,6 +244,8 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
       silent: result.decision?.silent,
       create: result.create,
       remove: result.remove,
+      finish: result.finish,
+      pending: result.decision?.pending,
       skipped: result.skipped,
     }));
     process.stdout.write(`${JSON.stringify({ fleets: fleetsJson }, null, 2)}\n`);

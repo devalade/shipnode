@@ -61,6 +61,10 @@ An app on a Hetzner fleet must say `.replicas(n)`. The fleet gets as many server
 - **`shipnode deploy` never creates or deletes a server.** If a fleet is short, deploy stops and tells you to run `scale`.
 - **Deleting asks first.** Without a terminal, nothing is deleted unless you pass `--yes`.
 
+## When a step fails
+
+A new server carries the label `shipnode.pending` at Hetzner until it is set up, deployed and in the balancer. If a step fails, run `shipnode scale` again: it finishes pending servers first. A server created with `--no-deploy` stays pending until a run without that flag. A pending server is never deleted for being pending.
+
 ## The state file
 
 `.shipnode/servers.json` lists the servers of each Hetzner fleet. The other commands read it, so `validate`, `plan` and `deploy` work without the token. Commit it. In CI, or after someone else scaled, run `shipnode scale --sync` to rebuild it from Hetzner.

@@ -6,11 +6,14 @@ import {
   findNetworkId,
   fleetLabels,
   getServer,
+  isPending,
   isValidLabelValue,
   listServers,
   parseServer,
+  PENDING_LABEL,
   serverIndex,
   serverName,
+  updateLabels,
   waitForServer,
 } from '../../src/domain/hetzner/client.js';
 import { runHetzner } from '../../src/domain/hetzner/run.js';
@@ -172,6 +175,34 @@ describe('hetzner client', () => {
     expect(requests[1]?.url).toContain('&page=2&per_page=50');
   });
 
+  it('replaces the labels with PUT /servers/{id} and parses the server', async () => {
+    const labels = { 'shipnode.project': 'shop', 'shipnode.fleet': 'web' };
+    const { fetch, requests } = fakeFetch([{ body: { server: server({ id: 9, labels }) } }]);
+    const updated = await runHetzner(updateLabels(9, labels), { token: TOKEN, fetch });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.method).toBe('PUT');
+    expect(requests[0]?.url).toBe('https://api.hetzner.cloud/v1/servers/9');
+    expect(requests[0]?.body).toEqual({ labels });
+    expect(requests[0]?.authorization).toBe(`Bearer ${TOKEN}`);
+    expect(updated.id).toBe(9);
+    expect(updated.labels).toEqual(labels);
+  });
+
+  it('does not leak the token when updating labels fails', async () => {
+    const { fetch } = fakeFetch([
+      { status: 403, body: { error: { code: 'forbidden', message: `no ${TOKEN}` } } },
+    ]);
+    const failure = await runHetzner(updateLabels(1, {}), { token: TOKEN, fetch }).catch((error: unknown) => error);
+    const message = failure instanceof Error ? failure.message : '';
+    expect(message).toContain('403 forbidden');
+    expect(message).not.toContain(TOKEN);
+  });
+
+  it('rejects an answer to updateLabels without a server', async () => {
+    const { fetch } = fakeFetch([{ body: {} }]);
+    await expect(runHetzner(updateLabels(1, {}), { token: TOKEN, fetch })).rejects.toThrow('no valid "server"');
+  });
+
   it('treats a 404 on delete as success', async () => {
     const { fetch } = fakeFetch([
       { status: 404, body: { error: { code: 'not_found', message: 'server not found' } } },
@@ -297,6 +328,15 @@ describe('names and labels', () => {
     expect(serverIndex('shop-db-1', 'shop', 'web')).toBeUndefined();
     expect(serverIndex('shop-web-x', 'shop', 'web')).toBeUndefined();
     expect(serverIndex('shop-web-', 'shop', 'web')).toBeUndefined();
+  });
+
+  it('knows a pending server only by shipnode.pending=true', () => {
+    const base = { id: 1, name: 'a', status: 'running', ipv4: undefined, privateIps: [], created: undefined };
+    expect(PENDING_LABEL).toBe('shipnode.pending');
+    expect(isPending({ ...base, labels: { [PENDING_LABEL]: 'true' } })).toBe(true);
+    expect(isPending({ ...base, labels: { [PENDING_LABEL]: 'false' } })).toBe(false);
+    expect(isPending({ ...base, labels: { [PENDING_LABEL]: '' } })).toBe(false);
+    expect(isPending({ ...base, labels: {} })).toBe(false);
   });
 
   it('builds the ownership labels', () => {

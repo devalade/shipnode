@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderFleet } from '../../src/compose/provider-fleets.js';
 import type { AutoscaleDecision } from '../../src/domain/autoscale/pass.js';
 import type { AutoscaleOps } from '../../src/domain/autoscale/services.js';
-import type { HetznerServer } from '../../src/domain/hetzner/client.js';
+import { PENDING_LABEL, type HetznerServer } from '../../src/domain/hetzner/client.js';
 import type { ScaleOps } from '../../src/domain/scale/services.js';
 
 const TOKEN = 'token-for-tests-9f3a';
@@ -79,23 +79,40 @@ function live(index: number, labels: Record<string, string> = OURS): HetznerServ
   };
 }
 
+function pending(index: number): HetznerServer {
+  const base = live(index);
+  return { ...base, labels: { ...base.labels, [PENDING_LABEL]: 'true' } };
+}
+
 interface Fake {
   scale: ScaleOps['Service'];
   auto: AutoscaleOps['Service'];
   calls: string[];
 }
 
-/** `load` is what every server answers with; a map answers per server name; undefined answers nobody. */
-function fake(servers: HetznerServer[], load: number | Record<string, number | undefined> | undefined): Fake {
+/**
+ * `load` is what every server answers with; a map answers per server name; undefined answers nobody.
+ * `after` is what listing returns from the second call on (a fleet whose pending servers were finished).
+ */
+function fake(
+  servers: HetznerServer[],
+  load: number | Record<string, number | undefined> | undefined,
+  after?: HetznerServer[],
+): Fake {
   const calls: string[] = [];
+  let listed = 0;
   const record = <A>(label: string, value: A): Effect.Effect<A> => {
     calls.push(label);
     return Effect.succeed(value);
   };
   const scale: ScaleOps['Service'] = {
-    listLive: () => record('listLive', servers),
+    listLive: () => {
+      listed += 1;
+      return record('listLive', listed > 1 && after !== undefined ? after : servers);
+    },
     networkId: () => record('networkId', undefined),
     create: (name) => record(`create:${name}`, live(Number(name.split('-').pop()))),
+    markReady: (server) => record(`markReady:${server.name}`, undefined),
     destroy: (server) => record(`destroy:${server.name}`, undefined),
     saveState: (name, saved) => record(`saveState:${name}:${saved.map((entry) => entry.name).join(',')}`, undefined),
     placements: () => record('placements', { api: [], web: [] }),
@@ -123,7 +140,7 @@ function use(f: Fake): void {
   mocks.liveAutoscaleOps.mockReturnValue(f.auto);
 }
 
-const CHANGING = /^(create|destroy|saveState|setup|deploy|rebalance|waitForSsh)/;
+const CHANGING = /^(create|destroy|markReady|saveState|setup|deploy|rebalance|waitForSsh)/;
 const changes = (calls: string[]): string[] => calls.filter((call) => CHANGING.test(call));
 const creates = (calls: string[]): string[] => calls.filter((call) => call.startsWith('create:'));
 const destroys = (calls: string[]): string[] => calls.filter((call) => call.startsWith('destroy:'));
@@ -316,7 +333,7 @@ describe('cmdAutoscale: safety', () => {
 
   it('does not delete below min even when the decision says so', async () => {
     const wrong: AutoscaleDecision = {
-      fleet: 'web', current: 3, wanted: 1, measured: 5, answered: [], silent: [], reason: 'test',
+      fleet: 'web', current: 3, wanted: 1, measured: 5, answered: [], silent: [], pending: [], reason: 'test',
     };
     mocks.pass.override = () => Effect.succeed(wrong);
     const f = fake([live(1), live(2), live(3)], 5);
@@ -437,5 +454,95 @@ describe('cmdAutoscale: a pass', () => {
     expect(output).toContain('fleet web: 2 server(s)');
     expect(changes(f.calls)).toEqual([]);
     expect(process.exitCode).toBeUndefined();
+  });
+});
+
+describe('cmdAutoscale: pending servers', () => {
+  const finishCalls = (calls: string[]): string[] =>
+    calls.filter((call) => /^(waitForSsh|setup|markReady)/.test(call));
+
+  it('counts a pending server but does not measure it or call it silent', async () => {
+    const f = fake([live(1), live(2), pending(3)], 70);
+    use(f);
+    await cmdAutoscale(process.cwd(), undefined, { dryRun: true });
+    expect(measures(f.calls).sort()).toEqual(['measure:shop-web-1', 'measure:shop-web-2']);
+    expect(output).toContain('fleet web: 3 server(s)');
+    expect(output).toContain('(1 not ready yet)');
+    expect(output).not.toContain('no answer from');
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it('a fleet where every server is pending fails and changes nothing', async () => {
+    const dry = fake([pending(1), pending(2)], 70);
+    use(dry);
+    await cmdAutoscale(process.cwd(), undefined, { dryRun: true });
+    expect(mocks.ui.error).toHaveBeenCalledWith('autoscale web: no ready replica to measure, nothing changed');
+    expect(process.exitCode).toBe(1);
+    expect(measures(dry.calls)).toEqual([]);
+    expect(changes(dry.calls)).toEqual([]);
+
+    process.exitCode = undefined;
+    mocks.ui.error.mockClear();
+    const noDeploy = fake([pending(1), pending(2)], 70);
+    use(noDeploy);
+    await cmdAutoscale(process.cwd(), undefined, { deploy: false });
+    expect(mocks.ui.error).toHaveBeenCalledWith('autoscale web: no ready replica to measure, nothing changed');
+    expect(creates(noDeploy.calls)).toEqual([]);
+    expect(destroys(noDeploy.calls)).toEqual([]);
+    expect(finishCalls(noDeploy.calls)).toEqual([]);
+  });
+
+  it('a real run finishes pending servers before it measures, then measures the fresh list', async () => {
+    const f = fake([live(1), pending(2)], 70, [live(1), live(2)]);
+    use(f);
+    await cmdAutoscale(process.cwd(), undefined, {});
+    const order = f.calls.filter((call) => /^(saveState|waitForSsh|setup|markReady|measure|listLive)/.test(call));
+    expect(order.indexOf('waitForSsh:shop-web-2')).toBeGreaterThan(order.indexOf('saveState:web:shop-web-1,shop-web-2'));
+    expect(order.indexOf('markReady:shop-web-2')).toBeGreaterThan(order.indexOf('setup:shop-web-2'));
+    const firstMeasure = order.findIndex((call) => call.startsWith('measure:'));
+    expect(firstMeasure).toBeGreaterThan(order.indexOf('markReady:shop-web-2'));
+    expect(order.filter((call) => call === 'listLive')).toHaveLength(2);
+    expect(measures(f.calls).sort()).toEqual(['measure:shop-web-1', 'measure:shop-web-2']);
+    expect(creates(f.calls)).toEqual([]);
+    expect(destroys(f.calls)).toEqual([]);
+    expect(mocks.ui.success).toHaveBeenCalledWith('Ready shop-web-2');
+    expect(output).not.toContain('not ready yet');
+  });
+
+  it('finishing never creates or deletes a server, even when the fleet is above max or below min', async () => {
+    const f = fake([live(1), pending(2), live(3), live(4), live(5), live(6), live(7)], 70, [live(1), live(2), live(3), live(4), live(5), live(6), live(7)]);
+    use(f);
+    await cmdAutoscale(process.cwd(), undefined, { deploy: true });
+    const beforeMeasure = f.calls.slice(0, f.calls.findIndex((call) => call.startsWith('measure:')));
+    expect(creates(beforeMeasure)).toEqual([]);
+    expect(destroys(beforeMeasure)).toEqual([]);
+    expect(beforeMeasure).toContain('markReady:shop-web-2');
+  });
+
+  it('--dry-run finishes nothing and calls no create, destroy, saveState or markReady', async () => {
+    const f = fake([live(1), pending(2)], 70);
+    use(f);
+    await cmdAutoscale(process.cwd(), undefined, { dryRun: true });
+    expect(output).toContain('would finish: shop-web-2');
+    expect(output).not.toContain('nothing to do');
+    expect(changes(f.calls)).toEqual([]);
+    expect(measures(f.calls)).toEqual(['measure:shop-web-1']);
+  });
+
+  it('--json lists what it would finish and calls nothing that changes anything', async () => {
+    const f = fake([live(1), pending(2)], 70);
+    use(f);
+    await cmdAutoscale(process.cwd(), undefined, { json: true });
+    const parsed: unknown = JSON.parse(output);
+    expect(parsed).toMatchObject({ fleets: [{ fleet: 'web', servers: 2, finish: ['shop-web-2'], pending: ['shop-web-2'], silent: [] }] });
+    expect(changes(f.calls)).toEqual([]);
+  });
+
+  it('--no-deploy finishes nothing and marks nothing ready, and the line mentions the pending server', async () => {
+    const f = fake([live(1), pending(2)], 70);
+    use(f);
+    await cmdAutoscale(process.cwd(), undefined, { deploy: false });
+    expect(finishCalls(f.calls)).toEqual([]);
+    expect(output).toContain('(1 not ready yet)');
   });
 });

@@ -16,6 +16,8 @@ export interface AutoscaleDecision {
   measured: number | undefined;
   answered: string[];
   silent: string[];
+  /** Servers created earlier and not ready yet: counted, never measured, never silent. */
+  pending: string[];
   reason: string;
 }
 
@@ -25,6 +27,8 @@ export interface AutoscalePassInput {
   servers: string[];
   /** The fleet's live Hetzner servers. */
   live: HetznerServer[];
+  /** Names of the servers still pending (not set up, deployed and in the balancer yet). */
+  pending: string[];
 }
 
 function newest(live: readonly HetznerServer[]): string | undefined {
@@ -51,7 +55,7 @@ function newest(live: readonly HetznerServer[]): string | undefined {
 export function autoscalePass(
   input: AutoscalePassInput,
 ): Effect.Effect<AutoscaleDecision, AutoscaleFailed, AutoscaleOps> {
-  const { fleet, servers, live } = input;
+  const { fleet, servers, live, pending } = input;
   return Effect.gen(function* () {
     const ops = yield* AutoscaleOps;
     const apps = fleet.apps.flatMap((app) => (app.autoscale === undefined ? [] : [{ name: app.name, ...app.autoscale }]));
@@ -71,12 +75,22 @@ export function autoscalePass(
         measured: undefined,
         answered: [],
         silent: [],
+        pending,
         reason: 'below min',
       };
     }
 
+    // A pending server has no app to measure yet; it still counts towards `current`.
+    const measurable = servers.filter((server) => !pending.includes(server));
+    if (measurable.length === 0) {
+      return yield* Effect.fail(new AutoscaleFailed({
+        fleet: fleet.name,
+        message: 'no ready replica to measure, nothing changed',
+      }));
+    }
+
     const samples = yield* Effect.forEach(
-      servers,
+      measurable,
       (server) => ops.measure(server).pipe(Effect.map((percent) => ({ server, percent }))),
       { concurrency: 5 },
     );
@@ -123,6 +137,7 @@ export function autoscalePass(
       measured: average.percent,
       answered: average.answered,
       silent: average.silent,
+      pending,
       reason: best.reason,
     };
   });

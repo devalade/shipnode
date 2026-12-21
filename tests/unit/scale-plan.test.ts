@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ProviderFleet } from '../../src/compose/provider-fleets.js';
 import type { ProviderServer } from '../../src/config/provider-state.js';
-import type { HetznerServer } from '../../src/domain/hetzner/client.js';
+import { PENDING_LABEL, type HetznerServer } from '../../src/domain/hetzner/client.js';
 import { planScale } from '../../src/domain/scale/plan.js';
 
 function fleet(overrides: Partial<ProviderFleet> = {}): ProviderFleet {
@@ -229,3 +229,42 @@ describe('planScale: autoscaled fleets', () => {
   });
 });
 
+
+describe('planScale: pending servers', () => {
+  const pending = (name: string, id: number): HetznerServer => ({ ...live(name, id), labels: { [PENDING_LABEL]: 'true' } });
+
+  it('lists kept pending servers in finish, sorted by name, and no others', () => {
+    const plan = planScale({
+      project: 'shop',
+      fleet: fleet({ apps: [{ name: 'api', replicas: 4, autoscale: undefined }] }),
+      recorded: [],
+      live: [pending('shop-web-4', 4), live('shop-web-1', 1), pending('shop-web-2', 2), live('shop-web-3', 3)],
+    });
+    expect(names(plan.finish)).toEqual(['shop-web-2', 'shop-web-4']);
+    expect(names(plan.keep)).toEqual(['shop-web-4', 'shop-web-1', 'shop-web-2', 'shop-web-3']);
+    expect(plan.create).toEqual([]);
+    expect(plan.remove).toEqual([]);
+  });
+
+  it('has an empty finish when nothing is pending', () => {
+    const plan = planScale({ project: 'shop', fleet: fleet(), recorded: [], live: [live('shop-web-1', 1), live('shop-web-2', 2)] });
+    expect(plan.finish).toEqual([]);
+  });
+
+  it('puts a pending server chosen for removal in remove, never in finish', () => {
+    const plan = planScale({
+      project: 'shop',
+      fleet: fleet(),
+      recorded: [],
+      live: [live('shop-web-1', 1), live('shop-web-2', 2), pending('shop-web-3', 3)],
+    });
+    expect(names(plan.remove)).toEqual(['shop-web-3']);
+    expect(plan.finish).toEqual([]);
+  });
+
+  it('does not treat a label with another value as pending', () => {
+    const odd: HetznerServer = { ...live('shop-web-1', 1), labels: { [PENDING_LABEL]: 'false' } };
+    const plan = planScale({ project: 'shop', fleet: fleet({ apps: [{ name: 'api', replicas: 1, autoscale: undefined }] }), recorded: [], live: [odd] });
+    expect(plan.finish).toEqual([]);
+  });
+});

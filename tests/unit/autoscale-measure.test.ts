@@ -99,7 +99,7 @@ describe('autoscalePass', () => {
   it('measures every server and averages the ones that answer', async () => {
     const { ops, measured } = fakeOps({ 'shop-web-1': 100, 'shop-web-2': 100, 'shop-web-3': undefined });
     const servers = ['shop-web-1', 'shop-web-2', 'shop-web-3'];
-    const decision = await runAutoscale(autoscalePass({ fleet: fleet(), servers, live: servers.map((_, i) => live(i + 1)) }), ops);
+    const decision = await runAutoscale(autoscalePass({ pending: [], fleet: fleet(), servers, live: servers.map((_, i) => live(i + 1)) }), ops);
     expect(measured.sort()).toEqual(servers);
     expect(decision).toMatchObject({
       current: 3,
@@ -114,10 +114,10 @@ describe('autoscalePass', () => {
     const answers = { 'shop-web-1': 5, 'shop-web-2': 5, 'shop-web-3': undefined };
     const servers = ['shop-web-1', 'shop-web-2', 'shop-web-3'];
     const lives = servers.map((_, i) => live(i + 1));
-    const partial = await runAutoscale(autoscalePass({ fleet: fleet(), servers, live: lives }), fakeOps(answers).ops);
+    const partial = await runAutoscale(autoscalePass({ pending: [], fleet: fleet(), servers, live: lives }), fakeOps(answers).ops);
     expect(partial).toMatchObject({ current: 3, wanted: 3, reason: 'not scaling down: 1 server(s) did not answer' });
     const full = await runAutoscale(
-      autoscalePass({ fleet: fleet(), servers, live: lives }),
+      autoscalePass({ pending: [], fleet: fleet(), servers, live: lives }),
       fakeOps({ ...answers, 'shop-web-3': 5 }).ops,
     );
     expect(full).toMatchObject({ current: 3, wanted: 2 });
@@ -127,7 +127,7 @@ describe('autoscalePass', () => {
     const { ops } = fakeOps({});
     const servers = ['shop-web-1', 'shop-web-2'];
     await expect(
-      runAutoscale(autoscalePass({ fleet: fleet(), servers, live: [live(1), live(2)] }), ops),
+      runAutoscale(autoscalePass({ pending: [], fleet: fleet(), servers, live: [live(1), live(2)] }), ops),
     ).rejects.toThrow('autoscale web: no replica answered, nothing changed');
   });
 
@@ -135,7 +135,7 @@ describe('autoscalePass', () => {
     const { ops } = fakeOps({});
     const exit = await Effect.runPromise(
       Effect.flip(
-        autoscalePass({ fleet: fleet(), servers: ['a', 'b'], live: [] }).pipe(Effect.provideService(AutoscaleOps, ops)),
+        autoscalePass({ pending: [], fleet: fleet(), servers: ['a', 'b'], live: [] }).pipe(Effect.provideService(AutoscaleOps, ops)),
       ),
     );
     expect(exit).toBeInstanceOf(AutoscaleFailed);
@@ -143,7 +143,7 @@ describe('autoscalePass', () => {
 
   it('grows to min without measuring when the fleet is below it', async () => {
     const { ops, measured } = fakeOps({ 'shop-web-1': 5 });
-    const decision = await runAutoscale(autoscalePass({ fleet: fleet(), servers: ['shop-web-1'], live: [live(1)] }), ops);
+    const decision = await runAutoscale(autoscalePass({ pending: [], fleet: fleet(), servers: ['shop-web-1'], live: [live(1)] }), ops);
     expect(decision).toMatchObject({ current: 1, wanted: 2, measured: undefined, reason: 'below min' });
     expect(measured).toEqual([]);
   });
@@ -154,13 +154,13 @@ describe('autoscalePass', () => {
     const old = '2026-06-01T10:00:00Z';
     const fresh = '2026-06-01T11:57:00Z';
     const cooling = await runAutoscale(
-      autoscalePass({ fleet: fleet(), servers, live: [live(1, old), live(2, old), live(3, fresh)] }),
+      autoscalePass({ pending: [], fleet: fleet(), servers, live: [live(1, old), live(2, old), live(3, fresh)] }),
       fakeOps(answers).ops,
     );
     expect(cooling.wanted).toBe(3);
     expect(cooling.reason).toContain('cooling down');
     const settled = await runAutoscale(
-      autoscalePass({ fleet: fleet(), servers, live: [live(1, old), live(2, old), live(3, old)] }),
+      autoscalePass({ pending: [], fleet: fleet(), servers, live: [live(1, old), live(2, old), live(3, old)] }),
       fakeOps(answers).ops,
     );
     expect(settled.wanted).toBe(2);
@@ -176,17 +176,65 @@ describe('autoscalePass', () => {
     });
     const servers = ['shop-web-1', 'shop-web-2'];
     const decision = await runAutoscale(
-      autoscalePass({ fleet: two, servers, live: [live(1), live(2)] }),
+      autoscalePass({ pending: [], fleet: two, servers, live: [live(1), live(2)] }),
       fakeOps({ 'shop-web-1': 80, 'shop-web-2': 80 }).ops,
     );
     // api: 80/90 is within tolerance of 90? no: 0.89 is -11%, so 2 * 0.89 -> 2 stays; web: 80/40 -> 4.
     expect(decision.wanted).toBe(4);
   });
 
+  it('counts a pending server but never measures it and never lists it as silent', async () => {
+    const { ops, measured } = fakeOps({ 'shop-web-1': 100, 'shop-web-2': 100 });
+    const servers = ['shop-web-1', 'shop-web-2', 'shop-web-3'];
+    const decision = await runAutoscale(
+      autoscalePass({ pending: ['shop-web-3'], fleet: fleet(), servers, live: servers.map((_, i) => live(i + 1)) }),
+      ops,
+    );
+    expect(measured.sort()).toEqual(['shop-web-1', 'shop-web-2']);
+    expect(decision).toMatchObject({
+      current: 3,
+      wanted: 5,
+      measured: 100,
+      answered: ['shop-web-1', 'shop-web-2'],
+      silent: [],
+      pending: ['shop-web-3'],
+    });
+  });
+
+  it('can scale down with a pending server, because pending is not silent', async () => {
+    const { ops } = fakeOps({ 'shop-web-1': 5, 'shop-web-2': 5, 'shop-web-3': 5 });
+    const servers = ['shop-web-1', 'shop-web-2', 'shop-web-3', 'shop-web-4'];
+    const decision = await runAutoscale(
+      autoscalePass({ pending: ['shop-web-4'], fleet: fleet(), servers, live: servers.map((_, i) => live(i + 1, '2026-06-01T10:00:00Z')) }),
+      ops,
+    );
+    expect(decision).toMatchObject({ current: 4, silent: [], pending: ['shop-web-4'] });
+    expect(decision.reason).not.toContain('did not answer');
+  });
+
+  it('fails and measures nothing when every server is pending', async () => {
+    const { ops, measured } = fakeOps({ 'shop-web-1': 5, 'shop-web-2': 5 });
+    const servers = ['shop-web-1', 'shop-web-2'];
+    await expect(
+      runAutoscale(autoscalePass({ pending: servers, fleet: fleet(), servers, live: [live(1), live(2)] }), ops),
+    ).rejects.toThrow('autoscale web: no ready replica to measure, nothing changed');
+    expect(measured).toEqual([]);
+  });
+
+  it('still grows a fleet below min to min when its only server is pending', async () => {
+    const { ops, measured } = fakeOps({});
+    const decision = await runAutoscale(
+      autoscalePass({ pending: ['shop-web-1'], fleet: fleet(), servers: ['shop-web-1'], live: [live(1)] }),
+      ops,
+    );
+    expect(decision).toMatchObject({ current: 1, wanted: 2, reason: 'below min', pending: ['shop-web-1'] });
+    expect(measured).toEqual([]);
+  });
+
   it('refuses a fleet with no autoscaled app', async () => {
     const plain = fleet({ apps: [{ name: 'api', replicas: 2, autoscale: undefined }] });
     await expect(
-      runAutoscale(autoscalePass({ fleet: plain, servers: ['a', 'b'], live: [] }), fakeOps({}).ops),
+      runAutoscale(autoscalePass({ pending: [], fleet: plain, servers: ['a', 'b'], live: [] }), fakeOps({}).ops),
     ).rejects.toThrow('autoscale web:');
   });
 });

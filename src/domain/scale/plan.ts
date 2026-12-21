@@ -1,12 +1,14 @@
 import { wantedServers, type ProviderFleet } from '../../compose/provider-fleets.js';
 import type { ProviderServer } from '../../config/provider-state.js';
-import { serverIndex, serverName, type HetznerServer } from '../hetzner/client.js';
+import { isPending, serverIndex, serverName, type HetznerServer } from '../hetzner/client.js';
 
 export interface ScalePlan {
   fleet: string;
   /** How many servers Hetzner has to provide: what the apps ask for, minus the fixed members. */
   wantedHetzner: number;
   keep: HetznerServer[];
+  /** Servers in `keep` created earlier and never made ready (setup, deploy or balancer unfinished), by name. */
+  finish: HetznerServer[];
   /** Names of the servers to create. */
   create: string[];
   /** The servers to delete, highest index first. */
@@ -87,10 +89,12 @@ export function planScale(input: ScaleInput): ScalePlan {
   }
 
   const removeIds = new Set(remove.map((server) => server.id));
+  const keep = live.filter((server) => !removeIds.has(server.id));
   return {
     fleet: fleet.name,
     wantedHetzner,
-    keep: live.filter((server) => !removeIds.has(server.id)),
+    keep,
+    finish: keep.filter(isPending).sort(byName),
     create,
     remove,
     adopt,

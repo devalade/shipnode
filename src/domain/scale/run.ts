@@ -17,6 +17,8 @@ import {
   findNetworkId,
   fleetLabels,
   listServers,
+  PENDING_LABEL,
+  updateLabels,
   waitForServer,
 } from '../hetzner/client.js';
 import { runHetzner, type HetznerDeps } from '../hetzner/run.js';
@@ -129,7 +131,8 @@ export function liveScaleOps(input: LiveScaleInput): ScaleOps['Service'] {
                 image: fleet.hetzner.image,
                 location: fleet.hetzner.location,
                 sshKeys: [...fleet.hetzner.sshKeys],
-                labels: fleetLabels(input.project, fleet.name),
+                // Pending until it is set up, deployed and in the balancer.
+                labels: { ...fleetLabels(input.project, fleet.name), [PENDING_LABEL]: 'true' },
                 ...(networkId === undefined ? {} : { networkId }),
               });
               return yield* waitForServer(server.id, networkId === undefined ? {} : { needPrivateIpOn: networkId });
@@ -139,6 +142,21 @@ export function liveScaleOps(input: LiveScaleInput): ScaleOps['Service'] {
         (message) =>
           `${message}. If Hetzner created the server, it carries the fleet labels and the next shipnode scale adopts it`,
       ),
+
+    markReady: (server) =>
+      attempt('ready', server.name, async () => {
+        // Same guard as destroy: only ever touch a server with this project's labels.
+        if (server.labels[PROJECT_LABEL] !== input.project || server.labels[FLEET_LABEL] === undefined) {
+          throw new Error(`refusing to change ${server.name}: it does not carry this project's labels`);
+        }
+        const labels: Record<string, string> = {};
+        for (const [key, value] of Object.entries(server.labels)) {
+          if (key !== PENDING_LABEL) {
+            labels[key] = value;
+          }
+        }
+        await runHetzner(updateLabels(server.id, labels), deps);
+      }),
 
     destroy: (server) =>
       attempt('destroy', server.name, async () => {

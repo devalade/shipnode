@@ -21,6 +21,8 @@ export interface ScaleReport {
   /** Servers that left the fleet but still exist at Hetzner. */
   left: string[];
   deployed: { app: string; server: string }[];
+  /** Servers made ready in this run (pending label removed), created ones included. */
+  finished: string[];
   /** Apps that no longer run on a server that still exists: `shipnode prune` cleans them. */
   orphaned: { app: string; server: string }[];
 }
@@ -39,7 +41,11 @@ export interface ApplyScaleInput {
  *   later failure never loses track of a billable server.
  * - DOWN: a removed server leaves the state file, then the balancer, and only
  *   then is destroyed. A failure before that step deletes nothing.
- * - Only servers in `plan.remove` are ever destroyed.
+ * - Only servers in `plan.remove` are ever destroyed. A pending server is never
+ *   destroyed because it is pending: it is finished, or left pending.
+ * - READY: a server is created pending. Only after setup, deploy and balancer
+ *   all worked is the pending label taken off. Any failure leaves it pending,
+ *   and the next run finishes it first.
  *
  * A failing step fails the whole Effect. Nothing is rolled back.
  */
@@ -47,11 +53,12 @@ export function applyScale(input: ApplyScaleInput): Effect.Effect<ScaleReport, S
   const { plan, fleet, networkId, options } = input;
   return Effect.gen(function* () {
     const ops = yield* ScaleOps;
-    const report: ScaleReport = { created: [], removed: [], left: [], deployed: [], orphaned: [] };
+    const report: ScaleReport = { created: [], removed: [], left: [], deployed: [], finished: [], orphaned: [] };
     const creating = plan.create.length > 0;
     const removing = plan.remove.length > 0;
+    const finishing = plan.finish.length > 0;
 
-    if (!creating && !removing && plan.adopt.length === 0 && plan.stale.length === 0) {
+    if (!creating && !removing && !finishing && plan.adopt.length === 0 && plan.stale.length === 0) {
       return report;
     }
 
@@ -65,19 +72,49 @@ export function applyScale(input: ApplyScaleInput): Effect.Effect<ScaleReport, S
         }));
       }
     }
+    const removeIds = new Set(plan.remove.map((server) => server.id));
+    for (const server of plan.finish) {
+      if (removeIds.has(server.id) || !keptIds.has(server.id)) {
+        return yield* Effect.fail(new ScaleFailed({
+          step: 'plan',
+          server: server.name,
+          message: 'the plan finishes a server it does not keep; nothing was changed',
+        }));
+      }
+    }
 
     const before = yield* ops.placements();
 
     // Nothing is created or removed: repair the state file from what is live.
-    if (!creating && !removing) {
+    // A pending server must be recorded before it is set up, too.
+    if ((!creating && !removing) || (finishing && options.deploy)) {
       yield* ops.saveState(fleet.name, stateFromServers(plan.keep, networkId));
+    }
+
+    // FINISH servers from earlier runs, one at a time, before anything new is created.
+    if (options.deploy) {
+      const recordedKept = stateFromServers(plan.keep, networkId);
+      for (const pending of plan.finish) {
+        const entry = recordedKept.find((candidate) => candidate.id === pending.id);
+        if (entry === undefined) {
+          return yield* Effect.fail(new ScaleFailed({
+            step: 'finish',
+            server: pending.name,
+            message: 'Hetzner gave the server no public address, so it cannot be set up',
+          }));
+        }
+        yield* ops.waitForSsh(entry, fleet);
+        yield* ops.setup(pending.name);
+      }
     }
 
     // UP, one server at a time.
     const live: HetznerServer[] = [...plan.keep];
+    const createdServers: HetznerServer[] = [];
     for (const name of plan.create) {
       const server = yield* ops.create(name, fleet, networkId);
       live.push(server);
+      createdServers.push(server);
       report.created.push(name);
       const recorded = stateFromServers(live, networkId);
       yield* ops.saveState(fleet.name, recorded);
@@ -133,6 +170,18 @@ export function applyScale(input: ApplyScaleInput): Effect.Effect<ScaleReport, S
         yield* ops.deploy(gain.app, gain.server);
         report.deployed.push(gain);
       }
+      // Servers finished in this run get every app the config places on them.
+      for (const pending of plan.finish) {
+        for (const app of fleet.apps) {
+          const placed = after[app.name] ?? [];
+          const already = gains.some((gain) => gain.app === app.name && gain.server === pending.name);
+          if (placed.includes(pending.name) && !already) {
+            const item = { app: app.name, server: pending.name };
+            yield* ops.deploy(item.app, item.server);
+            report.deployed.push(item);
+          }
+        }
+      }
     }
 
     // A server that left the fleet must leave the balancer before it is deleted,
@@ -140,9 +189,18 @@ export function applyScale(input: ApplyScaleInput): Effect.Effect<ScaleReport, S
     // balancer once they are set up and deployed.
     if (options.deploy || removing) {
       for (const app of fleet.apps) {
-        if (creating || removing || changedApps.has(app.name)) {
+        if (creating || removing || finishing || changedApps.has(app.name)) {
           yield* ops.rebalance(app.name);
         }
+      }
+    }
+
+    // READY only after setup, deploy and balancer all worked. With deploy off nothing
+    // was set up, so every new server stays pending for the next run.
+    if (options.deploy) {
+      for (const ready of [...plan.finish, ...createdServers]) {
+        yield* ops.markReady(ready);
+        report.finished.push(ready.name);
       }
     }
 

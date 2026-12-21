@@ -6,7 +6,7 @@ type ApiFailure = HetznerApiError | HetznerUnexpectedResponse;
 export const DEFAULT_ENDPOINT = 'https://api.hetzner.cloud/v1';
 
 export interface HetznerRequest {
-  readonly method: 'GET' | 'POST' | 'DELETE';
+  readonly method: 'GET' | 'POST' | 'PUT' | 'DELETE';
   /** Path under the endpoint, starting with `/`, query string included. */
   readonly path: string;
   readonly body?: unknown;

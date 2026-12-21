@@ -31,6 +31,14 @@ function names(servers: readonly { name: string }[]): string {
   return servers.map((server) => server.name).join(', ');
 }
 
+function hasWork(plan: ScalePlan): boolean {
+  return plan.create.length > 0
+    || plan.remove.length > 0
+    || plan.finish.length > 0
+    || plan.adopt.length > 0
+    || plan.stale.length > 0;
+}
+
 function printPlan(state: FleetState): void {
   const { fleet, live, plan } = state;
   console.log(`fleet ${fleet.name}: wants ${plan.wantedHetzner} Hetzner server(s), has ${live.length}`);
@@ -40,13 +48,16 @@ function printPlan(state: FleetState): void {
   if (plan.remove.length > 0) {
     console.log(`  remove: ${names(plan.remove)}`);
   }
+  if (plan.finish.length > 0) {
+    console.log(`  finish (created earlier, not ready yet): ${names(plan.finish)}`);
+  }
   if (plan.adopt.length > 0) {
     console.log(`  adopt (at Hetzner, not in .shipnode/servers.json): ${names(plan.adopt)}`);
   }
   if (plan.stale.length > 0) {
     console.log(`  stale (in .shipnode/servers.json, not at Hetzner): ${names(plan.stale)}`);
   }
-  if (plan.create.length === 0 && plan.remove.length === 0 && plan.adopt.length === 0 && plan.stale.length === 0) {
+  if (!hasWork(plan)) {
     console.log('  nothing to do');
   }
 }
@@ -62,15 +73,24 @@ function printJson(states: readonly FleetState[]): void {
     has: live.length,
     create: plan.create,
     remove: plan.remove.map(summary),
+    finish: plan.finish.map((server) => server.name),
     adopt: plan.adopt.map(summary),
     stale: plan.stale,
   }));
   process.stdout.write(`${JSON.stringify({ fleets }, null, 2)}\n`);
 }
 
-function printReport(report: ScaleReport): void {
+function printReport(report: ScaleReport, deploy: boolean): void {
   for (const name of report.created) {
     ui.success(`Created ${name}`);
+  }
+  for (const name of report.finished) {
+    ui.success(`Ready ${name}`);
+  }
+  if (!deploy) {
+    for (const name of report.created) {
+      ui.warn(`${name} is not set up yet. Run shipnode scale again without --no-deploy to finish it.`);
+    }
   }
   for (const name of report.removed) {
     ui.success(`Deleted ${name}`);
@@ -177,7 +197,7 @@ async function run(cwd: string, fleetName: string | undefined, options: ScaleCom
   }
 
   for (const { fleet, plan } of states) {
-    if (plan.create.length === 0 && plan.remove.length === 0 && plan.adopt.length === 0 && plan.stale.length === 0) {
+    if (!hasWork(plan)) {
       continue;
     }
     const networkId = await runScale(ops.networkId(fleet), ops);
@@ -185,7 +205,7 @@ async function run(cwd: string, fleetName: string | undefined, options: ScaleCom
       applyScale({ plan, fleet, networkId, options: { yes, keepServers, deploy: options.deploy !== false } }),
       ops,
     );
-    printReport(report);
+    printReport(report, options.deploy !== false);
   }
 }
 

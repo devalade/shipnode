@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderFleet } from '../../src/compose/provider-fleets.js';
-import type { HetznerServer } from '../../src/domain/hetzner/client.js';
+import { PENDING_LABEL, type HetznerServer } from '../../src/domain/hetzner/client.js';
 import { ScaleFailed } from '../../src/domain/scale/errors.js';
 import type { ScaleOps } from '../../src/domain/scale/services.js';
 
@@ -56,6 +56,11 @@ function live(index: number): HetznerServer {
   };
 }
 
+function pending(index: number): HetznerServer {
+  const base = live(index);
+  return { ...base, labels: { ...base.labels, [PENDING_LABEL]: 'true' } };
+}
+
 interface Fake {
   ops: ScaleOps['Service'];
   calls: string[];
@@ -71,6 +76,7 @@ function fakeOps(servers: HetznerServer[]): Fake {
     listLive: () => record('listLive', servers),
     networkId: () => record('networkId', undefined),
     create: (name) => record(`create:${name}`, live(Number(name.split('-').pop()))),
+    markReady: (server) => record(`markReady:${server.name}`, undefined),
     destroy: (server) => record(`destroy:${server.name}`, undefined),
     saveState: (name, saved) => record(`saveState:${name}:${saved.map((entry) => entry.name).join(',')}`, undefined),
     placements: () => record('placements', {}),
@@ -84,7 +90,7 @@ function fakeOps(servers: HetznerServer[]): Fake {
   return { ops, calls };
 }
 
-const CHANGING = /^(create|destroy|saveState|setup|deploy|rebalance|waitForSsh)/;
+const CHANGING = /^(create|destroy|markReady|saveState|setup|deploy|rebalance|waitForSsh)/;
 const changes = (calls: string[]): string[] => calls.filter((call) => CHANGING.test(call));
 
 let output: string;
@@ -215,6 +221,7 @@ describe('cmdScale', () => {
         has: 3,
         create: [],
         remove: [{ id: 3, name: 'shop-web-3', ipv4: '10.0.0.3' }],
+        finish: [],
         adopt: [
           { id: 1, name: 'shop-web-1', ipv4: '10.0.0.1' },
           { id: 2, name: 'shop-web-2', ipv4: '10.0.0.2' },
@@ -312,6 +319,25 @@ describe('cmdScale', () => {
     expect(fake.calls.some((call) => call.startsWith('setup'))).toBe(false);
   });
 
+  it('--no-deploy warns that a created server is not set up yet, and marks nothing ready', async () => {
+    const fake = fakeOps([live(1)]);
+    mocks.liveScaleOps.mockReturnValue(fake.ops);
+    await cmdScale(process.cwd(), undefined, { deploy: false });
+    expect(mocks.ui.warn).toHaveBeenCalledWith(
+      'shop-web-2 is not set up yet. Run shipnode scale again without --no-deploy to finish it.',
+    );
+    expect(fake.calls.some((call) => call.startsWith('markReady'))).toBe(false);
+    expect(mocks.ui.success).not.toHaveBeenCalledWith('Ready shop-web-2');
+  });
+
+  it('prints Ready for each server it made ready', async () => {
+    const fake = fakeOps([live(1)]);
+    mocks.liveScaleOps.mockReturnValue(fake.ops);
+    await cmdScale(process.cwd(), undefined, {});
+    expect(fake.calls).toContain('markReady:shop-web-2');
+    expect(mocks.ui.success).toHaveBeenCalledWith('Ready shop-web-2');
+  });
+
   it('reports a failing step and exits 1', async () => {
     const fake = fakeOps([live(1)]);
     mocks.liveScaleOps.mockReturnValue({
@@ -321,5 +347,61 @@ describe('cmdScale', () => {
     await cmdScale(process.cwd(), undefined, {});
     expect(mocks.ui.error).toHaveBeenCalledWith('scale: create on shop-web-2 failed: quota exceeded');
     expect(process.exitCode).toBe(1);
+  });
+
+  describe('pending servers', () => {
+    const recordedBoth = {
+      version: 1,
+      fleets: { web: [{ name: 'shop-web-1', id: 1, host: '10.0.0.1' }, { name: 'shop-web-2', id: 2, host: '10.0.0.2' }] },
+    };
+
+    it('prints the finish line and does not say nothing to do', async () => {
+      const fake = fakeOps([live(1), pending(2)]);
+      mocks.liveScaleOps.mockReturnValue(fake.ops);
+      mocks.readProviderState.mockResolvedValue(recordedBoth);
+      await cmdScale(process.cwd(), undefined, { dryRun: true });
+      expect(output).toContain('  finish (created earlier, not ready yet): shop-web-2');
+      expect(output).not.toContain('nothing to do');
+    });
+
+    it('a fleet with only pending work calls applyScale: it sets the server up and makes it ready, without --yes or a terminal', async () => {
+      const restore = setTty(undefined);
+      try {
+        const fake = fakeOps([live(1), pending(2)]);
+        mocks.liveScaleOps.mockReturnValue(fake.ops);
+        mocks.readProviderState.mockResolvedValue(recordedBoth);
+        await cmdScale(process.cwd(), undefined, {});
+        expect(fake.calls).toContain('waitForSsh:shop-web-2');
+        expect(fake.calls).toContain('setup:shop-web-2');
+        expect(fake.calls).toContain('markReady:shop-web-2');
+        expect(fake.calls.some((call) => call.startsWith('create') || call.startsWith('destroy'))).toBe(false);
+        expect(mocks.ui.success).toHaveBeenCalledWith('Ready shop-web-2');
+        expect(output).not.toContain('Nothing changed');
+      } finally {
+        restore();
+      }
+    });
+
+    it('--dry-run and --json show the work and call nothing that changes anything', async () => {
+      const fake = fakeOps([live(1), pending(2)]);
+      mocks.liveScaleOps.mockReturnValue(fake.ops);
+      mocks.readProviderState.mockResolvedValue(recordedBoth);
+      await cmdScale(process.cwd(), undefined, { dryRun: true, yes: true });
+      expect(changes(fake.calls)).toEqual([]);
+
+      output = '';
+      await cmdScale(process.cwd(), undefined, { json: true });
+      const parsed: unknown = JSON.parse(output);
+      expect(parsed).toMatchObject({ fleets: [{ fleet: 'web', create: [], remove: [], finish: ['shop-web-2'] }] });
+      expect(changes(fake.calls)).toEqual([]);
+    });
+
+    it('with --no-deploy a pending server stays pending and is not marked ready', async () => {
+      const fake = fakeOps([live(1), pending(2)]);
+      mocks.liveScaleOps.mockReturnValue(fake.ops);
+      mocks.readProviderState.mockResolvedValue(recordedBoth);
+      await cmdScale(process.cwd(), undefined, { deploy: false });
+      expect(fake.calls.some((call) => /^(setup|markReady|waitForSsh)/.test(call))).toBe(false);
+    });
   });
 });

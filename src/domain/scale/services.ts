@@ -19,6 +19,11 @@ export class ScaleOps extends Context.Service<ScaleOps, {
     fleet: ProviderFleet,
     networkId: number | undefined,
   ) => Effect.Effect<HetznerServer, ScaleFailed>;
+  /**
+   * Take the pending label off a server that is set up, deployed and in the
+   * balancer. It changes labels only; it never deletes anything.
+   */
+  readonly markReady: (server: HetznerServer) => Effect.Effect<void, ScaleFailed>;
   readonly destroy: (server: HetznerServer) => Effect.Effect<void, ScaleFailed>;
   /** Write the fleet's servers to `.shipnode/servers.json`. */
   readonly saveState: (fleet: string, servers: ProviderServer[]) => Effect.Effect<void, ScaleFailed>;

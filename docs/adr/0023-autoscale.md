@@ -57,4 +57,4 @@ Unit tests cover the rule, the measurement parsing and the command, including th
 
 Not verified: a pass that measures real servers over SSH and then deletes one, and anything against the real Hetzner API. Those need the owner's token and billable servers.
 
-Known gap: a new server whose setup or deploy fails stays recorded without the app; the pass fails and a person has to finish it.
+A new server whose setup or deploy fails stays pending (ADR 0022) and the next pass finishes it before measuring. Pending servers count towards the fleet size, so growth stays bounded by `max`, but they are not measured: they carry no traffic and would pull the average down.
