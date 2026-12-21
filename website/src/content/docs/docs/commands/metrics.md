@@ -3,6 +3,8 @@ title: shipnode metrics
 description: Open the PM2 monitoring dashboard.
 ---
 
+Deprecated: use [`shipnode monitor`](/docs/commands/monitor/), which covers every server and both runtimes. `metrics` still works and will be removed in the next major version.
+
 ```bash
 npx shipnode metrics
 ```

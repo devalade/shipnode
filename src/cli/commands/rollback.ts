@@ -41,13 +41,15 @@ export async function cmdRollback(
   cwd: string,
   options: { steps?: number; app?: string; config?: string; on?: string; yes?: boolean },
 ): Promise<void> {
-  if (!options.app) {
-    throw new Error(
-      `rollback requires --app <name>. Available apps: ${(await loadConfig(cwd, options.config)).apps.map((a) => a.name).join(', ')}`,
-    );
-  }
   const fullConfig = await loadConfig(cwd, options.config);
-  const selectedConfig = configForAppResult(fullConfig, options.app);
+  const names = fullConfig.apps.map((item) => item.name);
+  // With one app there is nothing to choose.
+  const appName = options.app ?? (names.length === 1 ? names[0] : undefined);
+  if (appName === undefined || appName === '') {
+    throw new Error(`rollback requires --app <name>. Available apps: ${names.join(', ')}`);
+  }
+
+  const selectedConfig = configForAppResult(fullConfig, appName);
   if (selectedConfig.isErr()) {
     ui.error(selectedConfig.error.message);
     process.exit(1);
@@ -55,7 +57,7 @@ export async function cmdRollback(
   }
 
   const appConfig = selectedConfig.value;
-  const app = getActiveApp(appConfig, options.app);
+  const app = getActiveApp(appConfig, appName);
   const stepsBack = options.steps ?? 1;
 
   if (isFleet(appConfig, app)) {

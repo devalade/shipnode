@@ -149,7 +149,7 @@ export class CiConfigLoadError extends TaggedError('CiConfigLoadError')<{
   message: string;
 }>() {
   constructor() {
-    super({ message: 'Unable to load Shipnode configuration. Run `shipnode config validate` for details.' });
+    super({ message: 'Unable to load Shipnode configuration. Run `shipnode validate` for details.' });
   }
 }
 

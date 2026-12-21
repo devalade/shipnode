@@ -141,7 +141,7 @@ If the health check fails, the symlink stays on the previous release and the fai
 ```bash
 npx shipnode status        # PM2 state + current release
 npx shipnode logs          # stream logs
-npx shipnode metrics       # PM2 CPU/memory dashboard
+npx shipnode monitor       # live CPU, memory and logs
 ```
 
 Need to run a one-off command on the server inside the current release?

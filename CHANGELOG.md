@@ -10,6 +10,14 @@ All notable changes to `@devalade/shipnode` will be documented here.
 - Configs are now written with `defineConfig([...resources])`. `shipnode init` and `shipnode up` generate this form, and the README and docs teach only it. A database or Redis chosen during `init` now runs in Docker and is connected to the app with `.connect()`.
 - The 3.x builder (`shipnode.backend()…build()`, `app()`) is deprecated. Existing configs keep working. See the mapping in the [composition docs](https://shipnode.dev/docs/composition/).
 - `shipnode autoscale` judges apps with `.watt()` by their event loop use, not by server load. `load: 70` then means 70% event loop use. Apps on PM2, the default, are measured as before (ADR 0028).
+- `shipnode help` is grouped, lists every command, and `shipnode help <command>` works. A mistyped command gets a suggestion (ADR 0030).
+- `shipnode rollback` needs `--app` only when the config has several apps.
+
+### Deprecated
+- `shipnode config validate` (use `shipnode validate`) and `shipnode metrics` (use `shipnode monitor`). Both still work until the next major version.
+
+### Removed
+- `shipnode migrate`. With the 3.x folder layout it would have moved live apps out of their folders.
 
 ### Fixed
 - `shipnode scale` and `shipnode autoscale`, after their first run on real Hetzner servers (ADR 0025):
@@ -29,6 +37,7 @@ All notable changes to `@devalade/shipnode` will be documented here.
 - A one-server config is now a few lines: `defineConfig([server('1.2.3.4'), backend('shop').domain('api.example.com').connect(postgres())])`. `server()` takes an IP address or hostname directly, `postgres()` and `redis()` need no name, `.on()` and `.port()` are optional, and `shipnode init` writes this form.
 - `.autoscale({ min, max, load })` on an app and `shipnode autoscale`: one pass that measures the 5-minute load per core on a Hetzner fleet and adds or removes servers between the limits. Meant to run on a schedule; it deletes servers without asking.
 - `fleet.provider(hetzner({ type, location, sshKeys }))` and `shipnode scale`: a fleet whose servers ShipNode creates and deletes through a provider (Hetzner Cloud is built in; others plug in through the provider contract) to match the `.replicas(n)` its apps ask for. Opt-in; needs `HCLOUD_TOKEN`. `deploy` never creates or deletes a server.
+- `digitalocean({ size, region, sshKeys })`, a second built-in provider for `shipnode scale` and `shipnode autoscale` (ADR 0029). Not yet run against real droplets.
 - `.autoscale({ ..., replaceAfter: 3 })`: `shipnode autoscale` replaces a server that is dead for that many passes in a row. Off without it (ADR 0027).
 - `.port(n)` on `postgres()` and `redis()`: a server can run more than one of each.
 - `shipnode scale` and `shipnode autoscale` turn on the firewall of every server they create, before the first deploy (ADR 0026).

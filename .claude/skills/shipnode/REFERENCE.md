@@ -19,7 +19,6 @@ Most commands accept `--config <path>` and `--app <name>` (multi-app). `rollback
 | Command | Description |
 |---|---|
 | `rollback --app name [--steps n]` | Roll back n releases (default 1). Blue-green: one-step Caddy flip |
-| `migrate` | Migrate existing deploy to release/symlink structure |
 
 ### Environment & process
 | Command | Description |
@@ -29,7 +28,6 @@ Most commands accept `--config <path>` and `--app <name>` (multi-app). `rollback
 | `logs [--lines n] [--app name]` | Tail PM2 logs |
 | `restart [--app name]` | Reload PM2 with `--update-env` |
 | `stop [--app name]` | Stop the application |
-| `metrics` | PM2 monitoring dashboard |
 | `monitor [--app name]` | Live TUI (PM2, system, health, logs) |
 | `unlock` | Clear stuck deploy lock (`.shipnode/deploy.lock/`) |
 
@@ -84,7 +82,7 @@ Most commands accept `--config <path>` and `--app <name>` (multi-app). `rollback
 | Command | Description |
 |---|---|
 | `config show [--app name]` | Print resolved config |
-| `config validate` | Validate config file |
+| `validate` | Validate config file |
 | `config path` | Print config file path |
 
 ### Misc
@@ -109,7 +107,7 @@ Configs are written with `defineConfig([...resources], options)`. Every method r
 | `fleet(name).add(server, …)` | Several servers running the same app |
 | `fleet(name).add(…).balancer(server?)` | Same, with a Caddy load balancer ShipNode manages (on the first server, or the one given) |
 | `fleet(name).add(…).minReplicas(n)` | Deploy refuses to touch a healthy replica when fewer than `n` others are healthy |
-| `fleet(name).provider(hetzner({ type, location, sshKeys }))` | Servers for this fleet are created by `shipnode scale` through a provider. `hetzner()` is built in; any object implementing the provider contract works |
+| `fleet(name).provider(hetzner({ type, location, sshKeys }))` | Servers for this fleet are created by `shipnode scale` through a provider. `hetzner()` and `digitalocean()` are built in; any object implementing the provider contract works |
 | `.autoscale({ min, max, load })` on an app | Instead of `.replicas(n)` on a Hetzner fleet: `shipnode autoscale` moves the server count between `min` and `max` to keep load per core near `load` percent. With `.balancer()`, `min` must be 2 or more |
 | `backend(name)` | A Node.js web app |
 | `frontend(name)` | A static site, built locally |

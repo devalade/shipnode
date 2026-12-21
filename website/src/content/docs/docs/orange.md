@@ -47,7 +47,7 @@ export default defineConfig([
 Use a staging domain pointed at the VPS first. Follow the [server prerequisites](/docs/quick-start/) before setup. The commands below assume the CLI is on your PATH. For a project-local installation, use `pnpm exec shipnode`.
 
 ```bash
-shipnode config validate
+shipnode validate
 shipnode deploy --dry-run
 shipnode setup
 shipnode deploy

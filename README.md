@@ -311,8 +311,8 @@ const api = backend('api').connect(search); // gets SEARCH_HOST and SEARCH_PORT
 | `fleet(name).add(server, …)` | Several servers running the same app |
 | `fleet(name).add(…).balancer(server?)` | Same, with a Caddy load balancer ShipNode manages (on the first server, or the one given) |
 | `fleet(name).add(…).minReplicas(n)` | Deploy refuses to touch a healthy replica when fewer than `n` others are healthy |
-| `fleet(name).provider(hetzner({ type, location, sshKeys }))` | Servers for this fleet are created by `shipnode scale` through a provider. `hetzner()` is built in; any object implementing the provider contract works |
-| `.autoscale({ min, max, load })` on an app | Instead of `.replicas(n)` on a Hetzner fleet: `shipnode autoscale` moves the server count between `min` and `max` to keep load per core near `load` percent |
+| `fleet(name).provider(hetzner({ type, location, sshKeys }))` | Servers for this fleet are created by `shipnode scale` through a provider. `hetzner()` and `digitalocean()` are built in; any object implementing the provider contract works |
+| `.autoscale({ min, max, load })` on an app | Instead of `.replicas(n)` on a fleet with a provider: `shipnode autoscale` moves the server count between `min` and `max` to keep load per core near `load` percent |
 | `backend(name)` | A Node.js web app |
 | `frontend(name)` | A static site, built locally |
 | `worker(name)` | A long-running process with no port |
@@ -411,7 +411,6 @@ shipnode status                # PM2 status; for a fleet, per-replica release + 
 shipnode rollback              # Roll back to the previous release (rolls across a fleet)
 shipnode rollback --steps 3    # Roll back 3 releases
 shipnode rollback --on 1.2.3.4 # Roll back one replica
-shipnode migrate               # Migrate existing deploy to zero-downtime structure
 ```
 
 ### Environment
@@ -432,7 +431,7 @@ shipnode restart                    # Reload every app with --update-env
 shipnode restart --process mailer   # Reload one app
 shipnode stop                       # Stop every app in the deployment
 shipnode stop --process mailer      # Stop one app
-shipnode metrics                    # Open PM2 monit dashboard
+shipnode monitor                    # Live dashboard across every server
 ```
 
 ### Security & maintenance
@@ -441,8 +440,8 @@ shipnode metrics                    # Open PM2 monit dashboard
 shipnode harden                # SSH hardening, UFW firewall, fail2ban
 shipnode unlock                # Clear a stuck deployment lock
 shipnode prune                 # Remove what the config no longer places on a server (asks first)
-shipnode scale                 # Create or delete Hetzner servers to match .replicas(n) (needs HCLOUD_TOKEN)
-shipnode autoscale             # One pass: measure load, add or remove Hetzner servers between .autoscale() limits
+shipnode scale                 # Create or delete provider servers to match .replicas(n) (needs the provider's token)
+shipnode autoscale             # One pass: measure load, add or remove provider servers between .autoscale() limits
 ```
 
 ### Users
@@ -587,7 +586,7 @@ The default workflow deploys code without copying application secrets through Gi
 ```bash
 shipnode config show                  # Print resolved workspace + every app (secrets masked; --reveal shows them)
 shipnode config show --app api        # Narrow to a single app in a multi-app workspace
-shipnode config validate              # Validate config file
+shipnode validate                     # Validate config file
 shipnode config path                  # Print path to config file
 ```
 

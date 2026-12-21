@@ -207,3 +207,18 @@ describe('warm blue-green rollback (watt)', () => {
     expect(park).toBeGreaterThan(start);
   });
 });
+
+describe('rollback without --app', () => {
+  it('takes the only app', async () => {
+    executor = host();
+    await cmdRollback('/project', {});
+    expect(history().some((command) => command.includes('/var/www/app/api'))).toBe(true);
+  });
+
+  it('asks for a name when there are several', async () => {
+    const config = singleServer();
+    const [api] = config.apps;
+    vi.mocked(loadConfig).mockResolvedValue({ ...config, apps: [...config.apps, { ...api, name: 'web' }] } as ShipnodeConfig);
+    await expect(cmdRollback('/project', {})).rejects.toThrow('rollback requires --app <name>. Available apps: api, web');
+  });
+});

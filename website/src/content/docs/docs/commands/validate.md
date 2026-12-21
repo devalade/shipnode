@@ -7,12 +7,11 @@ description: Validate the configuration and list its apps, servers and accessori
 npx shipnode validate
 npx shipnode validate --json
 npx shipnode validate --config shipnode.staging.config.ts
-npx shipnode config validate --json
 ```
 
 Evaluates `shipnode.config.ts` against the schema and checks composition
 placements, dependencies and required settings. It never connects to a server.
-`shipnode config validate` runs the same validation.
+`shipnode config validate` is the old name. It still works and is deprecated.
 
 | Option | Purpose |
 |---|---|
