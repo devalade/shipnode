@@ -20,6 +20,7 @@ import type {
 } from '../shared/types.js';
 import { LOCAL_ACCESSORY_HOST } from '../domain/networking.js';
 import { hostForUrl, isIPv6 } from '../domain/validation/ip.js';
+import type { ProviderServer } from '../config/provider-state.js';
 import { CompositionInvalid, describeCompositionIssues, type CompositionIssue } from './errors.js';
 import { analyzeGraph, type ResourceInput } from './graph.js';
 import { pickReplicas } from './placement.js';
@@ -31,11 +32,23 @@ import {
 } from './postgres-init.js';
 import {
   isResource,
+  ServerResource,
   type AccessoryResource,
   type AppResource,
+  type FleetResource,
   type PostgresAccessoryDefinition,
-  type ServerResource,
 } from './resources.js';
+
+/** The servers of each fleet by fleet id: `.add()` members, then provider servers. */
+type FleetMembers = ReadonlyMap<string, ReadonlyArray<ServerResource>>;
+
+function membersOf(fleet: FleetResource, fleets: FleetMembers): ReadonlyArray<ServerResource> {
+  return fleets.get(fleet.id) ?? fleet.definition.servers;
+}
+
+function scaleHint(fleet: FleetResource): string {
+  return `run: shipnode scale ${fleet.name}`;
+}
 
 export const COMPOSITION_BRAND: unique symbol = Symbol.for('shipnode.composition');
 
@@ -69,11 +82,12 @@ export function isComposition(value: unknown): value is Composition {
 function resolveAppOn(
   app: AppResource,
   servers: ReadonlyArray<ServerResource>,
+  fleets: FleetMembers,
   issues: CompositionIssue[],
 ): string | string[] | undefined {
   const target = app.definition.on;
   const isFleet = isResource(target) && target.kind === 'fleet';
-  const names = appServerNames(app, servers);
+  const names = appServerNames(app, servers, fleets);
   if (names === undefined) {
     if (target === undefined) {
       issues.push({
@@ -81,7 +95,7 @@ function resolveAppOn(
         message: 'does not say where it runs',
         hint: 'call .on(server) or .on(fleet)',
       });
-    } else if (isFleet) {
+    } else if (isFleet && target.definition.hetzner === undefined) {
       issues.push({ resource: target.id, message: 'has no servers', hint: 'call .add(server(...))' });
     }
     return undefined;
@@ -94,6 +108,7 @@ function resolveBalancer(
   issues: CompositionIssue[],
   reportedFleets: Set<string>,
   placed: ReadonlyArray<string> | undefined,
+  fleets: FleetMembers,
 ): string | undefined {
   const target = app.definition.on;
   if (!isResource(target) || target.kind !== 'fleet') {
@@ -103,7 +118,8 @@ function resolveBalancer(
   if (balancer === undefined) {
     return undefined;
   }
-  if (target.definition.servers.length < 2) {
+  const members = membersOf(target, fleets);
+  if (members.length < 2 && target.definition.hetzner === undefined) {
     if (!reportedFleets.has(target.id)) {
       reportedFleets.add(target.id);
       issues.push({
@@ -128,7 +144,7 @@ function resolveBalancer(
     });
   }
   if (balancer === true) {
-    const first = target.definition.servers[0];
+    const first = members[0];
     return first === undefined ? undefined : first.name;
   }
   return balancer.name;
@@ -158,6 +174,7 @@ function envPrefix(name: string): string {
 function appServerNames(
   app: AppResource,
   servers: ReadonlyArray<ServerResource>,
+  fleets: FleetMembers,
 ): string[] | undefined {
   const target = app.definition.on;
   if (target === undefined) {
@@ -176,7 +193,7 @@ function appServerNames(
   if (target.kind !== 'fleet') {
     return undefined;
   }
-  const members = target.definition.servers;
+  const members = membersOf(target, fleets);
   if (members.length === 0) {
     return undefined;
   }
@@ -191,12 +208,24 @@ function appServerNames(
   return pickReplicas(app.name, names, replicas);
 }
 
-function validateReplicas(app: AppResource, issues: CompositionIssue[]): void {
+function validateReplicas(
+  app: AppResource,
+  fleets: FleetMembers,
+  issues: CompositionIssue[],
+): void {
   const replicas = app.definition.replicas;
+  const on = app.definition.on;
   if (replicas === undefined) {
+    if (isResource(on) && on.kind === 'fleet' && on.definition.hetzner !== undefined) {
+      issues.push({
+        resource: app.id,
+        message: `runs on Hetzner fleet:${on.name} and must say how many replicas it wants`,
+        hint: 'call .replicas(n)',
+      });
+    }
     return;
   }
-  const target = app.definition.on;
+  const target = on;
   if (!isResource(target) || target.kind !== 'fleet') {
     issues.push({
       resource: app.id,
@@ -213,12 +242,21 @@ function validateReplicas(app: AppResource, issues: CompositionIssue[]): void {
     });
     return;
   }
-  const size = target.definition.servers.length;
+  const size = membersOf(target, fleets).length;
+  const provided = target.definition.hetzner !== undefined;
+  if (provided && size === 0) {
+    issues.push({
+      resource: app.id,
+      message: `runs on fleet:${target.name} which has no servers yet`,
+      hint: scaleHint(target),
+    });
+    return;
+  }
   if (replicas > size) {
     issues.push({
       resource: app.id,
       message: `asks for ${replicas} replicas but the fleet has ${size} servers`,
-      hint: 'add servers to the fleet or lower .replicas()',
+      hint: provided ? scaleHint(target) : 'add servers to the fleet or lower .replicas()',
     });
   }
 }
@@ -418,6 +456,7 @@ function postgresRolePassword(password: string, role: string, unresolved: boolea
 function connectEnv(
   app: AppResource,
   servers: ReadonlyArray<ServerResource>,
+  fleets: FleetMembers,
   serversByName: ReadonlyMap<string, ServerResource>,
   issues: CompositionIssue[],
   ports: ReadonlyMap<string, number>,
@@ -427,7 +466,7 @@ function connectEnv(
   if (app.definition.appKind === 'frontend') {
     return frontendBuildEnv(app, issues);
   }
-  const appServers = appServerNames(app, servers);
+  const appServers = appServerNames(app, servers, fleets);
   const postgresUrls: string[] = [];
   const redisUrls: string[] = [];
 
@@ -477,7 +516,7 @@ function connectEnv(
     if (target.definition.domain !== undefined) {
       value = `https://${target.definition.domain}`;
     } else if (port !== undefined) {
-      const host = connectHost(appServerNames(target, servers), appServers, serversByName);
+      const host = connectHost(appServerNames(target, servers, fleets), appServers, serversByName);
       if (host !== undefined) {
         value = `http://${hostForUrl(host)}:${port}`;
       }
@@ -537,12 +576,13 @@ function preferredPort(name: string): number {
 function allocatePorts(
   apps: ReadonlyArray<AppResource>,
   servers: ReadonlyArray<ServerResource>,
+  fleets: FleetMembers,
   issues: CompositionIssue[],
 ): Map<string, number> {
   const ports = new Map<string, number>();
   const taken = new Map<string, AppResource>();
   const domains = new Map<string, AppResource>();
-  const placed = apps.map((app) => ({ app, on: appServerNames(app, servers) ?? [] }));
+  const placed = apps.map((app) => ({ app, on: appServerNames(app, servers, fleets) ?? [] }));
 
   for (const { app } of placed) {
     const domain = app.definition.domain;
@@ -1020,6 +1060,62 @@ export interface CompileCompositionOptions {
   readonly secrets?: SecretsMode;
   readonly passwords?: Readonly<Record<string, string>>;
   readonly defaultRemotePath?: string;
+  /** Servers a provider created, by fleet name. Only fleets with `.hetzner()` use them. */
+  readonly providerServers?: Readonly<Record<string, ReadonlyArray<ProviderServer>>>;
+}
+
+/** The fleets of a composition with their servers, and the issues with Hetzner fleets. */
+function resolveFleets(
+  fleetResources: ReadonlyArray<FleetResource>,
+  serverResources: ServerResource[],
+  providerServers: Readonly<Record<string, ReadonlyArray<ProviderServer>>>,
+  issues: CompositionIssue[],
+): FleetMembers {
+  const members = new Map<string, ReadonlyArray<ServerResource>>();
+  const taken = new Set(serverResources.map((server) => server.name));
+  for (const fleet of fleetResources) {
+    const hetzner = fleet.definition.hetzner;
+    if (hetzner === undefined) {
+      continue;
+    }
+    if (hetzner.type.length === 0 || hetzner.location.length === 0) {
+      issues.push({
+        resource: fleet.id,
+        message: 'hetzner() needs a type and a location',
+        hint: "pass type: 'cpx22' and location: 'nbg1'",
+      });
+    }
+    if (hetzner.sshKeys.length === 0) {
+      issues.push({
+        resource: fleet.id,
+        message: 'hetzner() needs at least one SSH key name',
+        hint: 'upload a key in the Hetzner console and pass its name in sshKeys',
+      });
+    }
+    const list: ServerResource[] = [...fleet.definition.servers];
+    for (const entry of providerServers[fleet.name] ?? []) {
+      if (taken.has(entry.name)) {
+        issues.push({
+          resource: fleet.id,
+          message: `server ${entry.name} from .shipnode/servers.json clashes with a server in the config`,
+          hint: 'remove it from .shipnode/servers.json or rename the server in the config',
+        });
+        continue;
+      }
+      taken.add(entry.name);
+      let created = new ServerResource(entry.name).ssh(entry.host, hetzner.user).port(22);
+      if (entry.privateAddress !== undefined) {
+        created = created.privateAddress(entry.privateAddress);
+      }
+      if (hetzner.identityFile !== undefined) {
+        created = created.identityFile(hetzner.identityFile);
+      }
+      list.push(created);
+      serverResources.push(created);
+    }
+    members.set(fleet.id, list);
+  }
+  return members;
 }
 
 export function compileComposition(
@@ -1035,6 +1131,16 @@ export function compileComposition(
 
     const serverResources = graph.resources.filter(
       (resource): resource is ServerResource => resource.kind === 'server',
+    );
+
+    const fleetResources = graph.resources.filter(
+      (resource): resource is FleetResource => resource.kind === 'fleet',
+    );
+    const fleets = resolveFleets(
+      fleetResources,
+      serverResources,
+      options.providerServers ?? {},
+      issues,
     );
 
     const servers: Record<string, SshConfig> = {};
@@ -1073,7 +1179,7 @@ export function compileComposition(
     const appResources = graph.resources.filter(
       (resource): resource is AppResource => resource.kind === 'app',
     );
-    const ports = allocatePorts(appResources, serverResources, issues);
+    const ports = allocatePorts(appResources, serverResources, fleets, issues);
     const apps: AppInput[] = [];
     const appIds: string[] = [];
     const reportedBalancers = new Set<string>();
@@ -1082,14 +1188,18 @@ export function compileComposition(
       if (resource.kind !== 'app') {
         continue;
       }
-      validateReplicas(resource, issues);
-      const on = resolveAppOn(resource, serverResources, issues);
-      const appServers = appServerNames(resource, serverResources);
-      const minReplicas = resolveMinReplicas(
-        resource,
-        appServers === undefined ? 0 : appServers.length,
-        issues,
-      );
+      validateReplicas(resource, fleets, issues);
+      const on = resolveAppOn(resource, serverResources, fleets, issues);
+      const appServers = appServerNames(resource, serverResources, fleets);
+      const onFleet = resource.definition.on;
+      const skipMinReplicas =
+        appServers === undefined &&
+        isResource(onFleet) &&
+        onFleet.kind === 'fleet' &&
+        onFleet.definition.hetzner !== undefined;
+      const minReplicas = skipMinReplicas
+        ? undefined
+        : resolveMinReplicas(resource, appServers === undefined ? 0 : appServers.length, issues);
       const dependsOn: string[] = [];
       for (const target of resource.definition.connect) {
         if (isResource(target) && target.kind === 'accessory') {
@@ -1115,12 +1225,13 @@ export function compileComposition(
       const injectedEnv = connectEnv(
         resource,
         serverResources,
+        fleets,
         serversByName,
         issues,
         ports,
         passwords,
       );
-      const balancer = resolveBalancer(resource, issues, reportedBalancers, appServers);
+      const balancer = resolveBalancer(resource, issues, reportedBalancers, appServers, fleets);
       apps.push(
         compileApp(resource, on, dependsOn, injectedEnv, ports.get(resource.id), balancer, minReplicas),
       );

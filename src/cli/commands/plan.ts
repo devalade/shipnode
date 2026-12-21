@@ -1,4 +1,5 @@
 import { isComposition, runCompose } from '../../compose/compile.js';
+import { readProviderState } from '../../config/provider-state.js';
 import { describeCompositionIssues, type CompositionIssue } from '../../compose/errors.js';
 import { configErrorIssues, inspectComposition } from '../../compose/inspect.js';
 import { importConfigModule, loadConfig } from '../../config/loader.js';
@@ -44,11 +45,13 @@ async function loadPlan(
   try {
     const raw = await importConfigModule(cwd, options.config);
     if (isComposition(raw)) {
-      const view = inspectComposition(raw);
+      // A Hetzner fleet takes its servers from .shipnode/servers.json.
+      const providerServers = (await readProviderState(cwd)).fleets;
+      const view = inspectComposition(raw, { providerServers });
       if (!view.ok) {
         return { ok: false, issues: [...view.issues] };
       }
-      config = runCompose(raw);
+      config = runCompose(raw, { providerServers });
     } else {
       config = await loadConfig(cwd, options.config);
     }

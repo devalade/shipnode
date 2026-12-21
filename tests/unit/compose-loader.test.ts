@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadConfig } from '../../src/config/loader.js';
+import { loadConfig, loadProviderFleets } from '../../src/config/loader.js';
 import { ConfigError } from '../../src/shared/errors.js';
 import { backend, server } from '../../src/compose/resources.js';
 import { composition, runCompose } from '../../src/compose/compile.js';
@@ -176,5 +176,66 @@ describe('loadConfig — compositions and 3.x configs', () => {
     );
     expect(error).toBeInstanceOf(ConfigError);
     expect((error as Error).message).toContain('needs a password');
+  });
+});
+
+describe('loadConfig — Hetzner fleets and the local state file', () => {
+  const hetznerConfig = `
+import { defineConfig, backend, fleet } from '${srcIndex}';
+
+const web = fleet('web').hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] });
+
+export default defineConfig([backend('api').on(web).replicas(1).domain('api.example.com')]);
+`;
+  let dir: string;
+
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'shipnode-hetzner-loader-'));
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'shop' }));
+    await writeFile(join(dir, 'shipnode.config.ts'), hetznerConfig);
+  });
+
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('rejects without the state file and still lists the fleet', async () => {
+    const error = await loadConfig(dir).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ConfigError);
+    expect((error as Error).message).toContain('runs on fleet:web which has no servers yet');
+    expect((error as Error).message).toContain('Run: shipnode scale web');
+
+    const fleets = await loadProviderFleets(dir);
+    expect(fleets.map((item) => item.name)).toEqual(['web']);
+    expect(fleets[0]?.wantedServers).toBe(1);
+  });
+
+  it('compiles the servers named in .shipnode/servers.json', async () => {
+    await mkdir(join(dir, '.shipnode'));
+    await writeFile(
+      join(dir, '.shipnode', 'servers.json'),
+      JSON.stringify({
+        version: 1,
+        fleets: { web: [{ name: 'shop-web-1', id: 1, host: '203.0.113.10' }] },
+      }),
+    );
+
+    const config = await loadConfig(dir);
+
+    expect(config.servers['shop-web-1']).toEqual({
+      host: '203.0.113.10',
+      user: 'deploy',
+      port: 22,
+    });
+    expect(config.apps[0]?.on).toEqual(['shop-web-1']);
+    const fleets = await loadProviderFleets(dir);
+    expect(fleets.map((item) => item.name)).toEqual(['web']);
+  });
+
+  it('returns no provider fleets for a plain composition', async () => {
+    await writeFile(join(dir, 'plain.config.ts'), compositionConfig);
+
+    expect(await loadProviderFleets(dir, 'plain.config.ts')).toEqual([]);
   });
 });

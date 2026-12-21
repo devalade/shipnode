@@ -4,6 +4,7 @@ import { runLocalCommand } from '../runner.js';
 import { ui } from '../ui.js';
 import { importConfigModule, loadConfig } from '../../config/loader.js';
 import { isComposition, runCompose } from '../../compose/compile.js';
+import { readProviderState } from '../../config/provider-state.js';
 import { describeCompositionIssues, type CompositionIssue } from '../../compose/errors.js';
 import { configErrorIssues, inspectComposition } from '../../compose/inspect.js';
 import { getActiveApp } from '../../domain/workspace.js';
@@ -19,11 +20,13 @@ export async function validateWorkspace(cwd: string, configPath?: string): Promi
   try {
     const raw = await importConfigModule(cwd, configPath);
     if (isComposition(raw)) {
-      const view = inspectComposition(raw);
+      // A Hetzner fleet takes its servers from .shipnode/servers.json.
+      const providerServers = (await readProviderState(cwd)).fleets;
+      const view = inspectComposition(raw, { providerServers });
       if (!view.ok) {
         return { ok: false, issues: [...view.issues] };
       }
-      config = runCompose(raw);
+      config = runCompose(raw, { providerServers });
     } else {
       config = await loadConfig(cwd, configPath);
     }

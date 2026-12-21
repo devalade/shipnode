@@ -43,7 +43,9 @@ Decided by the owner: the number of replicas lives in the config, on the app, li
 
 It takes no number. It compares what the config asks for with what exists and closes the gap, for one fleet or for every Hetzner fleet.
 
-- `shipnode deploy` never creates or deletes a server. When a fleet has fewer servers than the config asks for, deploy stops and says to run `shipnode scale`; when it has more, deploy goes ahead and says so.
+- `shipnode deploy` never creates or deletes a server. When a fleet has fewer servers than the config asks for, deploy stops and says to run `shipnode scale`. When it has more, deploy goes ahead on the servers the app is placed on; `scale` removes the extras.
+- `--no-deploy` creates or deletes servers and records them, without setting them up or deploying. `--sync` only rebuilds the state file.
+- When the pick of servers for an app changes because the fleet changed, `scale` deploys the app on the servers it gained and reports the ones it left, to be cleaned with `shipnode prune`.
 
 - **Up.** For each missing server: create it (named `<project>-<fleet>-<n>`), wait until it runs and answers SSH, record it in the state file, run the same steps as `shipnode setup --on` and `shipnode deploy --on` for the apps placed on it, then rewrite the balancer so it gets traffic. A server that fails partway stays in the state file and is reported, so the next run can finish or remove it.
 - **Down.** The highest-numbered servers go first. For each: take it out of the state file, rewrite the balancer so it gets no traffic, then delete it at Hetzner. Deleting asks for confirmation in a terminal and needs `--yes` without one. `--keep-servers` takes servers out of the fleet without deleting them. `minReplicas` is respected: a config whose `.replicas(n)` is not above `minReplicas` is already a config error (ADR 0019).

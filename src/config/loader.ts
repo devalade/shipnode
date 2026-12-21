@@ -8,6 +8,8 @@ import { assembleConfig } from './assembly.js';
 import { ConfigError } from '../shared/errors.js';
 import type { ShipnodeBuilder } from './builder.js';
 import { isComposition, runCompose } from '../compose/compile.js';
+import { listProviderFleets, type ProviderFleet } from '../compose/provider-fleets.js';
+import { readProviderState } from './provider-state.js';
 import { readProjectName } from './project-name.js';
 import type { SecretsMode } from '../shared/secrets.js';
 
@@ -70,6 +72,12 @@ export async function importConfigModule(cwd: string, configPath?: string): Prom
   return (mod as { default?: unknown }).default ?? mod;
 }
 
+/** The Hetzner fleets a config declares, read without compiling it. */
+export async function loadProviderFleets(cwd: string, configPath?: string): Promise<ProviderFleet[]> {
+  const raw = await importConfigModule(cwd, configPath);
+  return isComposition(raw) ? listProviderFleets(raw) : [];
+}
+
 export async function loadConfig(
   cwd: string,
   configPath?: string,
@@ -82,6 +90,7 @@ export async function loadConfig(
     config = runCompose(raw, {
       secrets: options.secrets ?? 'required',
       defaultRemotePath: '/var/www/' + (await readProjectName(cwd)),
+      providerServers: (await readProviderState(cwd)).fleets,
     });
   } else if (raw && typeof raw === 'object' && 'build' in raw && typeof (raw as ShipnodeBuilder).build === 'function') {
     config = (raw as ShipnodeBuilder).build();

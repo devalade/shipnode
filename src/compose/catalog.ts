@@ -76,6 +76,12 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         signature: 'balancer(target?: ServerResource | boolean): FleetResource',
         summary: 'Put a ShipNode-managed Caddy load balancer in front of the fleet, on the first server or the given one.',
       },
+      {
+        name: 'hetzner',
+        signature:
+          "hetzner(options: { type: string; location: string; sshKeys: string[]; image?: string; network?: string; user?: string; identityFile?: string }): FleetResource",
+        summary: 'Servers for this fleet are created on Hetzner Cloud by shipnode scale.',
+      },
     ],
   },
   {

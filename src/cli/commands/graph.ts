@@ -1,3 +1,4 @@
+import { readProviderState } from '../../config/provider-state.js';
 import { isComposition } from '../../compose/compile.js';
 import { describeCompositionIssues } from '../../compose/errors.js';
 import { inspectComposition, inspectConfig, type GraphView } from '../../compose/inspect.js';
@@ -35,7 +36,7 @@ export async function cmdGraph(
   try {
     const raw = await importConfigModule(cwd, options.config);
     if (isComposition(raw)) {
-      const inspected = inspectComposition(raw);
+      const inspected = inspectComposition(raw, { providerServers: (await readProviderState(cwd)).fleets });
       if (inspected.ok) {
         view = inspected;
       } else {

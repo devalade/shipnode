@@ -3,7 +3,7 @@ import { ZodError } from 'zod';
 import { expandTarget } from '../domain/servers.js';
 import { ConfigError } from '../shared/errors.js';
 import type { ShipnodeConfig } from '../shared/types.js';
-import { compileComposition, type Composition } from './compile.js';
+import { compileComposition, type CompileCompositionOptions, type Composition } from './compile.js';
 import { CompositionInvalid, type CompositionIssue } from './errors.js';
 import { analyzeGraph, type Edge } from './graph.js';
 import type { AccessoryService, AppKind, Resource } from './resources.js';
@@ -129,8 +129,8 @@ export function configErrorIssues(error: unknown): CompositionIssue[] {
   return [{ resource: 'config', message: String(error), hint: '' }];
 }
 
-export function inspectComposition(c: Composition): GraphView {
-  const exit = Effect.runSyncExit(compileComposition(c));
+export function inspectComposition(c: Composition, options: CompileCompositionOptions = {}): GraphView {
+  const exit = Effect.runSyncExit(compileComposition(c, options));
 
   if (Exit.isFailure(exit)) {
     const error = Cause.squash(exit.cause);

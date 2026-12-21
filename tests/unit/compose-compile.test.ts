@@ -6,6 +6,7 @@ import {
   composition,
   isComposition,
   runCompose,
+  type CompileCompositionOptions,
   type Composition,
 } from '../../src/compose/compile.js';
 import {
@@ -27,8 +28,11 @@ import { ConfigError } from '../../src/shared/errors.js';
 import { UNRESOLVED_SECRET } from '../../src/shared/secrets.js';
 import { rolePassword } from '../../src/compose/postgres-init.js';
 
-async function compileIssues(value: Composition): Promise<ReadonlyArray<CompositionIssue>> {
-  const exit = await Effect.runPromiseExit(compileComposition(value));
+async function compileIssues(
+  value: Composition,
+  options: CompileCompositionOptions = {},
+): Promise<ReadonlyArray<CompositionIssue>> {
+  const exit = await Effect.runPromiseExit(compileComposition(value, options));
   if (Exit.isSuccess(exit)) {
     throw new Error('expected compileComposition to fail');
   }
@@ -1832,5 +1836,197 @@ describe('replicas and minReplicas placement', () => {
     expect(config.apps[0]?.pm2?.apps[0]?.env?.DATABASE_URL).toBe(
       'postgres://postgres:secret@127.0.0.1:5432/postgres',
     );
+  });
+});
+
+describe('Hetzner fleets', () => {
+  const options = { type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] };
+  const provided = [
+    { name: 'shop-web-1', id: 1, host: '203.0.113.10', privateAddress: '10.0.0.2' },
+    { name: 'shop-web-2', id: 2, host: '203.0.113.11', privateAddress: '10.0.0.3' },
+  ];
+  const providerServers = { web: provided };
+
+  it('asks an app on a Hetzner fleet to say its replicas, before anything else', async () => {
+    const web = fleet('web').hetzner(options);
+    const expected = [
+      {
+        resource: 'app:api',
+        message: 'runs on Hetzner fleet:web and must say how many replicas it wants',
+        hint: 'call .replicas(n)',
+      },
+    ];
+
+    expect(await compileIssues(composition([backend('api').on(web)]))).toEqual(expected);
+    expect(
+      await compileIssues(composition([backend('api').on(web).domain('api.example.com')]), {
+        providerServers,
+      }),
+    ).toEqual(expected);
+  });
+
+  it('reports more replicas than servers with the scale hint', async () => {
+    const web = fleet('web').hetzner(options);
+    const issues = await compileIssues(
+      composition([backend('api').on(web).replicas(3).domain('api.example.com')]),
+      { providerServers },
+    );
+
+    expect(issues).toEqual([
+      {
+        resource: 'app:api',
+        message: 'asks for 3 replicas but the fleet has 2 servers',
+        hint: 'run: shipnode scale web',
+      },
+    ]);
+  });
+
+  it('compiles provider servers into config.servers and the app placement', () => {
+    const web = fleet('web').hetzner(options).balancer();
+    const api = backend('api').on(web).replicas(2).domain('api.example.com');
+
+    const config = runCompose(composition([api]), { providerServers });
+
+    expect(config.servers['shop-web-1']).toEqual({
+      host: '203.0.113.10',
+      privateAddress: '10.0.0.2',
+      user: 'deploy',
+      port: 22,
+    });
+    expect(config.servers['shop-web-2']).toEqual({
+      host: '203.0.113.11',
+      privateAddress: '10.0.0.3',
+      user: 'deploy',
+      port: 22,
+    });
+    expect(config.apps[0]?.on).toEqual(['shop-web-1', 'shop-web-2']);
+    expect(config.apps[0]?.balancer).toEqual({ on: 'shop-web-1' });
+  });
+
+  it('uses the fleet user and identity file for provider servers', () => {
+    const web = fleet('web').hetzner({ ...options, user: 'ops', identityFile: '~/.ssh/web' });
+    const api = backend('api').on(web).replicas(2).domain('api.example.com');
+
+    const config = runCompose(composition([api]), {
+      providerServers: {
+        web: [
+          { name: 'w1', id: 1, host: '203.0.113.10' },
+          { name: 'w2', id: 2, host: '203.0.113.11' },
+        ],
+      },
+    });
+
+    expect(config.servers.w1).toEqual({
+      host: '203.0.113.10',
+      user: 'ops',
+      port: 22,
+      identityFile: '~/.ssh/web',
+    });
+  });
+
+  it('puts .add() members before provider servers', () => {
+    const fixed = server('fixed').ssh('198.51.100.5');
+    const web = fleet('web').add(fixed).hetzner(options).balancer();
+    const api = backend('api').on(web).replicas(3).domain('api.example.com');
+
+    const config = runCompose(composition([api]), { providerServers });
+
+    expect(config.apps[0]?.on).toEqual(['fixed', 'shop-web-1', 'shop-web-2']);
+    expect(config.apps[0]?.balancer).toEqual({ on: 'fixed' });
+    expect(Object.keys(config.servers).sort()).toEqual(['fixed', 'shop-web-1', 'shop-web-2']);
+  });
+
+  it('picks replicas(1) from the combined list', () => {
+    const fixed = server('fixed').ssh('198.51.100.5');
+    const web = fleet('web').add(fixed).hetzner(options);
+    const api = backend('api').on(web).replicas(1).domain('api.example.com');
+
+    const config = runCompose(composition([api]), { providerServers });
+
+    expect(config.apps[0]?.on).toEqual(
+      pickReplicas('api', ['fixed', 'shop-web-1', 'shop-web-2'], 1),
+    );
+  });
+
+  it('checks minReplicas against the combined list', async () => {
+    const web = fleet('web').hetzner(options).minReplicas(2);
+    const api = backend('api').on(web).replicas(2).domain('api.example.com');
+
+    const issues = await compileIssues(composition([api]), { providerServers });
+
+    expect(issues.map((issue) => issue.message)).toEqual([
+      'minReplicas(2) must be lower than its 2 replicas',
+    ]);
+  });
+
+  it('reports an empty Hetzner fleet with the scale hint', async () => {
+    const web = fleet('web').hetzner(options).balancer();
+    const issues = await compileIssues(
+      composition([backend('api').on(web).replicas(2).domain('api.example.com')]),
+    );
+
+    expect(issues).toEqual([
+      {
+        resource: 'app:api',
+        message: 'runs on fleet:web which has no servers yet',
+        hint: 'run: shipnode scale web',
+      },
+    ]);
+  });
+
+  it('reports a provider server that clashes with a server in the config', async () => {
+    const clash = server('shop-web-1').ssh('198.51.100.5');
+    const web = fleet('web').add(clash).hetzner(options);
+    const issues = await compileIssues(
+      composition([backend('api').on(web).replicas(2).domain('api.example.com')]),
+      { providerServers },
+    );
+
+    expect(issues).toContainEqual({
+      resource: 'fleet:web',
+      message: 'server shop-web-1 from .shipnode/servers.json clashes with a server in the config',
+      hint: 'remove it from .shipnode/servers.json or rename the server in the config',
+    });
+  });
+
+  it('reports bad hetzner() options on the fleet', async () => {
+    const noType = fleet('web').hetzner({ type: '', location: 'nbg1', sshKeys: ['laptop'] });
+    const noKeys = fleet('db').hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: [] });
+    const issues = await compileIssues(
+      composition([
+        backend('api').on(noType).replicas(2).domain('api.example.com'),
+        backend('jobs').on(noKeys).replicas(2).domain('jobs.example.com'),
+      ]),
+      {
+        providerServers: {
+          web: provided,
+          db: [
+            { name: 'db-1', id: 3, host: '203.0.113.20' },
+            { name: 'db-2', id: 4, host: '203.0.113.21' },
+          ],
+        },
+      },
+    );
+
+    expect(issues).toContainEqual({
+      resource: 'fleet:web',
+      message: 'hetzner() needs a type and a location',
+      hint: "pass type: 'cpx22' and location: 'nbg1'",
+    });
+    expect(issues).toContainEqual({
+      resource: 'fleet:db',
+      message: 'hetzner() needs at least one SSH key name',
+      hint: 'upload a key in the Hetzner console and pass its name in sshKeys',
+    });
+  });
+
+  it('ignores provider servers for a fleet without hetzner()', () => {
+    const plain = fleet('web').add(server('one').ssh('203.0.113.1'), server('two').ssh('203.0.113.2'));
+    const api = backend('api').on(plain).replicas(2).domain('api.example.com');
+
+    const config = runCompose(composition([api]), { providerServers });
+
+    expect(Object.keys(config.servers).sort()).toEqual(['one', 'two']);
+    expect(config.apps[0]?.on).toEqual(pickReplicas('api', ['one', 'two'], 2));
   });
 });

@@ -100,10 +100,45 @@ export class ServerResource {
   }
 }
 
+export interface HetznerFleetOptions {
+  readonly type: string;
+  readonly location: string;
+  readonly sshKeys: readonly string[];
+  readonly image: string;
+  readonly network?: string;
+  readonly user: string;
+  readonly identityFile?: string;
+}
+
 export interface FleetDefinition {
   readonly servers: readonly ServerResource[];
   readonly balancer?: ServerResource | true;
   readonly minReplicas?: number;
+  readonly hetzner?: HetznerFleetOptions;
+}
+
+function fleetDefinition(
+  servers: readonly ServerResource[],
+  balancer: ServerResource | true | undefined,
+  minReplicas: number | undefined,
+  hetzner: HetznerFleetOptions | undefined,
+): FleetDefinition {
+  const definition: {
+    servers: readonly ServerResource[];
+    balancer?: ServerResource | true;
+    minReplicas?: number;
+    hetzner?: HetznerFleetOptions;
+  } = { servers };
+  if (balancer !== undefined) {
+    definition.balancer = balancer;
+  }
+  if (minReplicas !== undefined) {
+    definition.minReplicas = minReplicas;
+  }
+  if (hetzner !== undefined) {
+    definition.hetzner = hetzner;
+  }
+  return definition;
 }
 
 export class FleetResource {
@@ -120,56 +155,76 @@ export class FleetResource {
   }
 
   add(...servers: ServerResource[]): FleetResource {
-    const definition: {
-      servers: readonly ServerResource[];
-      balancer?: ServerResource | true;
-      minReplicas?: number;
-    } = {
-      servers: appendById(this.definition.servers, servers),
-    };
-    if (this.definition.balancer !== undefined) {
-      definition.balancer = this.definition.balancer;
-    }
-    if (this.definition.minReplicas !== undefined) {
-      definition.minReplicas = this.definition.minReplicas;
-    }
-    return new FleetResource(this.name, definition);
+    const current = this.definition;
+    return new FleetResource(
+      this.name,
+      fleetDefinition(
+        appendById(current.servers, servers),
+        current.balancer,
+        current.minReplicas,
+        current.hetzner,
+      ),
+    );
   }
 
   balancer(target: ServerResource | boolean = true): FleetResource {
-    const definition: {
-      servers: readonly ServerResource[];
-      balancer?: ServerResource | true;
-      minReplicas?: number;
-    } = {
-      servers: this.definition.servers,
-    };
-    if (this.definition.minReplicas !== undefined) {
-      definition.minReplicas = this.definition.minReplicas;
-    }
+    const current = this.definition;
+    let balancer: ServerResource | true | undefined;
     if (typeof target === 'boolean') {
-      if (target) {
-        definition.balancer = true;
-      }
-      return new FleetResource(this.name, definition);
+      balancer = target ? true : undefined;
+    } else {
+      balancer = target;
     }
-    definition.balancer = target;
-    return new FleetResource(this.name, definition);
+    return new FleetResource(
+      this.name,
+      fleetDefinition(current.servers, balancer, current.minReplicas, current.hetzner),
+    );
   }
 
   minReplicas(count: number): FleetResource {
-    const definition: {
-      servers: readonly ServerResource[];
-      balancer?: ServerResource | true;
-      minReplicas?: number;
+    const current = this.definition;
+    return new FleetResource(
+      this.name,
+      fleetDefinition(current.servers, current.balancer, count, current.hetzner),
+    );
+  }
+
+  /** Servers for this fleet are created on Hetzner Cloud by `shipnode scale`. */
+  hetzner(options: {
+    type: string;
+    location: string;
+    sshKeys: ReadonlyArray<string>;
+    image?: string;
+    network?: string;
+    user?: string;
+    identityFile?: string;
+  }): FleetResource {
+    const current = this.definition;
+    const stored: {
+      type: string;
+      location: string;
+      sshKeys: readonly string[];
+      image: string;
+      network?: string;
+      user: string;
+      identityFile?: string;
     } = {
-      servers: this.definition.servers,
-      minReplicas: count,
+      type: options.type,
+      location: options.location,
+      sshKeys: [...options.sshKeys],
+      image: options.image ?? 'ubuntu-24.04',
+      user: options.user ?? 'deploy',
     };
-    if (this.definition.balancer !== undefined) {
-      definition.balancer = this.definition.balancer;
+    if (options.network !== undefined) {
+      stored.network = options.network;
     }
-    return new FleetResource(this.name, definition);
+    if (options.identityFile !== undefined) {
+      stored.identityFile = options.identityFile;
+    }
+    return new FleetResource(
+      this.name,
+      fleetDefinition(current.servers, current.balancer, current.minReplicas, stored),
+    );
   }
 }
 

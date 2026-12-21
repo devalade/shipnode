@@ -249,6 +249,64 @@ describe('fleet builders', () => {
     ]);
   });
 
+  it('sets hetzner() immutably, copying the options and filling image and user', () => {
+    const keys = ['laptop'];
+    const base = fleet('web');
+    const provided = base.hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: keys });
+    keys.push('ci');
+
+    expect(provided).not.toBe(base);
+    expect(base.definition.hetzner).toBeUndefined();
+    expect(provided.definition.hetzner).toEqual({
+      type: 'cpx22',
+      location: 'nbg1',
+      sshKeys: ['laptop'],
+      image: 'ubuntu-24.04',
+      user: 'deploy',
+    });
+    expect(Object.isFrozen(provided.definition.hetzner)).toBe(true);
+  });
+
+  it('keeps explicit hetzner() options', () => {
+    const provided = fleet('web').hetzner({
+      type: 'cx22',
+      location: 'fsn1',
+      sshKeys: ['a', 'b'],
+      image: 'debian-12',
+      network: 'internal',
+      user: 'ops',
+      identityFile: '~/.ssh/web',
+    });
+
+    expect(provided.definition.hetzner).toEqual({
+      type: 'cx22',
+      location: 'fsn1',
+      sshKeys: ['a', 'b'],
+      image: 'debian-12',
+      network: 'internal',
+      user: 'ops',
+      identityFile: '~/.ssh/web',
+    });
+  });
+
+  it('keeps hetzner() across add(), balancer() and minReplicas()', () => {
+    const provided = fleet('web').hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] });
+    const expected = provided.definition.hetzner;
+
+    expect(provided.add(server('fixed')).definition.hetzner).toEqual(expected);
+    expect(provided.balancer().definition.hetzner).toEqual(expected);
+    expect(provided.balancer(false).definition.hetzner).toEqual(expected);
+    expect(provided.minReplicas(1).definition.hetzner).toEqual(expected);
+    const later = fleet('web')
+      .add(server('fixed'))
+      .balancer()
+      .minReplicas(1)
+      .hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] });
+    expect(later.definition.balancer).toBe(true);
+    expect(later.definition.minReplicas).toBe(1);
+    expect(later.definition.servers).toHaveLength(1);
+  });
+
   it('sets minReplicas immutably and keeps it across add() and balancer()', () => {
     const a = server('app-a');
     const b = server('app-b');

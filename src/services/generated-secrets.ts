@@ -4,6 +4,7 @@ import { UNRESOLVED_SECRET } from '../shared/secrets.js';
 import { importConfigModule, loadConfig } from '../config/loader.js';
 import { isComposition, runCompose } from '../compose/compile.js';
 import { readProjectName } from '../config/project-name.js';
+import { readProviderState } from '../config/provider-state.js';
 import { SshConnection } from '../infrastructure/ssh/connection.js';
 import { ui } from '../cli/ui.js';
 
@@ -106,13 +107,19 @@ async function resolveConfig(cwd: string, configPath?: string): Promise<Shipnode
   }
   const projectName = await readProjectName(cwd);
   const defaultRemotePath = '/var/www/' + projectName;
-  const first = runCompose(raw, { secrets: 'required', defaultRemotePath });
+  const providerServers = (await readProviderState(cwd)).fleets;
+  const first = runCompose(raw, { secrets: 'required', defaultRemotePath, providerServers });
   const pending = pendingGeneratedSecrets(first);
   if (pending.length === 0) {
     return first.project === undefined ? { ...first, project: projectName } : first;
   }
   const passwords = await resolveGeneratedSecrets(first, sshConnect);
-  const resolved = runCompose(raw, { secrets: 'required', passwords, defaultRemotePath });
+  const resolved = runCompose(raw, {
+    secrets: 'required',
+    passwords,
+    defaultRemotePath,
+    providerServers,
+  });
   return resolved.project === undefined ? { ...resolved, project: projectName } : resolved;
 }
 
