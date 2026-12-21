@@ -58,18 +58,48 @@ An app that ran on one server and now runs on several is set up and deployed aga
 | `user` | no | SSH user ShipNode deploys as. Defaults to `deploy`. |
 | `identityFile` | no | Path to the private key to connect with. |
 
+## The DigitalOcean provider
+
+```ts
+import { digitalocean, fleet } from '@devalade/shipnode';
+
+const web = fleet('web')
+  .provider(digitalocean({ size: 's-2vcpu-4gb', region: 'fra1', sshKeys: ['laptop'] }))
+  .balancer();
+```
+
+```bash
+export DIGITALOCEAN_ACCESS_TOKEN=...   # an API token with read and write access
+```
+
+| Setting | Required | Purpose |
+|---|---|---|
+| `size` | yes | Droplet size, for example `s-2vcpu-4gb`. There is no default. |
+| `region` | yes | Region, for example `fra1`. There is no default. |
+| `sshKeys` | yes | Names of SSH keys already added to your DigitalOcean account. |
+| `image` | no | Defaults to `ubuntu-24-04-x64`. |
+| `vpc` | no | UUID of an existing VPC. Servers join it and talk to each other on private addresses. |
+| `user` | no | SSH user ShipNode deploys as. Defaults to `deploy`. |
+| `identityFile` | no | Path to the private key to connect with. |
+
+The project name (from `package.json`) and the fleet name must use lowercase letters, digits, `-` or `_`, because ShipNode puts them in a DigitalOcean tag.
+
+This provider is tested against DigitalOcean's documented API, but it has not created real droplets yet. Try it on a small fleet first.
+
+## Replicas and your own servers
+
 An app on a fleet with a provider must say `.replicas(n)` or `.autoscale(...)`. With `.balancer()` it needs at least two: `.replicas(2)` or `autoscale({ min: 2, ... })`. The fleet gets as many servers as its most demanding app. A fleet can also hold servers you added yourself with `.add()`; they count towards the total and `scale` never touches them.
 
 ## What it will and will not touch
 
-- **Your token** is read from `HCLOUD_TOKEN` and is never written to a file.
-- **Labels decide ownership.** Every server `scale` creates is labelled with the project and the fleet. It only lists and only deletes servers that carry both labels.
+- **Your token** is read from `HCLOUD_TOKEN` or `DIGITALOCEAN_ACCESS_TOKEN` and is never written to a file.
+- **Labels decide ownership.** Every server `scale` creates is labelled (tagged, at DigitalOcean) with the project and the fleet. It only lists and only deletes servers that carry that mark.
 - **`shipnode deploy` never creates or deletes a server.** If a fleet is short, deploy stops and tells you to run `scale`.
 - **Deleting asks first.** Without a terminal, nothing is deleted unless you pass `--yes`.
 
 ## When a step fails
 
-A new server carries the label `shipnode.pending` at Hetzner (other providers keep their own mark) until it is set up, deployed and in the balancer. If a step fails, run `shipnode scale` again: it finishes pending servers first. A server created with `--no-deploy` stays pending until a run without that flag. A pending server is never deleted for being pending.
+A new server carries the label `shipnode.pending` at Hetzner or the tag `shipnode:pending` at DigitalOcean until it is set up, deployed and in the balancer. If a step fails, run `shipnode scale` again: it finishes pending servers first. A server created with `--no-deploy` stays pending until a run without that flag. A pending server is never deleted for being pending.
 
 ## The state files
 
@@ -97,7 +127,7 @@ A new server carries the label `shipnode.pending` at Hetzner (other providers ke
 
 ## Other providers
 
-`scale` talks to a small contract, not to Hetzner. A provider is a plain object with four operations: list the servers this project and fleet own, create one, mark it ready, destroy one.
+`scale` talks to a small contract, not to one cloud. A provider is a plain object with four operations: list the servers this project and fleet own, create one, mark it ready, destroy one.
 
 ```ts
 import type { ServerProvider } from '@devalade/shipnode';

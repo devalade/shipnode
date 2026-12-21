@@ -24,20 +24,7 @@ export class HetznerHttp extends Context.Service<HetznerHttp, {
   ) => Effect.Effect<HetznerResponse, HetznerApiError | HetznerUnexpectedResponse>;
 }>()('shipnode/hetzner/HetznerHttp') {}
 
-/** Waiting, so tests do not have to. */
-export class Sleep extends Context.Service<Sleep, {
-  readonly sleep: (ms: number) => Effect.Effect<void>;
-}>()('shipnode/hetzner/Sleep') {}
-
-export function sleepFrom(sleep: (ms: number) => Promise<void>): Sleep['Service'] {
-  return { sleep: (ms) => Effect.promise(() => sleep(ms)) };
-}
-
-export function realSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
+export { realSleep, Sleep, sleepFrom } from '../provider/sleep.js';
 
 function parseJson(text: string): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
   try {
