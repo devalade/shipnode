@@ -78,7 +78,7 @@ Each pass also changes `.shipnode/known_hosts`, the host keys of the servers it 
 ## What to know before you turn it on
 
 - **It deletes servers without asking**, because nobody is there to answer. It only ever deletes servers that carry ShipNode's labels for this project and fleet.
-- **It follows load. It does not replace a dead server.** A server that stops answering is left out of the measurement and stays in the fleet.
+- **It leaves a dead server in the fleet, unless you set `replaceAfter`.** A server that stops answering is left out of the measurement. See below.
 - **A new server whose setup or deploy fails is retried.** It stays marked as pending at the provider, the run fails, and the next run finishes it before measuring. It is not deleted, so watch for runs that keep failing.
 - **It reacts in minutes.** The schedule, plus the time to create a server and deploy to it.
 - **`shipnode scale` leaves the count alone** while it is between `min` and `max`.
@@ -92,3 +92,17 @@ Each pass also changes `.shipnode/known_hosts`, the host keys of the servers it 
 | `--json` | Print the decision as JSON. Changes nothing. |
 | `--no-deploy` | Create or delete servers without setup or deploy. |
 | `--config <path>` | Use a non-default config file. |
+
+## Replace dead servers
+
+```ts
+backend('api').on(web).autoscale({ min: 2, max: 6, load: 70, replaceAfter: 3 })
+```
+
+With `replaceAfter: 3`, a server that is dead for 3 passes in a row is replaced: a new one is created, set up, deployed and put in the balancer, and then the dead one is deleted.
+
+- A server counts as dead when SSH fails and ports 22 and 80 do not answer either. A server that only refuses SSH is reported, not replaced.
+- Nothing is replaced unless another server of the fleet answers in the same pass.
+- One server is replaced per pass.
+- The server that hosts the balancer is never replaced, because your DNS points at its address. The pass tells you when it is dead. Servers added with `.add()` are never replaced either.
+- For a moment the fleet has one server more than usual, so your account needs room for it.

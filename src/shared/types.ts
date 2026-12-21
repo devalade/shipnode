@@ -301,7 +301,7 @@ export interface ShipnodeApp {
    * Limits for shipnode autoscale: the server count of this app's provider fleet
    * moves between min and max to keep the 5-minute load per core near `load` percent.
    */
-  autoscale?: { min: number; max: number; load: number };
+  autoscale?: { min: number; max: number; load: number; replaceAfter?: number };
   appRoot?: string;
   /**
    * Upload only the listed runtime paths built on the developer's machine and

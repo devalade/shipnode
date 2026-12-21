@@ -27,6 +27,7 @@ All notable changes to `@devalade/shipnode` will be documented here.
 - A one-server config is now a few lines: `defineConfig([server('1.2.3.4'), backend('shop').domain('api.example.com').connect(postgres())])`. `server()` takes an IP address or hostname directly, `postgres()` and `redis()` need no name, `.on()` and `.port()` are optional, and `shipnode init` writes this form.
 - `.autoscale({ min, max, load })` on an app and `shipnode autoscale`: one pass that measures the 5-minute load per core on a Hetzner fleet and adds or removes servers between the limits. Meant to run on a schedule; it deletes servers without asking.
 - `fleet.provider(hetzner({ type, location, sshKeys }))` and `shipnode scale`: a fleet whose servers ShipNode creates and deletes through a provider (Hetzner Cloud is built in; others plug in through the provider contract) to match the `.replicas(n)` its apps ask for. Opt-in; needs `HCLOUD_TOKEN`. `deploy` never creates or deletes a server.
+- `.autoscale({ ..., replaceAfter: 3 })`: `shipnode autoscale` replaces a server that is dead for that many passes in a row. Off without it (ADR 0027).
 - `.port(n)` on `postgres()` and `redis()`: a server can run more than one of each.
 - `shipnode scale` and `shipnode autoscale` turn on the firewall of every server they create, before the first deploy (ADR 0026).
 - `shipnode prune` removes apps, balancer sites and accessory containers the config no longer places on a server. Deploy marks what it creates with the project name, and prune only removes what carries this project's mark.

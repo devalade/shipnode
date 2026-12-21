@@ -89,6 +89,7 @@ function fakeOps(answers: Record<string, number | undefined>): { ops: AutoscaleO
         measured.push(server);
         return Effect.succeed(answers[server]);
       },
+      reachable: () => Effect.succeed(true),
       now: () => Effect.succeed(new Date('2026-06-01T12:00:00Z')),
       log: () => Effect.void,
     },

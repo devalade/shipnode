@@ -179,6 +179,16 @@ describe('scale through a provider that is not Hetzner', () => {
     expect(fake.calls.connect[0]).toEqual({ project: 'shop', fleet: 'web', env: {} });
   });
 
+  it('says a provider without setSilentPasses cannot count, and never changes an unlisted server', async () => {
+    const fake = fakeProvider();
+    const f = provided(fake, 1);
+    const run = ops();
+    expect(await runScale(run.ops.canCountSilence(f), run.ops)).toBe(false);
+    await expect(
+      runScale(run.ops.setSilentPasses(providedServer('other', 'zz'), 1, f), run.ops),
+    ).rejects.toThrow('refusing to change other');
+  });
+
   it('leaves a created server pending when its setup fails', async () => {
     const fake = fakeProvider();
     const f = provided(fake, 1);

@@ -257,6 +257,8 @@ export interface AutoscaleOptions {
   readonly max: number;
   /** The 5-minute load per core, in percent, the count tries to keep. */
   readonly load: number;
+  /** Replace a server that was dead this many passes in a row. Off without it. */
+  readonly replaceAfter?: number;
 }
 
 export interface AppDefinition {
@@ -325,7 +327,12 @@ abstract class AppBase<Self> {
   autoscale(options: AutoscaleOptions): Self {
     return this.withDefinition({
       ...this.definition,
-      autoscale: { min: options.min, max: options.max, load: options.load },
+      autoscale: {
+        min: options.min,
+        max: options.max,
+        load: options.load,
+        ...(options.replaceAfter === undefined ? {} : { replaceAfter: options.replaceAfter }),
+      },
     });
   }
 

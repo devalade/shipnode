@@ -129,8 +129,9 @@ export function applyScale(input: ApplyScaleInput): Effect.Effect<ScaleReport, S
     }
 
     // DOWN: out of the state file first, so the config no longer places anything on them.
+    // `live` holds the servers created above too: a replacement creates and removes at once.
     if (removing) {
-      yield* ops.saveState(fleet.name, stateFromServers(plan.keep));
+      yield* ops.saveState(fleet.name, stateFromServers(live.filter((server) => !removeIds.has(server.id))));
     }
 
     // What moved, according to the config the state file now describes.

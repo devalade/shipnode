@@ -1,8 +1,9 @@
-import type { ProviderFleet } from '../../compose/provider-fleets.js';
+import { replaceAfterOf, type ProviderFleet } from '../../compose/provider-fleets.js';
 import { loadProviderFleets } from '../../config/loader.js';
 import { readProjectName } from '../../config/project-name.js';
 import { readProviderState, stateFromServers, type ProviderServer } from '../../config/provider-state.js';
 import { autoscalePass, type AutoscaleDecision } from '../../domain/autoscale/pass.js';
+import { checkSilent, chooseReplacement, type Replacement } from '../../domain/autoscale/replace.js';
 import { liveAutoscaleOps, runAutoscale } from '../../domain/autoscale/run.js';
 import { applyScale, type ScaleReport } from '../../domain/scale/apply.js';
 import { planScale, type ScalePlan } from '../../domain/scale/plan.js';
@@ -22,6 +23,8 @@ interface FleetResult {
   readonly decision: AutoscaleDecision | undefined;
   readonly create: string[];
   readonly remove: string[];
+  /** The dead server this pass replaces, or would replace. */
+  readonly replace?: string | undefined;
   /** Pending servers a real run would finish first. */
   readonly finish: string[];
   /** Why nothing was measured or decided, when that is so. */
@@ -119,7 +122,6 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
     project,
     env: process.env,
   });
-  const autoOps = liveAutoscaleOps({ cwd, configPath: options.config });
   const preview = options.dryRun === true || options.json === true;
   const quiet = options.json === true;
   const say = (line: string): void => {
@@ -130,7 +132,20 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
   const stored = preview ? await readProviderState(cwd) : undefined;
   const results: FleetResult[] = [];
 
+  // Checked for every fleet before anything changes.
   for (const fleet of selected) {
+    if (replaceAfterOf(fleet) !== undefined && !(await runScale(scaleOps.canCountSilence(fleet), scaleOps))) {
+      throw new Error(
+        `fleet ${fleet.name}: replaceAfter needs a provider that counts dead passes, and ${fleet.provider.name} has no setSilentPasses; nothing was changed`,
+      );
+    }
+  }
+
+  for (const fleet of selected) {
+    // One per fleet: it loads the config once, after this fleet's state is written.
+    const autoOps = liveAutoscaleOps({ cwd, configPath: options.config });
+    const replaceAfter = replaceAfterOf(fleet);
+    let finishedNow: string[] = [];
     let live = await runScale(scaleOps.listLive(fleet), scaleOps);
     let servers = [...fleet.fixedServers, ...live.map((server) => server.name)];
 
@@ -149,6 +164,7 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
           scaleOps,
         );
         printReport(finished);
+        finishedNow = finished.finished;
         live = await runScale(scaleOps.listLive(fleet), scaleOps);
         servers = [...fleet.fixedServers, ...live.map((server) => server.name)];
         recorded = stateFromServers(live);
@@ -178,8 +194,48 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
       say(`no answer from ${name}`);
     }
 
-    const plan = planScale({ project, fleet, recorded, live, wantedTotal: decision.wanted });
-    if (plan.remove.length > 0 && plan.keep.length + fleet.fixedServers.length < limits(fleet).min) {
+    let replacement: Replacement | undefined;
+    if (replaceAfter !== undefined) {
+      const silent = await runAutoscale(
+        checkSilent({ live, silent: decision.silent, replaceAfter, count: !preview }),
+        autoOps,
+      );
+      if (!preview) {
+        for (const server of live) {
+          if (decision.answered.includes(server.name) && (server.silentPasses ?? 0) > 0) {
+            await runScale(scaleOps.setSilentPasses(server, 0, fleet), scaleOps);
+          }
+        }
+        for (const item of silent) {
+          if (item.dead) {
+            await runScale(scaleOps.setSilentPasses(item.server, item.passes, fleet), scaleOps);
+            say(`${item.server.name} does not answer (pass ${item.passes} of ${replaceAfter} before it is replaced)`);
+          } else {
+            say(`${item.server.name} is up but refuses SSH`);
+          }
+        }
+      }
+      const choice = chooseReplacement({
+        project,
+        fleet,
+        live,
+        silent,
+        answered: decision.answered,
+        replaceAfter,
+        finished: finishedNow.length > 0 || (preview && options.deploy !== false && pending.length > 0),
+      });
+      if (choice.balancer !== undefined) {
+        say(`${choice.balancer} is dead and hosts the balancer: it is never replaced, fix it by hand`);
+      }
+      if (choice.replacement !== undefined && options.deploy === false) {
+        say(`${choice.replacement.old.name} is not replaced with --no-deploy`);
+      } else {
+        replacement = choice.replacement;
+      }
+    }
+
+    const plan = replacement?.plan ?? planScale({ project, fleet, recorded, live, wantedTotal: decision.wanted });
+    if (replacement === undefined && plan.remove.length > 0 && plan.keep.length + fleet.fixedServers.length < limits(fleet).min) {
       throw new Error(`refusing to take fleet ${fleet.name} below its minimum of ${limits(fleet).min} servers; nothing was changed`);
     }
     // A preview finishes nothing; it says what a real run would finish first.
@@ -189,12 +245,16 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
       decision,
       create: plan.create,
       remove: plan.remove.map((server) => server.name),
+      replace: replacement?.old.name,
       finish,
       skipped: undefined,
     });
 
     if (preview) {
       if (!quiet) {
+        if (replacement !== undefined) {
+          console.log(`  would replace: ${replacement.old.name}`);
+        }
         printPreview(plan, finish);
       }
       continue;
@@ -208,6 +268,10 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
       scaleOps,
     );
     printReport(report);
+    const created = plan.create[0] ?? finishedNow[0];
+    if (replacement !== undefined && created !== undefined && report.removed.includes(replacement.old.name)) {
+      ui.success(`Replaced ${replacement.old.name} with ${created}`);
+    }
   }
 
   if (quiet) {
@@ -221,6 +285,7 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
       silent: result.decision?.silent,
       create: result.create,
       remove: result.remove,
+      replace: result.replace,
       finish: result.finish,
       pending: result.decision?.pending,
       skipped: result.skipped,

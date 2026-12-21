@@ -99,6 +99,23 @@ function writes(requests: Request[]): Request[] {
   return requests.filter((request) => request.method !== 'GET');
 }
 
+describe('hetzner(): the dead-pass count', () => {
+  it('stores it as a label, keeps every other label, and removes it at 0', async () => {
+    const labels = { ...OURS, team: 'a' };
+    const api = fakeApi([{ id: 1, name: 'shop-web-1', labels }]);
+    const session = await hetzner(OPTIONS, { fetch: api.fetch, sleep: noSleep }).connect(context());
+    const [first] = await session.list();
+    if (first === undefined || session.setSilentPasses === undefined) {
+      throw new Error('expected a server and setSilentPasses');
+    }
+    await session.setSilentPasses(first, 2);
+    expect(api.servers.get(1)?.labels).toEqual({ ...labels, 'shipnode.silent': '2' });
+    expect((await session.list())[0]?.silentPasses).toBe(2);
+    await session.setSilentPasses(first, 0);
+    expect(api.servers.get(1)?.labels).toEqual(labels);
+  });
+});
+
 describe('hetzner(): the settings', () => {
   it('is named hetzner and logs in as deploy by default', () => {
     const provider = hetzner(OPTIONS);

@@ -316,6 +316,14 @@ function validateAutoscale(
     });
     return;
   }
+  const { replaceAfter } = autoscale;
+  if (replaceAfter !== undefined && (!isWhole(replaceAfter) || replaceAfter < 2)) {
+    issues.push({
+      resource: app.id,
+      message: 'autoscale replaceAfter needs a whole number of 2 or more',
+      hint: 'call .autoscale({ min: 2, max: 6, load: 70, replaceAfter: 3 })',
+    });
+  }
   const fleetMin = target.definition.minReplicas;
   if (fleetMin !== undefined && min <= fleetMin) {
     issues.push({
@@ -775,7 +783,8 @@ function compileApp(
       input.minReplicas = minReplicas;
     }
     if (def.autoscale !== undefined) {
-      input.autoscale = { min: def.autoscale.min, max: def.autoscale.max, load: def.autoscale.load };
+      const { min, max, load, replaceAfter } = def.autoscale;
+      input.autoscale = { min, max, load, ...(replaceAfter === undefined ? {} : { replaceAfter }) };
     }
     if (def.source !== undefined) {
       input.appRoot = def.source;

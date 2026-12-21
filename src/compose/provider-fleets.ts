@@ -15,7 +15,27 @@ export interface ProviderFleet {
   fixedServers: string[];
   minReplicas: number | undefined;
   balancer: boolean;
+  /** The server named by `.balancer(server(...))`; absent for `.balancer()`, which means the first member. */
+  balancerServer?: string;
   apps: { name: string; replicas: number | undefined; autoscale: AutoscaleOptions | undefined }[];
+}
+
+/**
+ * The passes a server has to be dead before it is replaced: the highest over the
+ * autoscaled apps, and only when every one of them sets it.
+ */
+export function replaceAfterOf(fleet: ProviderFleet): number | undefined {
+  let highest: number | undefined;
+  for (const app of fleet.apps) {
+    if (app.autoscale === undefined) {
+      continue;
+    }
+    if (app.autoscale.replaceAfter === undefined) {
+      return undefined;
+    }
+    highest = Math.max(highest ?? 0, app.autoscale.replaceAfter);
+  }
+  return highest;
 }
 
 /**
@@ -86,6 +106,7 @@ export function listProviderFleets(value: Composition): ProviderFleet[] {
       fixedServers: fleet.definition.servers.map((server) => server.name),
       minReplicas: fleet.definition.minReplicas,
       balancer: fleet.definition.balancer !== undefined,
+      ...(typeof fleet.definition.balancer === 'object' ? { balancerServer: fleet.definition.balancer.name } : {}),
       apps: onFleet,
     });
   }

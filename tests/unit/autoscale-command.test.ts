@@ -86,6 +86,8 @@ interface Fake {
   scale: ScaleOps['Service'];
   auto: AutoscaleOps['Service'];
   calls: string[];
+  /** Server names whose ports 22 and 80 are both closed. */
+  dead: Set<string>;
 }
 
 /**
@@ -98,6 +100,7 @@ function fake(
   after?: ProvidedServer[],
 ): Fake {
   const calls: string[] = [];
+  const dead = new Set<string>();
   let listed = 0;
   const record = <A>(label: string, value: A): Effect.Effect<A> => {
     calls.push(label);
@@ -111,6 +114,8 @@ function fake(
     create: (name) => record(`create:${name}`, live(Number(name.split('-').pop()))),
     markReady: (server) => record(`markReady:${server.name}`, undefined),
     destroy: (server) => record(`destroy:${server.name}`, undefined),
+    canCountSilence: () => Effect.succeed(true),
+    setSilentPasses: (server, passes) => record(`silent:${server.name}:${passes}`, undefined),
     saveState: (name, saved) => record(`saveState:${name}:${saved.map((entry) => entry.name).join(',')}`, undefined),
     placements: () => record('placements', { api: [], web: [] }),
     waitForSsh: (server) => record(`waitForSsh:${server.name}`, undefined),
@@ -127,10 +132,14 @@ function fake(
       const answer = typeof load === 'object' ? load[server] : load;
       return Effect.succeed(answer);
     },
+    reachable: (server) => {
+      calls.push(`reachable:${server}`);
+      return Effect.succeed(!dead.has(server));
+    },
     now: () => Effect.succeed(new Date('2026-06-01T12:00:00Z')),
     log: () => Effect.void,
   };
-  return { scale, auto, calls };
+  return { scale, auto, calls, dead };
 }
 
 function use(f: Fake): void {
@@ -455,6 +464,113 @@ describe('cmdAutoscale: a pass', () => {
     expect(output).toContain('fleet web: 2 server(s)');
     expect(changes(f.calls)).toEqual([]);
     expect(process.exitCode).toBeUndefined();
+  });
+});
+
+describe('cmdAutoscale: replacing dead servers', () => {
+  const opted = (): ProviderFleet =>
+    fleet({ apps: [{ name: 'api', replicas: undefined, autoscale: { ...LIMITS, replaceAfter: 3 } }] });
+  const silentFor = (index: number, passes: number): ProvidedServer => ({ ...live(index), silentPasses: passes });
+  const counts = (calls: string[]): string[] => calls.filter((call) => call.startsWith('silent:'));
+  const answers = (...down: number[]): Record<string, number | undefined> =>
+    Object.fromEntries([1, 2, 3, 4].map((i) => [`shop-web-${i}`, down.includes(i) ? undefined : 70]));
+
+  function setup(servers: ProvidedServer[], down: number[], deadOnes: number[] = down, after?: ProvidedServer[]): Fake {
+    mocks.loadProviderFleets.mockResolvedValue([opted()]);
+    const f = fake(servers, answers(...down), after);
+    for (const index of deadOnes) {
+      f.dead.add(`shop-web-${index}`);
+    }
+    use(f);
+    return f;
+  }
+
+  it('never counts or deletes without replaceAfter', async () => {
+    const f = fake([live(1), silentFor(2, 9), live(3)], answers(2));
+    f.dead.add('shop-web-2');
+    use(f);
+    await cmdAutoscale(process.cwd(), undefined, {});
+    expect(counts(f.calls)).toEqual([]);
+    expect(destroys(f.calls)).toEqual([]);
+    expect(f.calls.some((call) => call.startsWith('reachable:'))).toBe(false);
+  });
+
+  it('counts a dead server and says which pass it is', async () => {
+    const f = setup([live(1), silentFor(2, 1), live(3)], [2]);
+    await cmdAutoscale(process.cwd(), undefined, {});
+    expect(counts(f.calls)).toEqual(['silent:shop-web-2:2']);
+    expect(output).toContain('shop-web-2 does not answer (pass 2 of 3 before it is replaced)');
+    expect(destroys(f.calls)).toEqual([]);
+  });
+
+  it('never counts or replaces a server that only refuses SSH', async () => {
+    const f = setup([live(1), silentFor(2, 3), live(3)], [2], []);
+    await cmdAutoscale(process.cwd(), undefined, {});
+    expect(counts(f.calls)).toEqual([]);
+    expect(creates(f.calls)).toEqual([]);
+    expect(destroys(f.calls)).toEqual([]);
+    expect(output).toContain('shop-web-2 is up but refuses SSH');
+  });
+
+  it('resets the count of a server that answers again', async () => {
+    const f = setup([live(1), silentFor(2, 2), live(3)], []);
+    await cmdAutoscale(process.cwd(), undefined, {});
+    expect(counts(f.calls)).toEqual(['silent:shop-web-2:0']);
+  });
+
+  it('replaces it: create first, destroy last', async () => {
+    const f = setup([live(1), silentFor(2, 2), live(3)], [2]);
+    await cmdAutoscale(process.cwd(), undefined, {});
+    expect(creates(f.calls)).toEqual(['create:shop-web-4']);
+    expect(destroys(f.calls)).toEqual(['destroy:shop-web-2']);
+    expect(f.calls.at(-1)).toBe('destroy:shop-web-2');
+    expect(mocks.ui.success).toHaveBeenCalledWith('Replaced shop-web-2 with shop-web-4');
+  });
+
+  it('replaces one server per pass', async () => {
+    const f = setup([live(1), silentFor(2, 3), silentFor(3, 3), live(4)], [2, 3]);
+    await cmdAutoscale(process.cwd(), undefined, {});
+    expect(creates(f.calls)).toHaveLength(1);
+    expect(destroys(f.calls)).toEqual(['destroy:shop-web-2']);
+  });
+
+  it('never replaces the balancer host', async () => {
+    const f = setup([silentFor(1, 3), live(2), live(3)], [1]);
+    await cmdAutoscale(process.cwd(), undefined, {});
+    expect(creates(f.calls)).toEqual([]);
+    expect(destroys(f.calls)).toEqual([]);
+    expect(output).toContain('shop-web-1 is dead and hosts the balancer');
+  });
+
+  it('replaces nothing when no other server answers', async () => {
+    const f = setup([silentFor(1, 3), silentFor(2, 3)], [1, 2]);
+    await cmdAutoscale(process.cwd(), undefined, {});
+    expect(creates(f.calls)).toEqual([]);
+    expect(destroys(f.calls)).toEqual([]);
+  });
+
+  it('only removes the dead one once a half-finished replacement is finished', async () => {
+    const before = [live(1), silentFor(2, 3), live(3), pending(4)];
+    const f = setup(before, [2], [2], [live(1), silentFor(2, 3), live(3), live(4)]);
+    await cmdAutoscale(process.cwd(), undefined, {});
+    expect(creates(f.calls)).toEqual([]);
+    expect(destroys(f.calls)).toEqual(['destroy:shop-web-2']);
+  });
+
+  it('changes nothing in a preview and names the server', async () => {
+    const f = setup([live(1), silentFor(2, 3), live(3)], [2]);
+    await cmdAutoscale(process.cwd(), undefined, { dryRun: true });
+    expect(output).toContain('would replace: shop-web-2');
+    expect(changes(f.calls)).toEqual([]);
+    expect(counts(f.calls)).toEqual([]);
+  });
+
+  it('fails clearly, before any change, when the provider cannot count', async () => {
+    const f = setup([live(1), live(2)], []);
+    mocks.liveScaleOps.mockReturnValue({ ...f.scale, canCountSilence: () => Effect.succeed(false) });
+    await cmdAutoscale(process.cwd(), undefined, {});
+    expect(mocks.ui.error).toHaveBeenCalledWith(expect.stringContaining('has no setSilentPasses'));
+    expect(changes(f.calls)).toEqual([]);
   });
 });
 

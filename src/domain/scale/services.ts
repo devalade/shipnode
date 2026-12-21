@@ -19,6 +19,10 @@ export class ScaleOps extends Context.Service<ScaleOps, {
    */
   readonly markReady: (server: ProvidedServer, fleet: ProviderFleet) => Effect.Effect<void, ScaleFailed>;
   readonly destroy: (server: ProvidedServer, fleet: ProviderFleet) => Effect.Effect<void, ScaleFailed>;
+  /** Whether the fleet's provider can store the dead-pass count. */
+  readonly canCountSilence: (fleet: ProviderFleet) => Effect.Effect<boolean, ScaleFailed>;
+  /** Store the dead-pass count of a server at the provider; 0 removes it. */
+  readonly setSilentPasses: (server: ProvidedServer, passes: number, fleet: ProviderFleet) => Effect.Effect<void, ScaleFailed>;
   /** Write the fleet's servers to `.shipnode/servers.json`. */
   readonly saveState: (fleet: string, servers: ProviderServer[]) => Effect.Effect<void, ScaleFailed>;
   /** App name -> server names, from the config on disk now. An app the config cannot place has no key. */

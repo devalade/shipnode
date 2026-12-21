@@ -12,6 +12,7 @@ import {
   isValidLabelValue,
   listServers,
   PENDING_LABEL,
+  SILENT_LABEL,
   updateLabels,
   waitForServer,
   type HetznerServer,
@@ -116,7 +117,9 @@ export function hetzner(options: HetznerOptions, providerDeps: HetznerProviderDe
       const provided = (server: HetznerServer, id: number | undefined): ProvidedServer => {
         known.set(String(server.id), server);
         const privateIp = id === undefined ? undefined : server.privateIps.find((entry) => entry.network === id)?.ip;
+        const silent = Number(server.labels[SILENT_LABEL]);
         return {
+          ...(Number.isInteger(silent) && silent > 0 ? { silentPasses: silent } : {}),
           id: String(server.id),
           name: server.name,
           host: server.ipv4,
@@ -182,6 +185,22 @@ export function hetzner(options: HetznerOptions, providerDeps: HetznerProviderDe
             if (key !== PENDING_LABEL) {
               labels[key] = value;
             }
+          }
+          const updated = await runHetzner(updateLabels(remembered.id, labels), deps);
+          known.set(server.id, updated);
+        },
+
+        setSilentPasses: async (server, passes) => {
+          const remembered = owned(server, 'change');
+          // Hetzner replaces the whole label set, so every other label is sent back.
+          const labels: Record<string, string> = {};
+          for (const [key, value] of Object.entries(remembered.labels)) {
+            if (key !== SILENT_LABEL) {
+              labels[key] = value;
+            }
+          }
+          if (passes > 0) {
+            labels[SILENT_LABEL] = String(passes);
           }
           const updated = await runHetzner(updateLabels(remembered.id, labels), deps);
           known.set(server.id, updated);

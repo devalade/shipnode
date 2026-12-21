@@ -7,6 +7,11 @@ export class AutoscaleOps extends Context.Service<AutoscaleOps, {
    * server cannot be reached or its answer does not parse. Never fails.
    */
   readonly measure: (server: string) => Effect.Effect<number | undefined, never>;
+  /**
+   * False only when TCP connects to port 22 and to port 80 of the server both
+   * fail. True when it cannot be told. Never fails.
+   */
+  readonly reachable: (server: string) => Effect.Effect<boolean, never>;
   readonly now: () => Effect.Effect<Date, never>;
   readonly log: (line: string) => Effect.Effect<void, never>;
 }>()('shipnode/autoscale/AutoscaleOps') {}

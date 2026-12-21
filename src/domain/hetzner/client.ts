@@ -16,6 +16,9 @@ export const FLEET_LABEL = 'shipnode.fleet';
  */
 export const PENDING_LABEL = 'shipnode.pending';
 
+/** Autoscale passes in a row the server was dead. Absent when 0. */
+export const SILENT_LABEL = 'shipnode.silent';
+
 export interface HetznerServer {
   id: number;
   name: string;

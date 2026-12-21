@@ -301,6 +301,7 @@ export const ShipnodeAppSchema = z.object({
     min: z.number().int().min(1),
     max: z.number().int().min(1),
     load: z.number().int().min(1).max(100),
+    replaceAfter: z.number().int().min(2).optional(),
   }).refine((limits) => limits.max >= limits.min, { message: 'autoscale max must be at least min', path: ['max'] }).optional(),
   appRoot: z.string().optional(),
   prebuilt: PrebuiltConfigSchema.optional(),

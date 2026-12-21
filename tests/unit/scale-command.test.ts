@@ -76,6 +76,8 @@ function fakeOps(servers: ProvidedServer[]): Fake {
     create: (name) => record(`create:${name}`, live(Number(name.split('-').pop()))),
     markReady: (server) => record(`markReady:${server.name}`, undefined),
     destroy: (server) => record(`destroy:${server.name}`, undefined),
+    canCountSilence: () => Effect.succeed(true),
+    setSilentPasses: (server, passes) => record(`silent:${server.name}:${passes}`, undefined),
     saveState: (name, saved) => record(`saveState:${name}:${saved.map((entry) => entry.name).join(',')}`, undefined),
     placements: () => record('placements', {}),
     waitForSsh: (server) => record(`waitForSsh:${server.name}`, undefined),

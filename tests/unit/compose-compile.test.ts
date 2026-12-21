@@ -2241,6 +2241,20 @@ describe('autoscaled apps on provider fleets', () => {
     expect(issues.map((issue) => issue.message)).toContain('minReplicas(2) must be lower than its 2 replicas');
   });
 
+  it.each([1, 2.5, Number.NaN])('refuses replaceAfter %s', async (replaceAfter) => {
+    const web = fleet('web').provider(hetzner(options)).balancer();
+    const api = backend('api').on(web).autoscale({ ...limits, replaceAfter }).domain('api.example.com');
+    expect((await compileIssues(composition([api]), state(2))).map((issue) => issue.message)).toEqual([
+      'autoscale replaceAfter needs a whole number of 2 or more',
+    ]);
+  });
+
+  it('carries replaceAfter into the config', () => {
+    const web = fleet('web').provider(hetzner(options)).balancer();
+    const api = backend('api').on(web).autoscale({ ...limits, replaceAfter: 3 }).domain('api.example.com');
+    expect(runCompose(composition([api]), state(2)).apps[0]?.autoscale).toEqual({ ...limits, replaceAfter: 3 });
+  });
+
   it('is accepted by the app schema only with whole limits in range', () => {
     const parse = (autoscale: unknown) => ShipnodeAppSchema.safeParse({ name: 'api', autoscale }).success;
     expect(parse({ min: 1, max: 1, load: 1 })).toBe(true);

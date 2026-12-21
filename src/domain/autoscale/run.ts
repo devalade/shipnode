@@ -1,3 +1,4 @@
+import { createConnection } from 'node:net';
 import { Cause, Effect, Exit } from 'effect';
 import { loadConfig } from '../../config/loader.js';
 import { SshConnection } from '../../infrastructure/ssh/connection.js';
@@ -24,6 +25,21 @@ export async function runAutoscale<A>(
     throw new Error(describeAutoscaleError(error));
   }
   throw error;
+}
+
+const CONNECT_TIMEOUT_MS = 5000;
+
+function connects(host: string, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host, port });
+    const done = (open: boolean): void => {
+      socket.destroy();
+      resolve(open);
+    };
+    socket.setTimeout(CONNECT_TIMEOUT_MS, () => done(false));
+    socket.once('connect', () => done(true));
+    socket.once('error', () => done(false));
+  });
 }
 
 export interface LiveAutoscaleInput {
@@ -59,6 +75,19 @@ export function liveAutoscaleOps(input: LiveAutoscaleInput): AutoscaleOps['Servi
           return undefined;
         } finally {
           connection.disconnect();
+        }
+      }),
+    reachable: (server) =>
+      Effect.promise(async () => {
+        try {
+          const ssh = (await configOnce()).servers[server];
+          if (ssh === undefined) {
+            return true;
+          }
+          const open = await Promise.all([connects(ssh.host, 22), connects(ssh.host, 80)]);
+          return open.includes(true);
+        } catch {
+          return true;
         }
       }),
     now: () => Effect.sync(() => new Date()),

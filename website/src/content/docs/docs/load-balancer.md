@@ -132,7 +132,7 @@ export default defineConfig([
 - A replica that is already unhealthy can always be deployed, so a first deploy and a repair both go through.
 - `n` must be lower than the number of replicas, because a roll takes one replica at a time. `minReplicas(2)` on two servers is reported when the config loads.
 - `shipnode deploy --ignore-min-replicas` skips the check, for when the deploy is the fix.
-- The check runs only during a deploy. Nothing watches the fleet between deploys, and ShipNode does not replace a dead server.
+- The check runs only during a deploy. Nothing watches the fleet between deploys. A scheduled [`shipnode autoscale`](/docs/commands/autoscale/) can replace a dead server with `replaceAfter`.
 
 ## Bring your own
 

@@ -158,6 +158,21 @@ export function liveScaleOps(input: LiveScaleInput): ScaleOps['Service'] {
           })),
       ),
 
+    canCountSilence: (fleet) =>
+      open(fleet).pipe(Effect.map((opened) => opened.session.setSilentPasses !== undefined)),
+
+    setSilentPasses: (server, passes, fleet) =>
+      open(fleet).pipe(
+        Effect.flatMap((opened) =>
+          attempt('count silent passes', server.name, async () => {
+            guarded(opened, server, 'change');
+            if (opened.session.setSilentPasses === undefined) {
+              throw new Error(`${fleet.provider.name} has no setSilentPasses`);
+            }
+            await opened.session.setSilentPasses(server, passes);
+          })),
+      ),
+
     destroy: (server, fleet) =>
       open(fleet).pipe(
         Effect.flatMap((opened) =>

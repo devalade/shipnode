@@ -105,7 +105,7 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
       },
       {
         name: 'autoscale',
-        signature: 'autoscale(options: { min: number; max: number; load: number }): BackendResource',
+        signature: 'autoscale(options: { min: number; max: number; load: number; replaceAfter?: number }): BackendResource',
         summary: 'Let shipnode autoscale move the provider fleet between min and max servers to keep the 5-minute load per core near load percent.',
       },
       {
@@ -252,7 +252,7 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
       },
       {
         name: 'autoscale',
-        signature: 'autoscale(options: { min: number; max: number; load: number }): FrontendResource',
+        signature: 'autoscale(options: { min: number; max: number; load: number; replaceAfter?: number }): FrontendResource',
         summary: 'Let shipnode autoscale move the provider fleet between min and max servers to keep the 5-minute load per core near load percent.',
       },
       {
@@ -349,7 +349,7 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
       },
       {
         name: 'autoscale',
-        signature: 'autoscale(options: { min: number; max: number; load: number }): WorkerResource',
+        signature: 'autoscale(options: { min: number; max: number; load: number; replaceAfter?: number }): WorkerResource',
         summary: 'Let shipnode autoscale move the provider fleet between min and max servers to keep the 5-minute load per core near load percent.',
       },
       {

@@ -74,6 +74,8 @@ function fakeOps(setup: Setup = {}): { ops: ScaleOps['Service']; calls: string[]
     },
     markReady: (target) => step(`markReady:${target.name}`, undefined),
     destroy: (target) => step(`destroy:${target.name}`, undefined),
+    canCountSilence: () => Effect.succeed(true),
+    setSilentPasses: (target, passes) => step(`silent:${target.name}:${passes}`, undefined),
     saveState: (_fleet, servers: ProviderServer[]) => {
       states.push(servers.map((entry) => entry.name));
       return step('saveState', undefined);
@@ -109,6 +111,33 @@ function planOf(live: ProvidedServer[], wanted: number, f: ProviderFleet = fleet
 }
 
 const calledWith = (calls: string[], prefix: string): string[] => calls.filter((call) => call.startsWith(prefix));
+
+describe('applyScale: replacing a server', () => {
+  const replacing = (): ScalePlan => ({
+    fleet: 'web',
+    wantedProvided: 3,
+    keep: [server(1), server(3)],
+    finish: [],
+    create: NAMES([4]),
+    remove: [server(2)],
+    adopt: [],
+    stale: [],
+  });
+  const options: ScaleOptions = { ...DEFAULTS, yes: true };
+
+  it('destroys last and saves the new server without the dead one', async () => {
+    const { ops, calls, states } = fakeOps();
+    await runScale(applyScale({ plan: replacing(), fleet: fleet(), options }), ops);
+    expect(calls.at(-1)).toBe('destroy:shop-web-2');
+    expect(states.at(-1)).toEqual(NAMES([1, 3, 4]));
+  });
+
+  it.each(['create:shop-web-4', 'setup:shop-web-4'])('destroys nothing when %s fails', async (failOn) => {
+    const { ops, calls } = fakeOps({ failOn });
+    await expect(runScale(applyScale({ plan: replacing(), fleet: fleet(), options }), ops)).rejects.toThrow('boom');
+    expect(calledWith(calls, 'destroy:')).toEqual([]);
+  });
+});
 
 describe('applyScale: scale up', () => {
   it('creates, records each server at once, sets up, deploys on the new servers, then rebalances', async () => {

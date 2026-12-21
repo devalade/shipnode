@@ -18,6 +18,8 @@ export interface ProvidedServer {
   created: string | undefined;
   /** True from creation until `markReady`: created, but not yet set up, deployed and serving. */
   pending: boolean;
+  /** Autoscale passes in a row the server was dead, as stored by `setSilentPasses`; absent means 0. */
+  silentPasses?: number;
 }
 
 /** Who is asking: one project, one fleet, and the environment to read credentials from. */
@@ -73,6 +75,13 @@ export interface ProviderSession {
    * and fleet.
    */
   markReady(server: ProvidedServer): Promise<void>;
+  /**
+   * Store how many passes in a row the server was dead; 0 removes the mark.
+   * Changes that mark only. Rejects, and changes nothing, for a server this
+   * provider does not own for this project and fleet. Optional: without it a
+   * fleet cannot use `replaceAfter`.
+   */
+  setSilentPasses?(server: ProvidedServer, passes: number): Promise<void>;
   /**
    * Delete a server. A server that is already gone counts as deleted. Rejects,
    * and deletes nothing, for a server this provider does not own for this
