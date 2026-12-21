@@ -1,15 +1,15 @@
 ---
 title: shipnode autoscale
-description: Measure load on a Hetzner fleet and add or remove servers between the limits the config sets.
+description: Measure load on a fleet and add or remove servers between the limits the config sets.
 ---
 
 You set limits. `autoscale` measures the load and moves the number of servers between them.
 
 ```ts
-import { backend, defineConfig, fleet } from '@devalade/shipnode';
+import { backend, defineConfig, fleet, hetzner } from '@devalade/shipnode';
 
 const web = fleet('web')
-  .hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] })
+  .provider(hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] }))
   .balancer();
 
 export default defineConfig([
@@ -30,7 +30,7 @@ npx shipnode autoscale
 
 Each run does this once and exits:
 
-1. Lists the fleet's servers at Hetzner and updates `.shipnode/servers.json`.
+1. Lists the fleet's servers at the provider and updates `.shipnode/servers.json`.
 2. Reads the 5-minute load average of each server over SSH, divided by its CPU cores.
 3. Computes `wanted = current × measured ÷ load`, kept between `min` and `max`.
 4. Creates or deletes servers the same way [`shipnode scale`](/docs/commands/scale/) does.
@@ -77,7 +77,7 @@ The count now changes outside your repository. Any other job that deploys should
 
 - **It deletes servers without asking**, because nobody is there to answer. It only ever deletes servers that carry ShipNode's labels for this project and fleet.
 - **It follows load. It does not replace a dead server.** A server that stops answering is left out of the measurement and stays in the fleet.
-- **A new server whose setup or deploy fails is retried.** It stays marked as pending at Hetzner, the run fails, and the next run finishes it before measuring. It is not deleted, so watch for runs that keep failing.
+- **A new server whose setup or deploy fails is retried.** It stays marked as pending at the provider, the run fails, and the next run finishes it before measuring. It is not deleted, so watch for runs that keep failing.
 - **It reacts in minutes.** The schedule, plus the time to create a server and deploy to it.
 - **`shipnode scale` leaves the count alone** while it is between `min` and `max`.
 

@@ -20,7 +20,7 @@ export async function validateWorkspace(cwd: string, configPath?: string): Promi
   try {
     const raw = await importConfigModule(cwd, configPath);
     if (isComposition(raw)) {
-      // A Hetzner fleet takes its servers from .shipnode/servers.json.
+      // A fleet with a provider takes its servers from .shipnode/servers.json.
       const providerServers = (await readProviderState(cwd)).fleets;
       const view = inspectComposition(raw, { providerServers });
       if (!view.ok) {

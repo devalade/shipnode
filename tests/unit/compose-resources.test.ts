@@ -10,6 +10,8 @@ import {
   server,
   worker,
 } from '../../src/compose/resources.js';
+import { hetzner } from '../../src/domain/hetzner/provider.js';
+import { fakeProvider } from '../testing/fake-provider.js';
 
 describe('resource identity', () => {
   it('uses kind:name ids across every resource kind', () => {
@@ -249,26 +251,21 @@ describe('fleet builders', () => {
     ]);
   });
 
-  it('sets hetzner() immutably, copying the options and filling image and user', () => {
-    const keys = ['laptop'];
+  it('sets provider() immutably and keeps the provider object as it is', () => {
+    const { provider } = fakeProvider();
     const base = fleet('web');
-    const provided = base.hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: keys });
-    keys.push('ci');
+    const provided = base.provider(provider);
 
     expect(provided).not.toBe(base);
-    expect(base.definition.hetzner).toBeUndefined();
-    expect(provided.definition.hetzner).toEqual({
-      type: 'cpx22',
-      location: 'nbg1',
-      sshKeys: ['laptop'],
-      image: 'ubuntu-24.04',
-      user: 'deploy',
-    });
-    expect(Object.isFrozen(provided.definition.hetzner)).toBe(true);
+    expect(base.definition.provider).toBeUndefined();
+    expect(provided.definition.provider).toBe(provider);
+    expect(Object.isFrozen(provided.definition)).toBe(true);
+    // The provider is the user's own object: ShipNode never freezes it.
+    expect(Object.isFrozen(provider)).toBe(false);
   });
 
-  it('keeps explicit hetzner() options', () => {
-    const provided = fleet('web').hetzner({
+  it('takes a hetzner() provider and keeps its explicit options', () => {
+    const provided = fleet('web').provider(hetzner({
       type: 'cx22',
       location: 'fsn1',
       sshKeys: ['a', 'b'],
@@ -276,35 +273,30 @@ describe('fleet builders', () => {
       network: 'internal',
       user: 'ops',
       identityFile: '~/.ssh/web',
-    });
+    }));
 
-    expect(provided.definition.hetzner).toEqual({
-      type: 'cx22',
-      location: 'fsn1',
-      sshKeys: ['a', 'b'],
-      image: 'debian-12',
-      network: 'internal',
-      user: 'ops',
-      identityFile: '~/.ssh/web',
-    });
+    expect(provided.definition.provider?.name).toBe('hetzner');
+    expect(provided.definition.provider?.ssh).toEqual({ user: 'ops', identityFile: '~/.ssh/web' });
+    expect(provided.definition.provider?.problems()).toEqual([]);
   });
 
-  it('keeps hetzner() across add(), balancer() and minReplicas()', () => {
-    const provided = fleet('web').hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] });
-    const expected = provided.definition.hetzner;
+  it('keeps provider() across add(), balancer() and minReplicas()', () => {
+    const { provider } = fakeProvider();
+    const provided = fleet('web').provider(provider);
 
-    expect(provided.add(server('fixed')).definition.hetzner).toEqual(expected);
-    expect(provided.balancer().definition.hetzner).toEqual(expected);
-    expect(provided.balancer(false).definition.hetzner).toEqual(expected);
-    expect(provided.minReplicas(1).definition.hetzner).toEqual(expected);
+    expect(provided.add(server('fixed')).definition.provider).toBe(provider);
+    expect(provided.balancer().definition.provider).toBe(provider);
+    expect(provided.balancer(false).definition.provider).toBe(provider);
+    expect(provided.minReplicas(1).definition.provider).toBe(provider);
     const later = fleet('web')
       .add(server('fixed'))
       .balancer()
       .minReplicas(1)
-      .hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] });
+      .provider(provider);
     expect(later.definition.balancer).toBe(true);
     expect(later.definition.minReplicas).toBe(1);
     expect(later.definition.servers).toHaveLength(1);
+    expect(later.definition.provider).toBe(provider);
   });
 
   it('sets minReplicas immutably and keeps it across add() and balancer()', () => {

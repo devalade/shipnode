@@ -77,15 +77,15 @@ export default defineConfig([
 - `shipnode graph` and `shipnode plan` show which servers were chosen.
 - When the pick changes, the copy on a server that is no longer chosen keeps running. Remove it with [`shipnode prune`](/docs/commands/prune/).
 
-## Servers created for you on Hetzner
+## Servers created for you
 
-With `.hetzner({...})` on the fleet, the replica count on the app decides how many servers exist. [`shipnode scale`](/docs/commands/scale/) creates or deletes them.
+With `.provider(hetzner({...}))` on the fleet, the replica count on the app decides how many servers exist. [`shipnode scale`](/docs/commands/scale/) creates or deletes them.
 
 ```ts
-import { backend, defineConfig, fleet } from '@devalade/shipnode';
+import { backend, defineConfig, fleet, hetzner } from '@devalade/shipnode';
 
 const web = fleet('web')
-  .hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] })
+  .provider(hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] }))
   .balancer();
 
 export default defineConfig([
@@ -100,10 +100,10 @@ That is four servers with two copies of the app on each, behind one address. Bef
 Replace `.replicas(4)` with limits, and [`shipnode autoscale`](/docs/commands/autoscale/) moves the number of servers between them. Run it on a schedule.
 
 ```ts
-import { backend, defineConfig, fleet } from '@devalade/shipnode';
+import { backend, defineConfig, fleet, hetzner } from '@devalade/shipnode';
 
 const web = fleet('web')
-  .hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] })
+  .provider(hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] }))
   .balancer();
 
 export default defineConfig([

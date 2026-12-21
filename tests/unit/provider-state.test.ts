@@ -2,7 +2,7 @@ import { mkdtemp, readFile, readdir, rm, mkdir, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { HetznerServer } from '../../src/domain/hetzner/client.js';
+import type { ProvidedServer } from '../../src/domain/provider/contract.js';
 import {
   PROVIDER_STATE_PATH,
   readProviderState,
@@ -30,7 +30,7 @@ describe('provider state file', () => {
   it('round-trips and ends with a newline', async () => {
     const state: ProviderState = {
       version: 1,
-      fleets: { web: [{ name: 'shop-web-1', id: 1, host: '203.0.113.1', privateAddress: '10.0.0.2' }] },
+      fleets: { web: [{ name: 'shop-web-1', id: '1', host: '203.0.113.1', privateAddress: '10.0.0.2' }] },
     };
     await writeProviderState(cwd, state);
     expect(await readProviderState(cwd)).toEqual(state);
@@ -43,16 +43,16 @@ describe('provider state file', () => {
     await writeProviderState(cwd, {
       version: 1,
       fleets: {
-        worker: [{ name: 'b-2', id: 2, host: '2.2.2.2' }, { name: 'b-1', id: 1, host: '1.1.1.1' }],
-        api: [{ name: 'a-1', id: 3, host: '3.3.3.3' }],
+        worker: [{ name: 'b-2', id: '2', host: '2.2.2.2' }, { name: 'b-1', id: '1', host: '1.1.1.1' }],
+        api: [{ name: 'a-1', id: '3', host: '3.3.3.3' }],
       },
     });
     const parsed: unknown = JSON.parse(await readFile(join(cwd, PROVIDER_STATE_PATH), 'utf8'));
     expect(JSON.stringify(parsed)).toBe(JSON.stringify({
       version: 1,
       fleets: {
-        api: [{ name: 'a-1', id: 3, host: '3.3.3.3' }],
-        worker: [{ name: 'b-1', id: 1, host: '1.1.1.1' }, { name: 'b-2', id: 2, host: '2.2.2.2' }],
+        api: [{ name: 'a-1', id: '3', host: '3.3.3.3' }],
+        worker: [{ name: 'b-1', id: '1', host: '1.1.1.1' }, { name: 'b-2', id: '2', host: '2.2.2.2' }],
       },
     }));
   });
@@ -81,11 +81,11 @@ describe('provider state file', () => {
 describe('withFleet', () => {
   const base: ProviderState = {
     version: 1,
-    fleets: { web: [{ name: 'w-1', id: 1, host: '1.1.1.1' }] },
+    fleets: { web: [{ name: 'w-1', id: '1', host: '1.1.1.1' }] },
   };
 
   it('returns a new object and leaves the input alone', () => {
-    const next = withFleet(base, 'api', [{ name: 'a-1', id: 2, host: '2.2.2.2' }]);
+    const next = withFleet(base, 'api', [{ name: 'a-1', id: '2', host: '2.2.2.2' }]);
     expect(Object.keys(next.fleets).sort()).toEqual(['api', 'web']);
     expect(Object.keys(base.fleets)).toEqual(['web']);
     expect(next).not.toBe(base);
@@ -93,7 +93,7 @@ describe('withFleet', () => {
   });
 
   it('replaces a fleet', () => {
-    const next = withFleet(base, 'web', [{ name: 'w-9', id: 9, host: '9.9.9.9' }]);
+    const next = withFleet(base, 'web', [{ name: 'w-9', id: '9', host: '9.9.9.9' }]);
     expect(next.fleets.web?.map((s) => s.name)).toEqual(['w-9']);
   });
 
@@ -104,30 +104,61 @@ describe('withFleet', () => {
 });
 
 describe('stateFromServers', () => {
-  function hz(overrides: Partial<HetznerServer>): HetznerServer {
-    return { id: 1, name: 's', status: 'running', ipv4: '1.1.1.1', privateIps: [], labels: {}, ...overrides };
+  function provided(overrides: Partial<ProvidedServer>): ProvidedServer {
+    return { id: '1', name: 's', host: '1.1.1.1', privateAddress: undefined, created: undefined, pending: false, ...overrides };
   }
 
-  it('picks the private IP on the given network', () => {
-    const servers = [
-      hz({
-        id: 1,
-        name: 'w-1',
-        privateIps: [{ network: 7, ip: '10.9.9.9' }, { network: 42, ip: '10.0.0.2' }],
-      }),
-    ];
-    expect(stateFromServers(servers, 42)).toEqual([
-      { name: 'w-1', id: 1, host: '1.1.1.1', privateAddress: '10.0.0.2' },
+  it('records the private address the provider reported', () => {
+    const servers = [provided({ id: 'abc', name: 'w-1', privateAddress: '10.0.0.2' })];
+    expect(stateFromServers(servers)).toEqual([
+      { name: 'w-1', id: 'abc', host: '1.1.1.1', privateAddress: '10.0.0.2' },
     ]);
   });
 
-  it('leaves privateAddress out without a network or a match', () => {
-    const servers = [hz({ privateIps: [{ network: 7, ip: '10.9.9.9' }] })];
-    expect(stateFromServers(servers)).toEqual([{ name: 's', id: 1, host: '1.1.1.1' }]);
-    expect(stateFromServers(servers, 42)).toEqual([{ name: 's', id: 1, host: '1.1.1.1' }]);
+  it('leaves privateAddress out when the provider reported none', () => {
+    expect(stateFromServers([provided({})])).toEqual([{ name: 's', id: '1', host: '1.1.1.1' }]);
   });
 
   it('skips servers without a public address', () => {
-    expect(stateFromServers([hz({ ipv4: undefined })])).toEqual([]);
+    expect(stateFromServers([provided({ host: undefined })])).toEqual([]);
+  });
+});
+
+describe('numeric ids in an older state file', () => {
+  it('are read as strings, and written back as strings', async () => {
+    await mkdir(join(cwd, '.shipnode'));
+    await writeFile(
+      join(cwd, PROVIDER_STATE_PATH),
+      JSON.stringify({
+        version: 1,
+        fleets: { web: [{ name: 'w-1', id: 12345, host: '1.1.1.1', privateAddress: '10.0.0.2' }, { name: 'w-2', id: 'abc', host: '2.2.2.2' }] },
+      }),
+      'utf8',
+    );
+
+    const state = await readProviderState(cwd);
+
+    expect(state).toEqual({
+      version: 1,
+      fleets: {
+        web: [
+          { name: 'w-1', id: '12345', host: '1.1.1.1', privateAddress: '10.0.0.2' },
+          { name: 'w-2', id: 'abc', host: '2.2.2.2' },
+        ],
+      },
+    });
+    await writeProviderState(cwd, state);
+    const written: unknown = JSON.parse(await readFile(join(cwd, PROVIDER_STATE_PATH), 'utf8'));
+    expect(written).toMatchObject({ version: 1, fleets: { web: [{ id: '12345' }, { id: 'abc' }] } });
+  });
+
+  it('still rejects an id that is neither a number nor a string', async () => {
+    await mkdir(join(cwd, '.shipnode'));
+    await writeFile(
+      join(cwd, PROVIDER_STATE_PATH),
+      JSON.stringify({ version: 1, fleets: { web: [{ name: 'w-1', id: { n: 1 }, host: '1.1.1.1' }] } }),
+      'utf8',
+    );
+    await expect(readProviderState(cwd)).rejects.toThrow('expected shape');
   });
 });

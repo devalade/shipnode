@@ -1,6 +1,6 @@
 import { Effect } from 'effect';
 import type { ProviderFleet } from '../../compose/provider-fleets.js';
-import type { HetznerServer } from '../hetzner/client.js';
+import type { ProvidedServer } from '../provider/contract.js';
 import { decide } from './decide.js';
 import { AutoscaleFailed } from './errors.js';
 import { averageLoad } from './measure.js';
@@ -23,15 +23,15 @@ export interface AutoscaleDecision {
 
 export interface AutoscalePassInput {
   fleet: ProviderFleet;
-  /** Every server name of the fleet: fixed members first, then the Hetzner ones. */
+  /** Every server name of the fleet: fixed members first, then the provider's. */
   servers: string[];
-  /** The fleet's live Hetzner servers. */
-  live: HetznerServer[];
+  /** The fleet's live servers at the provider. */
+  live: ProvidedServer[];
   /** Names of the servers still pending (not set up, deployed and in the balancer yet). */
   pending: string[];
 }
 
-function newest(live: readonly HetznerServer[]): string | undefined {
+function newest(live: readonly ProvidedServer[]): string | undefined {
   let latest: string | undefined;
   let latestTime = Number.NEGATIVE_INFINITY;
   for (const server of live) {

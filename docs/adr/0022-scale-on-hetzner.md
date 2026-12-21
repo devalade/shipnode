@@ -89,3 +89,5 @@ Found after the first version: a server whose setup or deploy failed stayed reco
 - A pending server is never deleted because it is pending. A server that can never be finished is removed by lowering the count, or by hand.
 
 Verified against the stand-in API: servers are created with the pending label; `scale --dry-run` lists them under "finish"; `autoscale --dry-run` refuses to measure a fleet with no ready server; once the label is gone both commands have nothing to do; nothing was deleted. Removing the label after a real setup and deploy is covered by unit tests only.
+
+The config form `.hetzner({...})` described above was replaced by `.provider(hetzner({...}))` in ADR 0024.

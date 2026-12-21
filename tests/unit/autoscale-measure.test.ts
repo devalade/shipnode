@@ -1,7 +1,8 @@
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { ProviderFleet } from '../../src/compose/provider-fleets.js';
-import type { HetznerServer } from '../../src/domain/hetzner/client.js';
+import type { ProvidedServer } from '../../src/domain/provider/contract.js';
+import { fakeProvider } from '../testing/fake-provider.js';
 import { AutoscaleFailed } from '../../src/domain/autoscale/errors.js';
 import { averageLoad, LOAD_COMMAND, parseLoad } from '../../src/domain/autoscale/measure.js';
 import { autoscalePass } from '../../src/domain/autoscale/pass.js';
@@ -59,7 +60,7 @@ describe('averageLoad', () => {
 function fleet(overrides: Partial<ProviderFleet> = {}): ProviderFleet {
   return {
     name: 'web',
-    hetzner: { type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'], image: 'ubuntu-24.04', user: 'deploy' },
+    provider: fakeProvider().provider,
     fixedServers: [],
     minReplicas: undefined,
     balancer: true,
@@ -68,15 +69,14 @@ function fleet(overrides: Partial<ProviderFleet> = {}): ProviderFleet {
   };
 }
 
-function live(index: number, created?: string): HetznerServer {
+function live(index: number, created?: string): ProvidedServer {
   return {
-    id: index,
+    id: String(index),
     name: `shop-web-${index}`,
-    status: 'running',
-    ipv4: `10.0.0.${index}`,
-    privateIps: [],
-    labels: {},
+    host: `10.0.0.${index}`,
+    privateAddress: undefined,
     created,
+    pending: false,
   };
 }
 

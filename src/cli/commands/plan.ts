@@ -45,7 +45,7 @@ async function loadPlan(
   try {
     const raw = await importConfigModule(cwd, options.config);
     if (isComposition(raw)) {
-      // A Hetzner fleet takes its servers from .shipnode/servers.json.
+      // A fleet with a provider takes its servers from .shipnode/servers.json.
       const providerServers = (await readProviderState(cwd)).fleets;
       const view = inspectComposition(raw, { providerServers });
       if (!view.ok) {

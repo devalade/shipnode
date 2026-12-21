@@ -4,13 +4,9 @@ import { readProjectName } from '../../config/project-name.js';
 import { readProviderState, stateFromServers, type ProviderServer } from '../../config/provider-state.js';
 import { autoscalePass, type AutoscaleDecision } from '../../domain/autoscale/pass.js';
 import { liveAutoscaleOps, runAutoscale } from '../../domain/autoscale/run.js';
-import { FLEET_LABEL, isPending, type HetznerServer } from '../../domain/hetzner/client.js';
-import { runHetzner } from '../../domain/hetzner/run.js';
-import { endpointFromEnv, tokenFromEnv } from '../../domain/hetzner/services.js';
 import { applyScale, type ScaleReport } from '../../domain/scale/apply.js';
 import { planScale, type ScalePlan } from '../../domain/scale/plan.js';
 import { liveScaleOps, runScale } from '../../domain/scale/run.js';
-import { PROJECT_LABEL } from '../../shared/ownership.js';
 import { ui } from '../ui.js';
 
 export interface AutoscaleCommandOptions {
@@ -67,11 +63,6 @@ function describe(fleet: ProviderFleet, decision: AutoscaleDecision): string {
   return `fleet ${decision.fleet}: ${decision.current} server(s), ${load} (target ${target}%), wants ${decision.wanted}: ${decision.reason}${notReady}`;
 }
 
-/** Only servers carrying this project's and this fleet's labels are ever counted, measured or deleted. */
-function ownedBy(project: string, fleet: ProviderFleet): (server: HetznerServer) => boolean {
-  return (server) => server.labels[PROJECT_LABEL] === project && server.labels[FLEET_LABEL] === fleet.name;
-}
-
 function printReport(report: ScaleReport): void {
   for (const name of report.created) {
     ui.success(`Created ${name}`);
@@ -83,7 +74,7 @@ function printReport(report: ScaleReport): void {
     ui.success(`Deleted ${name}`);
   }
   for (const name of report.left) {
-    ui.warn(`${name} left the fleet but still exists at Hetzner (and costs money). Delete it in the Hetzner console; until then the next scale will list it again.`);
+    ui.warn(`${name} left the fleet but still exists at the provider (and costs money). Delete it in the provider's console; until then the next scale will list it again.`);
   }
   for (const item of report.deployed) {
     ui.success(`Deployed ${item.app} on ${item.server}`);
@@ -115,7 +106,7 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
   const all = await loadProviderFleets(cwd, options.config);
   const fleets = all.filter(autoscaled);
   if (fleets.length === 0) {
-    failWith('No autoscaled app in this config. Add .autoscale({ min, max, load }) to an app on a Hetzner fleet.');
+    failWith('No autoscaled app in this config. Add .autoscale({ min, max, load }) to an app on a fleet with a provider.');
     return;
   }
   const selected = fleetName === undefined ? fleets : fleets.filter((fleet) => fleet.name === fleetName);
@@ -124,21 +115,12 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
     return;
   }
 
-  let token: string;
-  try {
-    token = await runHetzner(tokenFromEnv(process.env), { token: '' });
-  } catch (error) {
-    failWith(error instanceof Error ? error.message : String(error));
-    return;
-  }
-
   const project = await readProjectName(cwd);
   const scaleOps = liveScaleOps({
     cwd,
     configPath: options.config,
     project,
-    token,
-    endpoint: endpointFromEnv(process.env),
+    env: process.env,
   });
   const autoOps = liveAutoscaleOps({ cwd, configPath: options.config });
   const preview = options.dryRun === true || options.json === true;
@@ -152,28 +134,27 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
   const results: FleetResult[] = [];
 
   for (const fleet of selected) {
-    let live = (await runScale(scaleOps.listLive(fleet), scaleOps)).filter(ownedBy(project, fleet));
+    let live = await runScale(scaleOps.listLive(fleet), scaleOps);
     let servers = [...fleet.fixedServers, ...live.map((server) => server.name)];
 
-    // The config on disk must match Hetzner before anything is measured. A preview writes nothing.
+    // The config on disk must match the provider before anything is measured. A preview writes nothing.
     let recorded: ProviderServer[];
     if (stored === undefined) {
-      const networkId = await runScale(scaleOps.networkId(fleet), scaleOps);
-      recorded = stateFromServers(live, networkId);
+      recorded = stateFromServers(live);
       await runScale(scaleOps.saveState(fleet.name, recorded), scaleOps);
 
       // A server created earlier and never made ready is finished before anything is measured.
       // The plan keeps the count as it is: this step never creates or deletes a server.
-      if (options.deploy !== false && live.some(isPending)) {
+      if (options.deploy !== false && live.some((server) => server.pending)) {
         const finishPlan = planScale({ project, fleet, recorded, live, wantedTotal: servers.length });
         const finished = await runScale(
-          applyScale({ plan: finishPlan, fleet, networkId, options: { yes: true, keepServers: false, deploy: true } }),
+          applyScale({ plan: finishPlan, fleet, options: { yes: true, keepServers: false, deploy: true } }),
           scaleOps,
         );
         printReport(finished);
-        live = (await runScale(scaleOps.listLive(fleet), scaleOps)).filter(ownedBy(project, fleet));
+        live = await runScale(scaleOps.listLive(fleet), scaleOps);
         servers = [...fleet.fixedServers, ...live.map((server) => server.name)];
-        recorded = stateFromServers(live, networkId);
+        recorded = stateFromServers(live);
       }
     } else {
       recorded = stored.fleets[fleet.name] ?? [];
@@ -188,7 +169,7 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
       }
     }
 
-    const pending = live.filter(isPending).map((server) => server.name);
+    const pending = live.filter((server) => server.pending).map((server) => server.name);
     if (preview && pending.length > 0 && pending.length === servers.length && options.deploy !== false) {
       // Nothing can be measured yet; say what a real run would do instead of only failing.
       say(`fleet ${fleet.name}: ${servers.length} server(s), none ready yet`);
@@ -225,9 +206,8 @@ async function run(cwd: string, fleetName: string | undefined, options: Autoscal
       say('  nothing to do');
       continue;
     }
-    const networkId = await runScale(scaleOps.networkId(fleet), scaleOps);
     const report = await runScale(
-      applyScale({ plan, fleet, networkId, options: { yes: true, keepServers: false, deploy: options.deploy !== false } }),
+      applyScale({ plan, fleet, options: { yes: true, keepServers: false, deploy: options.deploy !== false } }),
       scaleOps,
     );
     printReport(report);

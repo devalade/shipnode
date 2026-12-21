@@ -18,6 +18,9 @@ export type {
   AccessoryResource,
   CustomAccessoryResource,
 } from './compose/resources.js';
+export { hetzner } from './domain/hetzner/provider.js';
+export type { HetznerOptions, HetznerProviderDeps } from './domain/hetzner/provider.js';
+export type { ProvidedServer, ProviderContext, ProviderSession, ServerProvider } from './domain/provider/contract.js';
 export { isComposition } from './compose/compile.js';
 export type { Composition, CompositionOptions } from './compose/compile.js';
 export type { ResourceInput } from './compose/graph.js';

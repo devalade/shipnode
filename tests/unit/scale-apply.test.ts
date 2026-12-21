@@ -2,19 +2,20 @@ import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProviderFleet } from '../../src/compose/provider-fleets.js';
 import type { ProviderServer } from '../../src/config/provider-state.js';
-import { PENDING_LABEL, type HetznerServer } from '../../src/domain/hetzner/client.js';
+import type { ProvidedServer } from '../../src/domain/provider/contract.js';
 import { applyScale, type ScaleOptions } from '../../src/domain/scale/apply.js';
 import { ScaleFailed } from '../../src/domain/scale/errors.js';
 import { planScale, type ScalePlan } from '../../src/domain/scale/plan.js';
 import { liveScaleOps, runScale } from '../../src/domain/scale/run.js';
 import type { ScaleOps } from '../../src/domain/scale/services.js';
+import { fakeProvider } from '../testing/fake-provider.js';
 
 const PROJECT = 'shop';
 
 function fleet(overrides: Partial<ProviderFleet> = {}): ProviderFleet {
   return {
     name: 'web',
-    hetzner: { type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'], image: 'ubuntu-24.04', user: 'deploy' },
+    provider: fakeProvider().provider,
     fixedServers: [],
     minReplicas: undefined,
     balancer: true,
@@ -26,22 +27,20 @@ function fleet(overrides: Partial<ProviderFleet> = {}): ProviderFleet {
   };
 }
 
-function server(index: number): HetznerServer {
+function server(index: number): ProvidedServer {
   return {
-    id: index,
+    id: String(index),
     name: `shop-web-${index}`,
-    status: 'running',
-    ipv4: `10.0.0.${index}`,
-    privateIps: [],
-    labels: { 'shipnode.project': PROJECT, 'shipnode.fleet': 'web' },
+    host: `10.0.0.${index}`,
+    privateAddress: undefined,
     created: undefined,
+    pending: false,
   };
 }
 
-/** Created at Hetzner earlier, never made ready. */
-function pendingServer(index: number): HetznerServer {
-  const base = server(index);
-  return { ...base, labels: { ...base.labels, [PENDING_LABEL]: 'true' } };
+/** Created at the provider earlier, never made ready. */
+function pendingServer(index: number): ProvidedServer {
+  return { ...server(index), pending: true };
 }
 
 const NAMES = (n: number[]): string[] => n.map((index) => `shop-web-${index}`);
@@ -66,7 +65,6 @@ function fakeOps(setup: Setup = {}): { ops: ScaleOps['Service']; calls: string[]
   };
   const ops: ScaleOps['Service'] = {
     listLive: () => step('listLive', []),
-    networkId: () => step('networkId', undefined),
     create: (name) => {
       const index = Number(name.split('-').pop());
       return step(`create:${name}`, server(index));
@@ -97,11 +95,11 @@ function fakeOps(setup: Setup = {}): { ops: ScaleOps['Service']; calls: string[]
 
 const DEFAULTS: ScaleOptions = { yes: false, keepServers: false, deploy: true };
 
-function planOf(live: HetznerServer[], wanted: number, f: ProviderFleet = fleet()): ScalePlan {
+function planOf(live: ProvidedServer[], wanted: number, f: ProviderFleet = fleet()): ScalePlan {
   return planScale({
     project: PROJECT,
     fleet: { ...f, apps: [{ name: 'api', replicas: wanted, autoscale: undefined }] },
-    recorded: live.map((entry) => ({ name: entry.name, id: entry.id, host: entry.ipv4 ?? '' })),
+    recorded: live.map((entry) => ({ name: entry.name, id: entry.id, host: entry.host ?? '' })),
     live,
   });
 }
@@ -119,7 +117,7 @@ describe('applyScale: scale up', () => {
       ],
     });
 
-    const report = await runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: DEFAULTS }), ops);
+    const report = await runScale(applyScale({ plan, fleet: fleet(), options: DEFAULTS }), ops);
 
     expect(states).toEqual([NAMES([1, 2]), NAMES([1, 2, 3])]);
     expect(calls.filter((call) => call !== 'placements')).toEqual([
@@ -156,7 +154,7 @@ describe('applyScale: scale up', () => {
     const plan = planOf([], 1, fleet({ apps: [{ name: 'api', replicas: 1 }] }));
     const { ops, calls } = fakeOps({ placements: [{}, { api: NAMES([1]) }] });
     const report = await runScale(
-      applyScale({ plan, fleet: fleet({ apps: [{ name: 'api', replicas: 1 }] }), networkId: undefined, options: DEFAULTS }),
+      applyScale({ plan, fleet: fleet({ apps: [{ name: 'api', replicas: 1 }] }), options: DEFAULTS }),
       ops,
     );
     expect(calledWith(calls, 'deploy')).toEqual(['deploy:api:shop-web-1']);
@@ -168,7 +166,7 @@ describe('applyScale: scale up', () => {
     const { ops, calls, states } = fakeOps({ failOn: 'create:shop-web-2', placements: [{}, { api: NAMES([1, 2]) }] });
 
     await expect(
-      runScale(applyScale({ plan, fleet: fleet({ apps: [{ name: 'api', replicas: 2 }] }), networkId: undefined, options: DEFAULTS }), ops),
+      runScale(applyScale({ plan, fleet: fleet({ apps: [{ name: 'api', replicas: 2 }] }), options: DEFAULTS }), ops),
     ).rejects.toThrow('scale: create failed: boom');
 
     expect(states).toEqual([NAMES([1])]);
@@ -181,7 +179,7 @@ describe('applyScale: scale up', () => {
     const plan = planOf([], 1, fleet({ apps: [{ name: 'api', replicas: 1 }] }));
     const { ops, calls, states } = fakeOps({ failOn: 'setup:shop-web-1', placements: [{}] });
     await expect(
-      runScale(applyScale({ plan, fleet: fleet({ apps: [{ name: 'api', replicas: 1 }] }), networkId: undefined, options: DEFAULTS }), ops),
+      runScale(applyScale({ plan, fleet: fleet({ apps: [{ name: 'api', replicas: 1 }] }), options: DEFAULTS }), ops),
     ).rejects.toThrow('setup failed');
     expect(states).toEqual([NAMES([1])]);
     expect(calls.indexOf('saveState')).toBeLessThan(calls.indexOf('setup:shop-web-1'));
@@ -192,7 +190,7 @@ describe('applyScale: scale up', () => {
     const plan = planOf([server(1)], 3);
     const { ops, calls, states } = fakeOps({ placements: [{ api: NAMES([1]) }, { api: NAMES([1, 2, 3]) }] });
     const report = await runScale(
-      applyScale({ plan, fleet: fleet(), networkId: undefined, options: { ...DEFAULTS, deploy: false } }),
+      applyScale({ plan, fleet: fleet(), options: { ...DEFAULTS, deploy: false } }),
       ops,
     );
     expect(calls.filter((call) => call !== 'placements')).toEqual([
@@ -221,7 +219,7 @@ describe('applyScale: scale down', () => {
     expect(plan.remove.map((s) => s.name)).toEqual(NAMES([3]));
     const { ops, calls, states } = fakeOps({ placements });
 
-    const report = await runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: { ...DEFAULTS, yes: true } }), ops);
+    const report = await runScale(applyScale({ plan, fleet: fleet(), options: { ...DEFAULTS, yes: true } }), ops);
 
     expect(states).toEqual([NAMES([1, 2])]);
     const trimmed = calls.filter((call) => call !== 'placements');
@@ -235,7 +233,7 @@ describe('applyScale: scale down', () => {
   it('still rebalances on a scale down with deploy off, but deploys nothing', async () => {
     const plan = planOf(live, 2);
     const { ops, calls } = fakeOps({ placements });
-    await runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: { yes: true, keepServers: false, deploy: false } }), ops);
+    await runScale(applyScale({ plan, fleet: fleet(), options: { yes: true, keepServers: false, deploy: false } }), ops);
     expect(calledWith(calls, 'rebalance')).toEqual(['rebalance:api', 'rebalance:worker']);
     expect(calledWith(calls, 'deploy')).toEqual([]);
     expect(calls.indexOf('rebalance:worker')).toBeLessThan(calls.indexOf('destroy:shop-web-3'));
@@ -244,8 +242,8 @@ describe('applyScale: scale down', () => {
   it('asks once, and destroys nothing and reports left when the answer is no', async () => {
     const plan = planOf([server(1), server(2), server(3), server(4)], 2);
     const { ops, calls, asked } = fakeOps({ confirmAnswer: false });
-    const report = await runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: DEFAULTS }), ops);
-    expect(asked).toEqual(['Delete 2 server(s) at Hetzner: shop-web-4, shop-web-3? This cannot be undone.']);
+    const report = await runScale(applyScale({ plan, fleet: fleet(), options: DEFAULTS }), ops);
+    expect(asked).toEqual(['Delete 2 server(s) at fake: shop-web-4, shop-web-3? This cannot be undone.']);
     expect(calledWith(calls, 'destroy')).toEqual([]);
     expect(report.left).toEqual(NAMES([4, 3]));
     expect(report.removed).toEqual([]);
@@ -254,7 +252,7 @@ describe('applyScale: scale down', () => {
   it('destroys each removed server after a yes', async () => {
     const plan = planOf([server(1), server(2), server(3), server(4)], 2);
     const { ops, calls } = fakeOps({ confirmAnswer: true });
-    const report = await runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: DEFAULTS }), ops);
+    const report = await runScale(applyScale({ plan, fleet: fleet(), options: DEFAULTS }), ops);
     expect(calledWith(calls, 'destroy')).toEqual(['destroy:shop-web-4', 'destroy:shop-web-3']);
     expect(report.removed).toEqual(NAMES([4, 3]));
   });
@@ -263,7 +261,7 @@ describe('applyScale: scale down', () => {
     const plan = planOf(live, 2);
     const { ops, calls, states } = fakeOps({ placements });
     const report = await runScale(
-      applyScale({ plan, fleet: fleet(), networkId: undefined, options: { ...DEFAULTS, keepServers: true } }),
+      applyScale({ plan, fleet: fleet(), options: { ...DEFAULTS, keepServers: true } }),
       ops,
     );
     expect(calledWith(calls, 'destroy')).toEqual([]);
@@ -277,7 +275,7 @@ describe('applyScale: scale down', () => {
     const plan = planOf(live, 2);
     const { ops, calls, states } = fakeOps({ placements, failOn: 'rebalance:api' });
     await expect(
-      runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: { ...DEFAULTS, yes: true } }), ops),
+      runScale(applyScale({ plan, fleet: fleet(), options: { ...DEFAULTS, yes: true } }), ops),
     ).rejects.toThrow('scale: rebalance failed: boom');
     expect(calledWith(calls, 'destroy')).toEqual([]);
     expect(calls).not.toContain('confirm');
@@ -288,7 +286,7 @@ describe('applyScale: scale down', () => {
     const plan = planOf(live, 2);
     const { ops, calls } = fakeOps({ placements, failOn: 'saveState' });
     await expect(
-      runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: { ...DEFAULTS, yes: true } }), ops),
+      runScale(applyScale({ plan, fleet: fleet(), options: { ...DEFAULTS, yes: true } }), ops),
     ).rejects.toThrow('scale: saveState failed: boom');
     expect(calledWith(calls, 'destroy')).toEqual([]);
     expect(calledWith(calls, 'rebalance')).toEqual([]);
@@ -302,7 +300,7 @@ describe('applyScale: scale down', () => {
     ];
     const { ops, calls } = fakeOps({ placements: moved, failOn: 'deploy:api:shop-web-4' });
     await expect(
-      runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: { ...DEFAULTS, yes: true } }), ops),
+      runScale(applyScale({ plan, fleet: fleet(), options: { ...DEFAULTS, yes: true } }), ops),
     ).rejects.toThrow('deploy');
     expect(calledWith(calls, 'destroy')).toEqual([]);
     expect(calledWith(calls, 'rebalance')).toEqual([]);
@@ -311,7 +309,7 @@ describe('applyScale: scale down', () => {
   it('only ever destroys servers of plan.remove', async () => {
     const plan = planOf([server(1), server(2), server(3), server(4)], 2);
     const { ops, calls } = fakeOps();
-    await runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: { ...DEFAULTS, yes: true } }), ops);
+    await runScale(applyScale({ plan, fleet: fleet(), options: { ...DEFAULTS, yes: true } }), ops);
     const destroyed = calledWith(calls, 'destroy').map((call) => call.slice('destroy:'.length));
     expect(destroyed.sort()).toEqual(plan.remove.map((s) => s.name).sort());
     for (const kept of plan.keep) {
@@ -324,7 +322,7 @@ describe('applyScale: scale down', () => {
     const broken: ScalePlan = { ...plan, keep: [...plan.keep, ...plan.remove] };
     const { ops, calls } = fakeOps({ placements });
     await expect(
-      runScale(applyScale({ plan: broken, fleet: fleet(), networkId: undefined, options: { ...DEFAULTS, yes: true } }), ops),
+      runScale(applyScale({ plan: broken, fleet: fleet(), options: { ...DEFAULTS, yes: true } }), ops),
     ).rejects.toThrow('both keeps and removes');
     expect(calls).toEqual([]);
   });
@@ -338,7 +336,7 @@ describe('applyScale: scale down', () => {
       ],
     });
     const report = await runScale(
-      applyScale({ plan, fleet: fleet(), networkId: undefined, options: { ...DEFAULTS, yes: true, deploy: true } }),
+      applyScale({ plan, fleet: fleet(), options: { ...DEFAULTS, yes: true, deploy: true } }),
       ops,
     );
     // worker left shop-web-3 (deleted: not orphaned) and gained shop-web-2.
@@ -359,7 +357,7 @@ describe('applyScale: scale down', () => {
       live: [server(1), server(2)],
     });
     const second = await runScale(
-      applyScale({ plan: adopted, fleet: fleet(), networkId: undefined, options: DEFAULTS }),
+      applyScale({ plan: adopted, fleet: fleet(), options: DEFAULTS }),
       rebalanced.ops,
     );
     expect(second.orphaned).toEqual([{ app: 'api', server: 'shop-web-2' }]);
@@ -370,7 +368,7 @@ describe('applyScale: nothing to create or remove', () => {
   it('does nothing at all when there is nothing to do', async () => {
     const plan = planOf([server(1), server(2), server(3)], 3);
     const { ops, calls } = fakeOps();
-    const report = await runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: DEFAULTS }), ops);
+    const report = await runScale(applyScale({ plan, fleet: fleet(), options: DEFAULTS }), ops);
     expect(calls).toEqual([]);
     expect(report).toEqual({ created: [], removed: [], left: [], deployed: [], finished: [], orphaned: [] });
   });
@@ -386,7 +384,7 @@ describe('applyScale: nothing to create or remove', () => {
     expect(plan.adopt).toHaveLength(2);
     const same = { api: NAMES([1, 2]), worker: NAMES([1, 2]) };
     const { ops, calls, states } = fakeOps({ placements: [same, same] });
-    const report = await runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: DEFAULTS }), ops);
+    const report = await runScale(applyScale({ plan, fleet: fleet(), options: DEFAULTS }), ops);
     expect(calls.filter((call) => call !== 'placements')).toEqual(['saveState']);
     expect(states).toEqual([NAMES([1, 2])]);
     expect(report).toEqual({ created: [], removed: [], left: [], deployed: [], finished: [], orphaned: [] });
@@ -397,12 +395,12 @@ describe('applyScale: nothing to create or remove', () => {
       project: PROJECT,
       fleet: fleet(),
       wantedTotal: 1,
-      recorded: [{ name: 'shop-web-1', id: 1, host: '10.0.0.1' }, { name: 'gone', id: 99, host: '10.0.0.99' }],
+      recorded: [{ name: 'shop-web-1', id: '1', host: '10.0.0.1' }, { name: 'gone', id: '99', host: '10.0.0.99' }],
       live: [server(1)],
     });
     expect(plan.stale).toHaveLength(1);
     const { ops, calls, states } = fakeOps();
-    await runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: DEFAULTS }), ops);
+    await runScale(applyScale({ plan, fleet: fleet(), options: DEFAULTS }), ops);
     expect(calls.filter((call) => call !== 'placements')).toEqual(['saveState']);
     expect(states).toEqual([NAMES([1])]);
   });
@@ -419,7 +417,7 @@ describe('applyScale: pending servers (made ready only when everything worked)',
     const plan = planOf([server(1)], 2, fleet({ apps: [{ name: 'api', replicas: 2 }] }));
     const { ops, calls } = fakeOps({ placements: [{ api: NAMES([1]) }, { api: NAMES([1, 2]) }] });
     const report = await runScale(
-      applyScale({ plan, fleet: fleet({ apps: [{ name: 'api', replicas: 2 }] }), networkId: undefined, options: DEFAULTS }),
+      applyScale({ plan, fleet: fleet({ apps: [{ name: 'api', replicas: 2 }] }), options: DEFAULTS }),
       ops,
     );
     expect(calls.filter((call) => call !== 'placements')).toEqual([
@@ -437,7 +435,7 @@ describe('applyScale: pending servers (made ready only when everything worked)',
   it('never marks a created server ready when setup fails', async () => {
     const { ops, calls } = fakeOps({ failOn: 'setup:shop-web-3', placements: placed() });
     await expect(
-      runScale(applyScale({ plan: twoNew(), fleet: fleet(), networkId: undefined, options: DEFAULTS }), ops),
+      runScale(applyScale({ plan: twoNew(), fleet: fleet(), options: DEFAULTS }), ops),
     ).rejects.toThrow('setup failed');
     expect(calledWith(calls, 'markReady')).toEqual([]);
   });
@@ -445,7 +443,7 @@ describe('applyScale: pending servers (made ready only when everything worked)',
   it('never marks a server ready when a deploy fails', async () => {
     const { ops, calls } = fakeOps({ failOn: 'deploy:worker:shop-web-3', placements: placed() });
     await expect(
-      runScale(applyScale({ plan: twoNew(), fleet: fleet(), networkId: undefined, options: DEFAULTS }), ops),
+      runScale(applyScale({ plan: twoNew(), fleet: fleet(), options: DEFAULTS }), ops),
     ).rejects.toThrow('deploy failed');
     expect(calledWith(calls, 'markReady')).toEqual([]);
   });
@@ -453,7 +451,7 @@ describe('applyScale: pending servers (made ready only when everything worked)',
   it('never marks a server ready when the rebalance fails', async () => {
     const { ops, calls } = fakeOps({ failOn: 'rebalance:worker', placements: placed() });
     await expect(
-      runScale(applyScale({ plan: twoNew(), fleet: fleet(), networkId: undefined, options: DEFAULTS }), ops),
+      runScale(applyScale({ plan: twoNew(), fleet: fleet(), options: DEFAULTS }), ops),
     ).rejects.toThrow('rebalance failed');
     expect(calledWith(calls, 'markReady')).toEqual([]);
   });
@@ -464,7 +462,7 @@ describe('applyScale: pending servers (made ready only when everything worked)',
     for (const failOn of ['setup:shop-web-2', 'deploy:api:shop-web-2', 'rebalance:worker', 'waitForSsh:shop-web-2']) {
       const { ops, calls } = fakeOps({ failOn, placements: [same, same] });
       await expect(
-        runScale(applyScale({ plan: planOf(live, 2), fleet: fleet(), networkId: undefined, options: DEFAULTS }), ops),
+        runScale(applyScale({ plan: planOf(live, 2), fleet: fleet(), options: DEFAULTS }), ops),
       ).rejects.toThrow('boom');
       expect(calledWith(calls, 'markReady')).toEqual([]);
       expect(calledWith(calls, 'create')).toEqual([]);
@@ -478,7 +476,7 @@ describe('applyScale: pending servers (made ready only when everything worked)',
     const same = { api: NAMES([1, 2]), worker: NAMES([1, 2]) };
     const { ops, calls, states } = fakeOps({ placements: [same, same] });
 
-    const report = await runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: DEFAULTS }), ops);
+    const report = await runScale(applyScale({ plan, fleet: fleet(), options: DEFAULTS }), ops);
 
     expect(calls.filter((call) => call !== 'placements')).toEqual([
       'saveState',
@@ -510,7 +508,7 @@ describe('applyScale: pending servers (made ready only when everything worked)',
         { api: NAMES([1, 2]), worker: NAMES([1, 2]) },
       ],
     });
-    const report = await runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: DEFAULTS }), ops);
+    const report = await runScale(applyScale({ plan, fleet: fleet(), options: DEFAULTS }), ops);
     expect(calledWith(calls, 'deploy')).toEqual(['deploy:api:shop-web-2', 'deploy:worker:shop-web-2']);
     expect(report.deployed).toHaveLength(2);
   });
@@ -523,7 +521,7 @@ describe('applyScale: pending servers (made ready only when everything worked)',
         { api: NAMES([1, 2]), worker: NAMES([1]) },
       ],
     });
-    await runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: DEFAULTS }), ops);
+    await runScale(applyScale({ plan, fleet: fleet(), options: DEFAULTS }), ops);
     expect(calledWith(calls, 'deploy')).toEqual(['deploy:api:shop-web-2']);
     expect(calledWith(calls, 'markReady')).toEqual(['markReady:shop-web-2']);
   });
@@ -533,7 +531,7 @@ describe('applyScale: pending servers (made ready only when everything worked)',
     expect(plan.create).toEqual(NAMES([2]));
     const { ops, calls } = fakeOps({ placements: [{ api: NAMES([1]) }, { api: NAMES([1, 2]) }] });
     const report = await runScale(
-      applyScale({ plan, fleet: fleet({ apps: [{ name: 'api', replicas: 2 }] }), networkId: undefined, options: DEFAULTS }),
+      applyScale({ plan, fleet: fleet({ apps: [{ name: 'api', replicas: 2 }] }), options: DEFAULTS }),
       ops,
     );
     const order = calls.filter((call) => call !== 'placements');
@@ -547,7 +545,7 @@ describe('applyScale: pending servers (made ready only when everything worked)',
   it('with deploy off sets nothing up, and leaves created and pending servers pending', async () => {
     const created = fakeOps({ placements: [{ api: NAMES([1]) }, { api: NAMES([1, 2, 3]) }] });
     const first = await runScale(
-      applyScale({ plan: twoNew(), fleet: fleet(), networkId: undefined, options: { ...DEFAULTS, deploy: false } }),
+      applyScale({ plan: twoNew(), fleet: fleet(), options: { ...DEFAULTS, deploy: false } }),
       created.ops,
     );
     expect(calledWith(created.calls, 'markReady')).toEqual([]);
@@ -559,7 +557,6 @@ describe('applyScale: pending servers (made ready only when everything worked)',
       applyScale({
         plan: planOf([server(1), pendingServer(2)], 2),
         fleet: fleet(),
-        networkId: undefined,
         options: { ...DEFAULTS, deploy: false },
       }),
       waiting.ops,
@@ -574,7 +571,7 @@ describe('applyScale: pending servers (made ready only when everything worked)',
     expect(plan.finish.map((entry) => entry.name)).toEqual(NAMES([1]));
     expect(plan.remove.map((entry) => entry.name)).toEqual(NAMES([3]));
     const { ops, calls } = fakeOps({ confirmAnswer: false });
-    const report = await runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: DEFAULTS }), ops);
+    const report = await runScale(applyScale({ plan, fleet: fleet(), options: DEFAULTS }), ops);
     expect(calls.indexOf('markReady:shop-web-1')).toBeGreaterThanOrEqual(0);
     expect(calls.indexOf('markReady:shop-web-1')).toBeLessThan(calls.indexOf('confirm'));
     expect(calledWith(calls, 'markReady')).toEqual(['markReady:shop-web-1']);
@@ -588,7 +585,7 @@ describe('applyScale: pending servers (made ready only when everything worked)',
     expect(plan.finish).toEqual([]);
     const { ops, calls } = fakeOps();
     const report = await runScale(
-      applyScale({ plan, fleet: fleet(), networkId: undefined, options: { ...DEFAULTS, yes: true } }),
+      applyScale({ plan, fleet: fleet(), options: { ...DEFAULTS, yes: true } }),
       ops,
     );
     expect(calledWith(calls, 'markReady')).toEqual([]);
@@ -601,7 +598,7 @@ describe('applyScale: pending servers (made ready only when everything worked)',
     const same = { api: NAMES([1, 2, 3]), worker: NAMES([1, 2, 3]) };
     const { ops, calls } = fakeOps({ placements: [same, same] });
     const report = await runScale(
-      applyScale({ plan, fleet: fleet(), networkId: undefined, options: { ...DEFAULTS, yes: true } }),
+      applyScale({ plan, fleet: fleet(), options: { ...DEFAULTS, yes: true } }),
       ops,
     );
     expect(calledWith(calls, 'destroy')).toEqual([]);
@@ -614,7 +611,7 @@ describe('applyScale: pending servers (made ready only when everything worked)',
     const broken: ScalePlan = { ...base, finish: base.remove };
     const { ops, calls } = fakeOps();
     await expect(
-      runScale(applyScale({ plan: broken, fleet: fleet(), networkId: undefined, options: { ...DEFAULTS, yes: true } }), ops),
+      runScale(applyScale({ plan: broken, fleet: fleet(), options: { ...DEFAULTS, yes: true } }), ops),
     ).rejects.toThrow('finishes a server it does not keep');
     expect(calls).toEqual([]);
   });
@@ -623,65 +620,125 @@ describe('applyScale: pending servers (made ready only when everything worked)',
     const plan = planOf([pendingServer(1), server(2), server(3)], 2);
     const { ops, calls } = fakeOps({ failOn: 'markReady:shop-web-1' });
     await expect(
-      runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: { ...DEFAULTS, yes: true } }), ops),
+      runScale(applyScale({ plan, fleet: fleet(), options: { ...DEFAULTS, yes: true } }), ops),
     ).rejects.toThrow('markReady');
     expect(calledWith(calls, 'destroy')).toEqual([]);
   });
 });
 
 describe('liveScaleOps', () => {
-  function liveOps(fetchImpl: typeof fetch, extra: Partial<Parameters<typeof liveScaleOps>[0]> = {}): ScaleOps['Service'] {
+  const ENV = { SOME_TOKEN: 'secret-for-tests' };
+
+  function liveOps(extra: Partial<Parameters<typeof liveScaleOps>[0]> = {}): ScaleOps['Service'] {
     return liveScaleOps({
       cwd: '/nonexistent',
       project: PROJECT,
-      token: 'test-token',
-      endpoint: 'http://hetzner.invalid',
-      fetch: fetchImpl,
+      env: ENV,
       sleep: () => Promise.resolve(),
       ...extra,
     });
   }
 
-  it('refuses to destroy a server without this project\'s labels, and calls no API', async () => {
-    const fetchSpy = vi.fn<typeof fetch>();
-    const ops = liveOps(fetchSpy);
-    const stranger: HetznerServer = { ...server(1), labels: {} };
-    const other: HetznerServer = { ...server(2), labels: { 'shipnode.project': 'other', 'shipnode.fleet': 'web' } };
-    await expect(runScale(ops.destroy(stranger), ops)).rejects.toThrow('refusing to delete');
-    await expect(runScale(ops.destroy(other), ops)).rejects.toThrow('refusing to delete');
-    expect(fetchSpy).not.toHaveBeenCalled();
+  function fleetOf(provider: ReturnType<typeof fakeProvider>['provider']): ProviderFleet {
+    return fleet({ provider });
+  }
+
+  it('connects the fleet\'s provider once, with the project, the fleet and the environment', async () => {
+    const fake = fakeProvider({ servers: [server(1)] });
+    const ops = liveOps();
+    const web = fleetOf(fake.provider);
+    await runScale(ops.listLive(web), ops);
+    await runScale(ops.listLive(web), ops);
+    await runScale(ops.create('shop-web-2', web), ops);
+    expect(fake.calls.connect).toEqual([{ project: PROJECT, fleet: 'web', env: ENV }]);
   });
 
-  it('lists only servers carrying both labels, even if the API returns others', async () => {
-    const answer = (labels: Record<string, string>, id: number): unknown => ({
-      id,
-      name: `shop-web-${id}`,
-      status: 'running',
-      public_net: { ipv4: { ip: `10.0.0.${id}` } },
-      private_net: [],
-      labels,
-    });
-    const fetchSpy = vi.fn<typeof fetch>(async () =>
-      new Response(
-        JSON.stringify({
-          servers: [
-            answer({ 'shipnode.project': PROJECT, 'shipnode.fleet': 'web' }, 1),
-            answer({ 'shipnode.project': PROJECT }, 2),
-            answer({ 'shipnode.project': 'other', 'shipnode.fleet': 'web' }, 3),
-          ],
-          meta: { pagination: { next_page: null } },
-        }),
-        { status: 200 },
-      ),
+  it('maps a failed connect to the connect step and touches nothing', async () => {
+    const fake = fakeProvider({ connectFails: 'SOME_TOKEN is not set' });
+    const ops = liveOps();
+    await expect(runScale(ops.listLive(fleetOf(fake.provider)), ops)).rejects.toThrow(
+      'scale: connect failed: SOME_TOKEN is not set',
     );
-    const ops = liveOps(fetchSpy);
-    const result = await runScale(ops.listLive(fleet()), ops);
-    expect(result.map((entry) => entry.id)).toEqual([1]);
-    const url = fetchSpy.mock.calls[0]?.[0];
-    expect(String(url)).toContain('label_selector=');
+    expect(fake.calls.list).toBe(0);
+    expect(fake.calls.create).toEqual([]);
+    expect(fake.calls.destroy).toEqual([]);
   });
 
-  it('waits for SSH as the fleet user, falls back to root, and gives up after 180 seconds', async () => {
+  it('lists, creates, marks ready and destroys through the provider, with the same step names on failure', async () => {
+    const fake = fakeProvider({ servers: [server(1), pendingServer(2)] });
+    const ops = liveOps();
+    const web = fleetOf(fake.provider);
+    const listed = await runScale(ops.listLive(web), ops);
+    expect(listed.map((entry) => entry.name)).toEqual(NAMES([1, 2]));
+    const created = await runScale(ops.create('shop-web-3', web), ops);
+    expect(created.pending).toBe(true);
+    await runScale(ops.markReady(created, web), ops);
+    await runScale(ops.destroy(listed[0] ?? server(1), web), ops);
+    expect(fake.calls.markReady).toEqual([created.id]);
+    expect(fake.calls.destroy).toEqual(['1']);
+    expect(fake.servers.map((entry) => entry.name)).toEqual(['shop-web-2', 'shop-web-3']);
+
+    const failing: ReturnType<typeof fakeProvider>['provider'] = {
+      ...fake.provider,
+      connect: () =>
+        Promise.resolve({
+          list: () => Promise.reject(new Error('list down')),
+          create: () => Promise.reject(new Error('create down')),
+          markReady: () => Promise.reject(new Error('ready down')),
+          destroy: () => Promise.reject(new Error('destroy down')),
+        }),
+    };
+    const broken = liveOps();
+    const down = fleetOf(failing);
+    await expect(runScale(broken.listLive(down), broken)).rejects.toThrow('scale: list failed: list down');
+    await expect(runScale(broken.create('shop-web-9', down), broken)).rejects.toThrow(
+      'scale: create on shop-web-9 failed: create down',
+    );
+  });
+
+  it('refuses to destroy a server this run did not list or create, and does not call the provider', async () => {
+    const fake = fakeProvider({ servers: [server(1)] });
+    const ops = liveOps();
+    const web = fleetOf(fake.provider);
+    await runScale(ops.listLive(web), ops);
+    const stranger = server(9);
+    await expect(runScale(ops.destroy(stranger, web), ops)).rejects.toThrow('refusing to delete shop-web-9');
+    await expect(runScale(ops.destroy(stranger, web), ops)).rejects.toThrow('scale: destroy on shop-web-9 failed');
+    expect(fake.calls.destroy).toEqual([]);
+  });
+
+  it('refuses to destroy before anything was listed, even a server the provider has', async () => {
+    const fake = fakeProvider({ servers: [server(1)] });
+    const ops = liveOps();
+    await expect(runScale(ops.destroy(server(1), fleetOf(fake.provider)), ops)).rejects.toThrow('refusing to delete');
+    expect(fake.calls.destroy).toEqual([]);
+  });
+
+  it('refuses to mark ready a server this run did not list or create, and does not call the provider', async () => {
+    const fake = fakeProvider({ servers: [pendingServer(1)] });
+    const ops = liveOps();
+    const web = fleetOf(fake.provider);
+    await runScale(ops.listLive(web), ops);
+    await expect(runScale(ops.markReady(pendingServer(9), web), ops)).rejects.toThrow('refusing to change shop-web-9');
+    await expect(runScale(ops.markReady(pendingServer(9), web), ops)).rejects.toThrow('scale: ready on shop-web-9 failed');
+    expect(fake.calls.markReady).toEqual([]);
+  });
+
+  it('keeps the ids of each fleet apart: a server of another fleet is refused', async () => {
+    const a = fakeProvider({ servers: [server(1)] });
+    const b = fakeProvider({ servers: [server(2)] });
+    const ops = liveOps();
+    const web = fleet({ name: 'web', provider: a.provider });
+    const jobs = fleet({ name: 'jobs', provider: b.provider });
+    await runScale(ops.listLive(web), ops);
+    await runScale(ops.listLive(jobs), ops);
+    await expect(runScale(ops.destroy(server(2), web), ops)).rejects.toThrow('refusing to delete');
+    expect(a.calls.destroy).toEqual([]);
+    await runScale(ops.destroy(server(2), jobs), ops);
+    expect(b.calls.destroy).toEqual(['2']);
+  });
+
+  it('waits for SSH as the provider user, falls back to root, and gives up after 180 seconds', async () => {
     const attempts: string[] = [];
     const probe = vi.fn(async (ssh: { user: string; host: string }) => {
       attempts.push(ssh.user);
@@ -689,8 +746,8 @@ describe('liveScaleOps', () => {
         throw new Error('denied');
       }
     });
-    const ops = liveOps(vi.fn<typeof fetch>(), { sshProbe: probe });
-    const entry: ProviderServer = { name: 'shop-web-1', id: 1, host: '10.0.0.1' };
+    const ops = liveOps({ sshProbe: probe });
+    const entry: ProviderServer = { name: 'shop-web-1', id: '1', host: '10.0.0.1' };
     await runScale(ops.waitForSsh(entry, fleet()), ops);
     expect(attempts).toEqual(['deploy', 'root']);
 
@@ -698,7 +755,7 @@ describe('liveScaleOps', () => {
       throw new Error('down');
     });
     const sleeps: number[] = [];
-    const slow = liveOps(vi.fn<typeof fetch>(), {
+    const slow = liveOps({
       sshProbe: never,
       sleep: (ms: number) => {
         sleeps.push(ms);
@@ -710,71 +767,14 @@ describe('liveScaleOps', () => {
     expect(sleeps.every((ms) => ms === 5000)).toBe(true);
   });
 
-  it('creates the server with the fleet labels and the pending label', async () => {
-    const bodies: unknown[] = [];
-    const answer = (labels: unknown): Response =>
-      new Response(
-        JSON.stringify({
-          server: { id: 5, name: 'shop-web-5', status: 'running', public_net: { ipv4: { ip: '203.0.113.5' } }, private_net: [], labels },
-          action: { id: 1 },
-        }),
-        { status: 200 },
-      );
-    const fetchSpy = vi.fn<typeof fetch>(async (_input, init) => {
-      if (init?.method === 'POST' && typeof init.body === 'string') {
-        const body: unknown = JSON.parse(init.body);
-        bodies.push(body);
-        return answer({});
-      }
-      return answer({ 'shipnode.project': PROJECT, 'shipnode.fleet': 'web', 'shipnode.pending': 'true' });
+  it('logs in with the identity file and user the provider declares', async () => {
+    const seen: { user: string; identityFile?: string }[] = [];
+    const probe = vi.fn(async (ssh: { user: string; identityFile?: string }) => {
+      seen.push({ user: ssh.user, ...(ssh.identityFile === undefined ? {} : { identityFile: ssh.identityFile }) });
     });
-    const ops = liveOps(fetchSpy);
-    const created = await runScale(ops.create('shop-web-5', fleet(), undefined), ops);
-    expect(bodies).toHaveLength(1);
-    expect(bodies[0]).toMatchObject({
-      name: 'shop-web-5',
-      labels: { 'shipnode.project': PROJECT, 'shipnode.fleet': 'web', 'shipnode.pending': 'true' },
-    });
-    expect(created.labels['shipnode.pending']).toBe('true');
-  });
-
-  it('markReady sends the labels it has, minus the pending one', async () => {
-    const requests: { method: string | undefined; url: string; body: unknown }[] = [];
-    const fetchSpy = vi.fn<typeof fetch>(async (input, init) => {
-      requests.push({
-        method: init?.method,
-        url: String(input),
-        body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
-      });
-      return new Response(
-        JSON.stringify({ server: { id: 2, name: 'shop-web-2', status: 'running', public_net: {}, private_net: [], labels: {} } }),
-        { status: 200 },
-      );
-    });
-    const ops = liveOps(fetchSpy);
-    const pending: HetznerServer = {
-      ...server(2),
-      labels: { 'shipnode.project': PROJECT, 'shipnode.fleet': 'web', env: 'prod', 'shipnode.pending': 'true' },
-    };
-    await runScale(ops.markReady(pending), ops);
-    expect(requests).toEqual([
-      {
-        method: 'PUT',
-        url: 'http://hetzner.invalid/servers/2',
-        body: { labels: { 'shipnode.project': PROJECT, 'shipnode.fleet': 'web', env: 'prod' } },
-      },
-    ]);
-  });
-
-  it('markReady refuses a server without this project\'s or the fleet label, and calls no API', async () => {
-    const fetchSpy = vi.fn<typeof fetch>();
-    const ops = liveOps(fetchSpy);
-    const noLabels: HetznerServer = { ...server(1), labels: {} };
-    const otherProject: HetznerServer = { ...server(2), labels: { 'shipnode.project': 'other', 'shipnode.fleet': 'web', 'shipnode.pending': 'true' } };
-    const noFleet: HetznerServer = { ...server(3), labels: { 'shipnode.project': PROJECT, 'shipnode.pending': 'true' } };
-    for (const stranger of [noLabels, otherProject, noFleet]) {
-      await expect(runScale(ops.markReady(stranger), ops)).rejects.toThrow('scale: ready on');
-    }
-    expect(fetchSpy).not.toHaveBeenCalled();
+    const ops = liveOps({ sshProbe: probe });
+    const web = fleetOf(fakeProvider({ ssh: { user: 'ops', identityFile: '~/.ssh/web' } }).provider);
+    await runScale(ops.waitForSsh({ name: 'shop-web-1', id: '1', host: '10.0.0.1' }, web), ops);
+    expect(seen).toEqual([{ user: 'ops', identityFile: '~/.ssh/web' }]);
   });
 });

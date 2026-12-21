@@ -1,30 +1,24 @@
 import { Context, type Effect } from 'effect';
 import type { ProviderFleet } from '../../compose/provider-fleets.js';
 import type { ProviderServer } from '../../config/provider-state.js';
-import type { HetznerServer } from '../hetzner/client.js';
+import type { ProvidedServer } from '../provider/contract.js';
 import type { ScaleFailed } from './errors.js';
 
 /**
  * Every side effect `applyScale` has, so a test can fake all of them: the
- * Hetzner API, the state file, SSH, and the setup/deploy commands.
+ * provider, the state file, SSH, and the setup/deploy commands.
  */
 export class ScaleOps extends Context.Service<ScaleOps, {
-  /** Servers at Hetzner carrying both labels of this project and fleet. */
-  readonly listLive: (fleet: ProviderFleet) => Effect.Effect<HetznerServer[], ScaleFailed>;
-  /** The id of the fleet's network; undefined when the fleet has none. */
-  readonly networkId: (fleet: ProviderFleet) => Effect.Effect<number | undefined, ScaleFailed>;
-  /** Create the server and wait until it runs with an address (and a private one on the network). */
-  readonly create: (
-    name: string,
-    fleet: ProviderFleet,
-    networkId: number | undefined,
-  ) => Effect.Effect<HetznerServer, ScaleFailed>;
+  /** The servers the fleet's provider lists as owned by this project and fleet. */
+  readonly listLive: (fleet: ProviderFleet) => Effect.Effect<ProvidedServer[], ScaleFailed>;
+  /** Create the server and wait until it runs with an address. */
+  readonly create: (name: string, fleet: ProviderFleet) => Effect.Effect<ProvidedServer, ScaleFailed>;
   /**
-   * Take the pending label off a server that is set up, deployed and in the
-   * balancer. It changes labels only; it never deletes anything.
+   * Take the pending mark off a server that is set up, deployed and in the
+   * balancer. It changes that mark only; it never deletes anything.
    */
-  readonly markReady: (server: HetznerServer) => Effect.Effect<void, ScaleFailed>;
-  readonly destroy: (server: HetznerServer) => Effect.Effect<void, ScaleFailed>;
+  readonly markReady: (server: ProvidedServer, fleet: ProviderFleet) => Effect.Effect<void, ScaleFailed>;
+  readonly destroy: (server: ProvidedServer, fleet: ProviderFleet) => Effect.Effect<void, ScaleFailed>;
   /** Write the fleet's servers to `.shipnode/servers.json`. */
   readonly saveState: (fleet: string, servers: ProviderServer[]) => Effect.Effect<void, ScaleFailed>;
   /** App name -> server names, from the config on disk now. An app the config cannot place has no key. */

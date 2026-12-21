@@ -293,7 +293,7 @@ export interface ShipnodeApp {
    */
   minReplicas?: number;
   /**
-   * Limits for shipnode autoscale: the server count of this app's Hetzner fleet
+   * Limits for shipnode autoscale: the server count of this app's provider fleet
    * moves between min and max to keep the 5-minute load per core near `load` percent.
    */
   autoscale?: { min: number; max: number; load: number };

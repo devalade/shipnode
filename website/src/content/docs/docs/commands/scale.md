@@ -1,15 +1,15 @@
 ---
 title: shipnode scale
-description: Create or delete Hetzner servers so a fleet matches the replicas the config asks for.
+description: Create or delete servers at a provider so a fleet matches the replicas the config asks for.
 ---
 
 You write how many replicas an app wants. `scale` makes the servers match.
 
 ```ts
-import { backend, defineConfig, fleet } from '@devalade/shipnode';
+import { backend, defineConfig, fleet, hetzner } from '@devalade/shipnode';
 
 const web = fleet('web')
-  .hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] })
+  .provider(hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] }))
   .balancer();
 
 export default defineConfig([
@@ -29,7 +29,7 @@ Change `.replicas(4)` to another number and run `scale` again. It creates the mi
 
 **Scaling up**, for each missing server:
 
-1. Creates it at Hetzner and waits until it is running.
+1. Creates it at the provider and waits until it is running.
 2. Records it in `.shipnode/servers.json` straight away.
 3. Sets it up and deploys the apps placed on it, the same way `shipnode setup` and `shipnode deploy` do.
 4. Rewrites the balancer so it receives traffic.
@@ -38,9 +38,9 @@ Change `.replicas(4)` to another number and run `scale` again. It creates the mi
 
 1. Takes it out of `.shipnode/servers.json`.
 2. Rewrites the balancer so it receives no traffic.
-3. Deletes it at Hetzner, after asking.
+3. Deletes it at the provider, after asking.
 
-## `.hetzner()` settings
+## The Hetzner provider
 
 | Setting | Required | Purpose |
 |---|---|---|
@@ -52,7 +52,7 @@ Change `.replicas(4)` to another number and run `scale` again. It creates the mi
 | `user` | no | SSH user ShipNode deploys as. Defaults to `deploy`. |
 | `identityFile` | no | Path to the private key to connect with. |
 
-An app on a Hetzner fleet must say `.replicas(n)`. The fleet gets as many servers as its most demanding app. A fleet can also hold servers you added yourself with `.add()`; they count towards the total and `scale` never touches them.
+An app on a fleet with a provider must say `.replicas(n)` or `.autoscale(...)`. The fleet gets as many servers as its most demanding app. A fleet can also hold servers you added yourself with `.add()`; they count towards the total and `scale` never touches them.
 
 ## What it will and will not touch
 
@@ -63,11 +63,11 @@ An app on a Hetzner fleet must say `.replicas(n)`. The fleet gets as many server
 
 ## When a step fails
 
-A new server carries the label `shipnode.pending` at Hetzner until it is set up, deployed and in the balancer. If a step fails, run `shipnode scale` again: it finishes pending servers first. A server created with `--no-deploy` stays pending until a run without that flag. A pending server is never deleted for being pending.
+A new server carries the label `shipnode.pending` at Hetzner (other providers keep their own mark) until it is set up, deployed and in the balancer. If a step fails, run `shipnode scale` again: it finishes pending servers first. A server created with `--no-deploy` stays pending until a run without that flag. A pending server is never deleted for being pending.
 
 ## The state file
 
-`.shipnode/servers.json` lists the servers of each Hetzner fleet. The other commands read it, so `validate`, `plan` and `deploy` work without the token. Commit it. In CI, or after someone else scaled, run `shipnode scale --sync` to rebuild it from Hetzner.
+`.shipnode/servers.json` lists the servers of each fleet that has a provider. The other commands read it, so `validate`, `plan` and `deploy` work without the token. Commit it. In CI, or after someone else scaled, run `shipnode scale --sync` to rebuild it from Hetzner.
 
 ## After scaling
 
@@ -78,14 +78,39 @@ A new server carries the label `shipnode.pending` at Hetzner until it is set up,
 
 | Flag | Purpose |
 |---|---|
-| `[fleet]` | Only this fleet. Without it, every Hetzner fleet. |
+| `[fleet]` | Only this fleet. Without it, every fleet with a provider. |
 | `--dry-run` | Print what would be created or deleted. Changes nothing. |
 | `--yes` | Delete servers without asking. |
-| `--keep-servers` | Take extra servers out of the fleet but do not delete them at Hetzner. |
+| `--keep-servers` | Take extra servers out of the fleet but do not delete them at the provider. |
 | `--no-deploy` | Create or delete servers and record them, without setup or deploy. |
-| `--sync` | Only rebuild `.shipnode/servers.json` from Hetzner. |
+| `--sync` | Only rebuild `.shipnode/servers.json` from the provider. |
 | `--json` | Print the plan as JSON. Changes nothing. |
 | `--config <path>` | Use a non-default config file. |
+
+## Other providers
+
+`scale` talks to a small contract, not to Hetzner. A provider is a plain object with four operations: list the servers this project and fleet own, create one, mark it ready, destroy one.
+
+```ts
+import type { ServerProvider } from '@devalade/shipnode';
+
+export const myCloud: ServerProvider = {
+  name: 'my-cloud',
+  ssh: { user: 'deploy' },
+  problems: () => [],
+  async connect({ project, fleet, env }) {
+    const token = env.MY_CLOUD_TOKEN; // read credentials here, never store them
+    return {
+      list: async () => [],            // ONLY servers this project and fleet own
+      create: async (name) => { throw new Error('not written yet'); },
+      markReady: async (server) => {},
+      destroy: async (server) => {},
+    };
+  },
+};
+```
+
+Pass it with `fleet('web').provider(myCloud)`. The provider decides how ownership is marked at its cloud (labels, tags, a name prefix) and must only ever list and delete servers it marked. Servers from any other host still join a fleet with `.add()`.
 
 ## Limits
 

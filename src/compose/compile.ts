@@ -96,7 +96,7 @@ function resolveAppOn(
         message: 'does not say where it runs',
         hint: 'call .on(server) or .on(fleet)',
       });
-    } else if (isFleet && target.definition.hetzner === undefined) {
+    } else if (isFleet && target.definition.provider === undefined) {
       issues.push({ resource: target.id, message: 'has no servers', hint: 'call .add(server(...))' });
     }
     return undefined;
@@ -120,7 +120,7 @@ function resolveBalancer(
     return undefined;
   }
   const members = membersOf(target, fleets);
-  if (members.length < 2 && target.definition.hetzner === undefined) {
+  if (members.length < 2 && target.definition.provider === undefined) {
     if (!reportedFleets.has(target.id)) {
       reportedFleets.add(target.id);
       issues.push({
@@ -222,10 +222,10 @@ function validateReplicas(
     return;
   }
   if (replicas === undefined) {
-    if (isResource(on) && on.kind === 'fleet' && on.definition.hetzner !== undefined) {
+    if (isResource(on) && on.kind === 'fleet' && on.definition.provider !== undefined) {
       issues.push({
         resource: app.id,
-        message: `runs on Hetzner fleet:${on.name} and must say how many replicas it wants`,
+        message: `runs on fleet:${on.name}, whose servers a provider creates, and must say how many replicas it wants`,
         hint: 'call .replicas(n)',
       });
     }
@@ -249,7 +249,7 @@ function validateReplicas(
     return;
   }
   const size = membersOf(target, fleets).length;
-  const provided = target.definition.hetzner !== undefined;
+  const provided = target.definition.provider !== undefined;
   if (provided && size === 0) {
     issues.push({
       resource: app.id,
@@ -271,7 +271,7 @@ function isWhole(value: number): boolean {
   return Number.isInteger(value);
 }
 
-/** The rules for `.autoscale()`: it needs a Hetzner fleet, sane limits, and room above minReplicas. */
+/** The rules for `.autoscale()`: it needs a fleet with a provider, sane limits, and room above minReplicas. */
 function validateAutoscale(
   app: AppResource,
   autoscale: AutoscaleOptions,
@@ -287,11 +287,11 @@ function validateAutoscale(
       hint: 'keep one: a fixed count or limits',
     });
   }
-  if (!isResource(target) || target.kind !== 'fleet' || target.definition.hetzner === undefined) {
+  if (!isResource(target) || target.kind !== 'fleet' || target.definition.provider === undefined) {
     issues.push({
       resource: app.id,
-      message: 'autoscale() needs a Hetzner fleet',
-      hint: 'call .on(fleet(...).hetzner({...}))',
+      message: 'autoscale() needs a fleet with a provider',
+      hint: 'call .on(fleet(...).provider(hetzner({...})))',
     });
     return;
   }
@@ -1131,11 +1131,11 @@ export interface CompileCompositionOptions {
   readonly secrets?: SecretsMode;
   readonly passwords?: Readonly<Record<string, string>>;
   readonly defaultRemotePath?: string;
-  /** Servers a provider created, by fleet name. Only fleets with `.hetzner()` use them. */
+  /** Servers a provider created, by fleet name. Only fleets with `.provider()` use them. */
   readonly providerServers?: Readonly<Record<string, ReadonlyArray<ProviderServer>>>;
 }
 
-/** The fleets of a composition with their servers, and the issues with Hetzner fleets. */
+/** The fleets of a composition with their servers, and the issues with provider fleets. */
 function resolveFleets(
   fleetResources: ReadonlyArray<FleetResource>,
   serverResources: ServerResource[],
@@ -1145,23 +1145,12 @@ function resolveFleets(
   const members = new Map<string, ReadonlyArray<ServerResource>>();
   const taken = new Set(serverResources.map((server) => server.name));
   for (const fleet of fleetResources) {
-    const hetzner = fleet.definition.hetzner;
-    if (hetzner === undefined) {
+    const provider = fleet.definition.provider;
+    if (provider === undefined) {
       continue;
     }
-    if (hetzner.type.length === 0 || hetzner.location.length === 0) {
-      issues.push({
-        resource: fleet.id,
-        message: 'hetzner() needs a type and a location',
-        hint: "pass type: 'cpx22' and location: 'nbg1'",
-      });
-    }
-    if (hetzner.sshKeys.length === 0) {
-      issues.push({
-        resource: fleet.id,
-        message: 'hetzner() needs at least one SSH key name',
-        hint: 'upload a key in the Hetzner console and pass its name in sshKeys',
-      });
+    for (const problem of provider.problems()) {
+      issues.push({ resource: fleet.id, message: problem, hint: '' });
     }
     const list: ServerResource[] = [...fleet.definition.servers];
     for (const entry of providerServers[fleet.name] ?? []) {
@@ -1174,12 +1163,12 @@ function resolveFleets(
         continue;
       }
       taken.add(entry.name);
-      let created = new ServerResource(entry.name).ssh(entry.host, hetzner.user).port(22);
+      let created = new ServerResource(entry.name).ssh(entry.host, provider.ssh.user).port(22);
       if (entry.privateAddress !== undefined) {
         created = created.privateAddress(entry.privateAddress);
       }
-      if (hetzner.identityFile !== undefined) {
-        created = created.identityFile(hetzner.identityFile);
+      if (provider.ssh.identityFile !== undefined) {
+        created = created.identityFile(provider.ssh.identityFile);
       }
       list.push(created);
       serverResources.push(created);
@@ -1267,7 +1256,7 @@ export function compileComposition(
         appServers === undefined &&
         isResource(onFleet) &&
         onFleet.kind === 'fleet' &&
-        onFleet.definition.hetzner !== undefined;
+        onFleet.definition.provider !== undefined;
       const minReplicas = skipMinReplicas
         ? undefined
         : resolveMinReplicas(resource, appServers === undefined ? 0 : appServers.length, issues);

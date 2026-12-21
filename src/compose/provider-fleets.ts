@@ -1,3 +1,4 @@
+import type { ServerProvider } from '../domain/provider/contract.js';
 import type { Composition } from './compile.js';
 import { analyzeGraph } from './graph.js';
 import {
@@ -5,13 +6,12 @@ import {
   type AppResource,
   type AutoscaleOptions,
   type FleetResource,
-  type HetznerFleetOptions,
 } from './resources.js';
 
-/** What `shipnode scale` needs to know about a Hetzner fleet before the config can compile. */
+/** What `shipnode scale` needs to know about a provider fleet before the config can compile. */
 export interface ProviderFleet {
   name: string;
-  hetzner: HetznerFleetOptions;
+  provider: ServerProvider;
   fixedServers: string[];
   minReplicas: number | undefined;
   balancer: boolean;
@@ -20,7 +20,7 @@ export interface ProviderFleet {
 
 /**
  * How many servers the fleet needs, in total, given how many it has now
- * (`currentTotal` = fixed members + live Hetzner servers): the highest over its
+ * (`currentTotal` = fixed members + live provider servers): the highest over its
  * apps of `replicas`, or for an autoscaled app the current count held inside
  * [min, max]. 0 when no app says.
  */
@@ -50,7 +50,7 @@ function byName(a: { name: string }, b: { name: string }): number {
   return 0;
 }
 
-/** Every fleet of the composition that has `.hetzner()`, sorted by name. Never throws. */
+/** Every fleet of the composition that has `.provider()`, sorted by name. Never throws. */
 export function listProviderFleets(value: Composition): ProviderFleet[] {
   const { graph } = analyzeGraph(value.resources);
   const fleets: FleetResource[] = [];
@@ -64,8 +64,8 @@ export function listProviderFleets(value: Composition): ProviderFleet[] {
   }
   const result: ProviderFleet[] = [];
   for (const fleet of fleets) {
-    const hetzner = fleet.definition.hetzner;
-    if (hetzner === undefined) {
+    const provider = fleet.definition.provider;
+    if (provider === undefined) {
       continue;
     }
     const onFleet: ProviderFleet['apps'] = [];
@@ -82,7 +82,7 @@ export function listProviderFleets(value: Composition): ProviderFleet[] {
     onFleet.sort(byName);
     result.push({
       name: fleet.name,
-      hetzner,
+      provider,
       fixedServers: fleet.definition.servers.map((server) => server.name),
       minReplicas: fleet.definition.minReplicas,
       balancer: fleet.definition.balancer !== undefined,

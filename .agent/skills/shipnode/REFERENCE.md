@@ -109,7 +109,7 @@ Configs are written with `defineConfig([...resources], options)`. Every method r
 | `fleet(name).add(server, …)` | Several servers running the same app |
 | `fleet(name).add(…).balancer(server?)` | Same, with a Caddy load balancer ShipNode manages (on the first server, or the one given) |
 | `fleet(name).add(…).minReplicas(n)` | Deploy refuses to touch a healthy replica when fewer than `n` others are healthy |
-| `fleet(name).hetzner({ type, location, sshKeys })` | Servers for this fleet are created on Hetzner Cloud by `shipnode scale` |
+| `fleet(name).provider(hetzner({ type, location, sshKeys }))` | Servers for this fleet are created by `shipnode scale` through a provider. `hetzner()` is built in; any object implementing the provider contract works |
 | `.autoscale({ min, max, load })` on an app | Instead of `.replicas(n)` on a Hetzner fleet: `shipnode autoscale` moves the server count between `min` and `max` to keep load per core near `load` percent |
 | `backend(name)` | A Node.js web app |
 | `frontend(name)` | A static site, built locally |

@@ -2,12 +2,10 @@ import type { ProviderFleet } from '../../compose/provider-fleets.js';
 import { loadProviderFleets } from '../../config/loader.js';
 import { readProjectName } from '../../config/project-name.js';
 import { readProviderState, stateFromServers } from '../../config/provider-state.js';
-import { runHetzner } from '../../domain/hetzner/run.js';
-import { endpointFromEnv, tokenFromEnv } from '../../domain/hetzner/services.js';
 import { applyScale, type ScaleReport } from '../../domain/scale/apply.js';
 import { planScale, type ScalePlan } from '../../domain/scale/plan.js';
 import { liveScaleOps, runScale } from '../../domain/scale/run.js';
-import type { HetznerServer } from '../../domain/hetzner/client.js';
+import type { ProvidedServer } from '../../domain/provider/contract.js';
 import { ui } from '../ui.js';
 
 export interface ScaleCommandOptions {
@@ -23,7 +21,7 @@ export interface ScaleCommandOptions {
 
 interface FleetState {
   readonly fleet: ProviderFleet;
-  readonly live: HetznerServer[];
+  readonly live: ProvidedServer[];
   readonly plan: ScalePlan;
 }
 
@@ -41,7 +39,7 @@ function hasWork(plan: ScalePlan): boolean {
 
 function printPlan(state: FleetState): void {
   const { fleet, live, plan } = state;
-  console.log(`fleet ${fleet.name}: wants ${plan.wantedHetzner} Hetzner server(s), has ${live.length}`);
+  console.log(`fleet ${fleet.name}: wants ${plan.wantedProvided} server(s) from ${fleet.provider.name}, has ${live.length}`);
   if (plan.create.length > 0) {
     console.log(`  create: ${plan.create.join(', ')}`);
   }
@@ -52,24 +50,24 @@ function printPlan(state: FleetState): void {
     console.log(`  finish (created earlier, not ready yet): ${names(plan.finish)}`);
   }
   if (plan.adopt.length > 0) {
-    console.log(`  adopt (at Hetzner, not in .shipnode/servers.json): ${names(plan.adopt)}`);
+    console.log(`  adopt (at the provider, not in .shipnode/servers.json): ${names(plan.adopt)}`);
   }
   if (plan.stale.length > 0) {
-    console.log(`  stale (in .shipnode/servers.json, not at Hetzner): ${names(plan.stale)}`);
+    console.log(`  stale (in .shipnode/servers.json, not at the provider): ${names(plan.stale)}`);
   }
   if (!hasWork(plan)) {
     console.log('  nothing to do');
   }
 }
 
-function summary(server: HetznerServer): { id: number; name: string; ipv4: string | undefined } {
-  return { id: server.id, name: server.name, ipv4: server.ipv4 };
+function summary(server: ProvidedServer): { id: string; name: string; host: string | undefined } {
+  return { id: server.id, name: server.name, host: server.host };
 }
 
 function printJson(states: readonly FleetState[]): void {
   const fleets = states.map(({ fleet, live, plan }) => ({
     fleet: fleet.name,
-    wantsHetznerServers: plan.wantedHetzner,
+    wantsServers: plan.wantedProvided,
     has: live.length,
     create: plan.create,
     remove: plan.remove.map(summary),
@@ -96,7 +94,7 @@ function printReport(report: ScaleReport, deploy: boolean): void {
     ui.success(`Deleted ${name}`);
   }
   for (const name of report.left) {
-    ui.warn(`${name} left the fleet but still exists at Hetzner (and costs money). Delete it in the Hetzner console; until then the next scale will list it again.`);
+    ui.warn(`${name} left the fleet but still exists at the provider (and costs money). Delete it in the provider's console; until then the next scale will list it again.`);
   }
   for (const item of report.deployed) {
     ui.success(`Deployed ${item.app} on ${item.server}`);
@@ -117,12 +115,12 @@ function failWith(message: string): void {
 async function run(cwd: string, fleetName: string | undefined, options: ScaleCommandOptions): Promise<void> {
   const fleets = await loadProviderFleets(cwd, options.config);
   if (fleets.length === 0) {
-    failWith('No Hetzner fleet in this config. Add .hetzner({...}) to a fleet.');
+    failWith('No fleet with a provider in this config. Add .provider(...) to a fleet.');
     return;
   }
   const selected = fleetName === undefined ? fleets : fleets.filter((fleet) => fleet.name === fleetName);
   if (selected.length === 0) {
-    failWith(`No Hetzner fleet named '${fleetName ?? ''}'. Known fleets: ${fleets.map((fleet) => fleet.name).join(', ')}`);
+    failWith(`No fleet with a provider named '${fleetName ?? ''}'. Known fleets: ${fleets.map((fleet) => fleet.name).join(', ')}`);
     return;
   }
 
@@ -135,21 +133,12 @@ async function run(cwd: string, fleetName: string | undefined, options: ScaleCom
     }
   }
 
-  let token: string;
-  try {
-    token = await runHetzner(tokenFromEnv(process.env), { token: '' });
-  } catch (error) {
-    failWith(error instanceof Error ? error.message : String(error));
-    return;
-  }
-
   const project = await readProjectName(cwd);
   const ops = liveScaleOps({
     cwd,
     configPath: options.config,
     project,
-    token,
-    endpoint: endpointFromEnv(process.env),
+    env: process.env,
   });
   const stored = await readProviderState(cwd);
 
@@ -169,7 +158,7 @@ async function run(cwd: string, fleetName: string | undefined, options: ScaleCom
 
   if (options.sync === true) {
     for (const { fleet, live } of states) {
-      const servers = stateFromServers(live, await runScale(ops.networkId(fleet), ops));
+      const servers = stateFromServers(live);
       if (preview) {
         console.log(`fleet ${fleet.name}: would record ${servers.length} server(s): ${names(servers)}`);
         continue;
@@ -200,9 +189,8 @@ async function run(cwd: string, fleetName: string | undefined, options: ScaleCom
     if (!hasWork(plan)) {
       continue;
     }
-    const networkId = await runScale(ops.networkId(fleet), ops);
     const report = await runScale(
-      applyScale({ plan, fleet, networkId, options: { yes, keepServers, deploy: options.deploy !== false } }),
+      applyScale({ plan, fleet, options: { yes, keepServers, deploy: options.deploy !== false } }),
       ops,
     );
     printReport(report, options.deploy !== false);

@@ -2,24 +2,26 @@ import { describe, expect, it } from 'vitest';
 import { composition } from '../../src/compose/compile.js';
 import { listProviderFleets, wantedServers, type ProviderFleet } from '../../src/compose/provider-fleets.js';
 import { backend, fleet, server } from '../../src/compose/resources.js';
+import { hetzner } from '../../src/domain/hetzner/provider.js';
+import { fakeProvider } from '../testing/fake-provider.js';
 
 describe('listProviderFleets', () => {
-  it('lists only Hetzner fleets, without compiling, even when they are empty', () => {
+  it('lists only fleets with a provider, without compiling, even when they are empty', () => {
     const web = fleet('web')
-      .hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] })
+      .provider(hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] }))
       .balancer()
       .minReplicas(1);
     const plain = fleet('batch').add(server('one').ssh('203.0.113.1'));
-    const fixedHetzner = fleet('edge')
+    const fixedProvided = fleet('edge')
       .add(server('edge-0').ssh('203.0.113.2'))
-      .hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] });
+      .provider(hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] }));
 
     const value = composition([
       backend('worker').on(web).replicas(2).domain('worker.example.com'),
       backend('api').on(web).replicas(4).domain('api.example.com'),
       backend('quiet').on(web).domain('quiet.example.com'),
       backend('jobs').on(plain).port(3000),
-      fixedHetzner,
+      fixedProvided,
     ]);
 
     const fleets = listProviderFleets(value);
@@ -42,11 +44,12 @@ describe('listProviderFleets', () => {
         { name: 'quiet', replicas: undefined, autoscale: undefined },
         { name: 'worker', replicas: 2, autoscale: undefined },
       ],
-      hetzner: { type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'], image: 'ubuntu-24.04', user: 'deploy' },
     });
+    expect(found?.provider.name).toBe('hetzner');
+    expect(found?.provider.ssh).toEqual({ user: 'deploy' });
   });
 
-  it('returns nothing for a composition without Hetzner fleets', () => {
+  it('returns nothing for a composition without provider fleets', () => {
     expect(listProviderFleets(composition([backend('api').on(server('a').ssh('203.0.113.1'))]))).toEqual([]);
   });
 });
@@ -55,7 +58,7 @@ describe('wantedServers', () => {
   const none = { name: 'x', replicas: undefined, autoscale: undefined };
   const base: ProviderFleet = {
     name: 'web',
-    hetzner: { type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'], image: 'ubuntu-24.04', user: 'deploy' },
+    provider: fakeProvider().provider,
     fixedServers: [],
     minReplicas: undefined,
     balancer: true,
@@ -102,7 +105,7 @@ describe('wantedServers', () => {
 
 describe('listProviderFleets: autoscale', () => {
   it('carries the limits of each app', () => {
-    const web = fleet('web').hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] });
+    const web = fleet('web').provider(hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] }));
     const limits = { min: 2, max: 6, load: 70 };
     const [found] = listProviderFleets(
       composition([

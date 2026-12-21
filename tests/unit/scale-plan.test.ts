@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { ProviderFleet } from '../../src/compose/provider-fleets.js';
 import type { ProviderServer } from '../../src/config/provider-state.js';
-import { PENDING_LABEL, type HetznerServer } from '../../src/domain/hetzner/client.js';
+import type { ProvidedServer } from '../../src/domain/provider/contract.js';
+import { fakeProvider } from '../testing/fake-provider.js';
 import { planScale } from '../../src/domain/scale/plan.js';
 
 function fleet(overrides: Partial<ProviderFleet> = {}): ProviderFleet {
   return {
     name: 'web',
-    hetzner: { type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'], image: 'ubuntu-24.04', user: 'deploy' },
+    provider: fakeProvider().provider,
     fixedServers: [],
     minReplicas: undefined,
     balancer: true,
@@ -16,15 +17,15 @@ function fleet(overrides: Partial<ProviderFleet> = {}): ProviderFleet {
   };
 }
 
-function live(name: string, id: number): HetznerServer {
-  return { id, name, status: 'running', ipv4: `10.0.0.${id}`, privateIps: [], labels: {}, created: undefined };
+function live(name: string, id: number): ProvidedServer {
+  return { id: String(id), name, host: `10.0.0.${id}`, privateAddress: undefined, created: undefined, pending: false };
 }
 
 function recorded(name: string, id: number): ProviderServer {
-  return { name, id, host: `10.0.0.${id}` };
+  return { name, id: String(id), host: `10.0.0.${id}` };
 }
 
-const names = (servers: HetznerServer[]): string[] => servers.map((server) => server.name);
+const names = (servers: ProvidedServer[]): string[] => servers.map((server) => server.name);
 
 describe('planScale', () => {
   it('has nothing to do when live matches the config', () => {
@@ -39,7 +40,7 @@ describe('planScale', () => {
     expect(plan.adopt).toEqual([]);
     expect(plan.stale).toEqual([]);
     expect(names(plan.keep)).toEqual(['shop-web-1', 'shop-web-2']);
-    expect(plan.wantedHetzner).toBe(2);
+    expect(plan.wantedProvided).toBe(2);
   });
 
   it('creates <project>-<fleet>-1 and -2 when the fleet is empty', () => {
@@ -75,7 +76,7 @@ describe('planScale', () => {
       recorded: [],
       live: [],
     });
-    expect(plan.wantedHetzner).toBe(2);
+    expect(plan.wantedProvided).toBe(2);
     expect(plan.create).toEqual(['shop-web-1', 'shop-web-2']);
   });
 
@@ -86,7 +87,7 @@ describe('planScale', () => {
       recorded: [],
       live: [live('shop-web-1', 1)],
     });
-    expect(plan.wantedHetzner).toBe(0);
+    expect(plan.wantedProvided).toBe(0);
     expect(names(plan.remove)).toEqual(['shop-web-1']);
   });
 
@@ -144,7 +145,7 @@ describe('planScale', () => {
       live: [live('shop-web-1', 1), live('shop-web-2', 22)],
     });
     expect(names(plan.adopt)).toEqual(['shop-web-2']);
-    expect(plan.stale.map((server) => server.id)).toEqual([2]);
+    expect(plan.stale.map((server) => server.id)).toEqual(['2']);
   });
 
   it('keeps names stable when the project and fleet contain characters serverName sanitises', () => {
@@ -175,7 +176,7 @@ describe('planScale: autoscaled fleets', () => {
   const scaled = (min: number, max: number): Partial<ProviderFleet> => ({
     apps: [{ name: 'api', replicas: undefined, autoscale: { min, max, load: 70 } }],
   });
-  const servers = (count: number): HetznerServer[] =>
+  const servers = (count: number): ProvidedServer[] =>
     Array.from({ length: count }, (_, index) => live(`shop-web-${index + 1}`, index + 1));
 
   it('has nothing to do while the count is inside its limits', () => {
@@ -183,7 +184,7 @@ describe('planScale: autoscaled fleets', () => {
       const plan = planScale({ project: 'shop', fleet: fleet(scaled(2, 6)), recorded: [], live: servers(count) });
       expect(plan.create).toEqual([]);
       expect(plan.remove).toEqual([]);
-      expect(plan.wantedHetzner).toBe(count);
+      expect(plan.wantedProvided).toBe(count);
     }
   });
 
@@ -206,7 +207,7 @@ describe('planScale: autoscaled fleets', () => {
       recorded: [],
       live: servers(4),
     });
-    expect(plan.wantedHetzner).toBe(3);
+    expect(plan.wantedProvided).toBe(3);
     expect(names(plan.remove)).toEqual(['shop-web-4']);
   });
 
@@ -222,16 +223,16 @@ describe('planScale: autoscaled fleets', () => {
       live: servers(2),
       wantedTotal: 2,
     });
-    expect(fixedOnes.wantedHetzner).toBe(1);
+    expect(fixedOnes.wantedProvided).toBe(1);
     expect(names(fixedOnes.remove)).toEqual(['shop-web-2']);
     const zero = planScale({ project: 'shop', fleet: fleet(), recorded: [], live: servers(2), wantedTotal: 0 });
-    expect(zero.wantedHetzner).toBe(0);
+    expect(zero.wantedProvided).toBe(0);
   });
 });
 
 
 describe('planScale: pending servers', () => {
-  const pending = (name: string, id: number): HetznerServer => ({ ...live(name, id), labels: { [PENDING_LABEL]: 'true' } });
+  const pending = (name: string, id: number): ProvidedServer => ({ ...live(name, id), pending: true });
 
   it('lists kept pending servers in finish, sorted by name, and no others', () => {
     const plan = planScale({
@@ -262,8 +263,8 @@ describe('planScale: pending servers', () => {
     expect(plan.finish).toEqual([]);
   });
 
-  it('does not treat a label with another value as pending', () => {
-    const odd: HetznerServer = { ...live('shop-web-1', 1), labels: { [PENDING_LABEL]: 'false' } };
+  it('does not treat a server that is not marked pending as pending', () => {
+    const odd: ProvidedServer = { ...live('shop-web-1', 1), pending: false };
     const plan = planScale({ project: 'shop', fleet: fleet({ apps: [{ name: 'api', replicas: 1, autoscale: undefined }] }), recorded: [], live: [odd] });
     expect(plan.finish).toEqual([]);
   });

@@ -1,3 +1,4 @@
+import type { ServerProvider } from '../domain/provider/contract.js';
 import type {
   AppRuntime,
   BackupConfig,
@@ -100,34 +101,25 @@ export class ServerResource {
   }
 }
 
-export interface HetznerFleetOptions {
-  readonly type: string;
-  readonly location: string;
-  readonly sshKeys: readonly string[];
-  readonly image: string;
-  readonly network?: string;
-  readonly user: string;
-  readonly identityFile?: string;
-}
-
 export interface FleetDefinition {
   readonly servers: readonly ServerResource[];
   readonly balancer?: ServerResource | true;
   readonly minReplicas?: number;
-  readonly hetzner?: HetznerFleetOptions;
+  /** Creates the fleet's servers when `shipnode scale` runs. */
+  readonly provider?: ServerProvider;
 }
 
 function fleetDefinition(
   servers: readonly ServerResource[],
   balancer: ServerResource | true | undefined,
   minReplicas: number | undefined,
-  hetzner: HetznerFleetOptions | undefined,
+  provider: ServerProvider | undefined,
 ): FleetDefinition {
   const definition: {
     servers: readonly ServerResource[];
     balancer?: ServerResource | true;
     minReplicas?: number;
-    hetzner?: HetznerFleetOptions;
+    provider?: ServerProvider;
   } = { servers };
   if (balancer !== undefined) {
     definition.balancer = balancer;
@@ -135,8 +127,8 @@ function fleetDefinition(
   if (minReplicas !== undefined) {
     definition.minReplicas = minReplicas;
   }
-  if (hetzner !== undefined) {
-    definition.hetzner = hetzner;
+  if (provider !== undefined) {
+    definition.provider = provider;
   }
   return definition;
 }
@@ -151,7 +143,10 @@ export class FleetResource {
   constructor(name: string, definition: FleetDefinition = { servers: [] }) {
     this.name = name;
     this.id = `fleet:${name}`;
-    this.definition = deepFreeze(definition);
+    // The provider is the user's own object (it may be a class with state): it is
+    // kept as it is, never frozen.
+    const { provider, ...rest } = definition;
+    this.definition = Object.freeze(provider === undefined ? deepFreeze(rest) : { ...deepFreeze(rest), provider });
   }
 
   add(...servers: ServerResource[]): FleetResource {
@@ -162,7 +157,7 @@ export class FleetResource {
         appendById(current.servers, servers),
         current.balancer,
         current.minReplicas,
-        current.hetzner,
+        current.provider,
       ),
     );
   }
@@ -177,7 +172,7 @@ export class FleetResource {
     }
     return new FleetResource(
       this.name,
-      fleetDefinition(current.servers, balancer, current.minReplicas, current.hetzner),
+      fleetDefinition(current.servers, balancer, current.minReplicas, current.provider),
     );
   }
 
@@ -185,45 +180,19 @@ export class FleetResource {
     const current = this.definition;
     return new FleetResource(
       this.name,
-      fleetDefinition(current.servers, current.balancer, count, current.hetzner),
+      fleetDefinition(current.servers, current.balancer, count, current.provider),
     );
   }
 
-  /** Servers for this fleet are created on Hetzner Cloud by `shipnode scale`. */
-  hetzner(options: {
-    type: string;
-    location: string;
-    sshKeys: ReadonlyArray<string>;
-    image?: string;
-    network?: string;
-    user?: string;
-    identityFile?: string;
-  }): FleetResource {
+  /**
+   * The provider that creates and deletes this fleet's servers when
+   * `shipnode scale` runs, for example `.provider(hetzner({ ... }))`.
+   */
+  provider(provider: ServerProvider): FleetResource {
     const current = this.definition;
-    const stored: {
-      type: string;
-      location: string;
-      sshKeys: readonly string[];
-      image: string;
-      network?: string;
-      user: string;
-      identityFile?: string;
-    } = {
-      type: options.type,
-      location: options.location,
-      sshKeys: [...options.sshKeys],
-      image: options.image ?? 'ubuntu-24.04',
-      user: options.user ?? 'deploy',
-    };
-    if (options.network !== undefined) {
-      stored.network = options.network;
-    }
-    if (options.identityFile !== undefined) {
-      stored.identityFile = options.identityFile;
-    }
     return new FleetResource(
       this.name,
-      fleetDefinition(current.servers, current.balancer, current.minReplicas, stored),
+      fleetDefinition(current.servers, current.balancer, current.minReplicas, provider),
     );
   }
 }
@@ -281,7 +250,7 @@ function copyProcess(options: ProcessOptions): ProcessOptions {
   return process;
 }
 
-/** Limits for `shipnode autoscale`: the server count of the app's Hetzner fleet moves between them. */
+/** Limits for `shipnode autoscale`: the server count of the app's provider fleet moves between them. */
 export interface AutoscaleOptions {
   readonly min: number;
   readonly max: number;

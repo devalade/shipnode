@@ -5,24 +5,11 @@ import { readProviderState, withFleet, writeProviderState, type ProviderServer }
 import { SshConnection } from '../../infrastructure/ssh/connection.js';
 import { applyBalancer } from '../../services/balancer.service.js';
 import type { SshConfig } from '../../shared/types.js';
-import { PROJECT_LABEL } from '../../shared/ownership.js';
 import { confirm } from '../../cli/prompt.js';
 import { cmdDeploy } from '../../cli/commands/deploy.js';
 import { cmdSetup } from '../../cli/commands/setup.js';
 import { ui } from '../../cli/ui.js';
-import {
-  createServer,
-  deleteServer,
-  FLEET_LABEL,
-  findNetworkId,
-  fleetLabels,
-  listServers,
-  PENDING_LABEL,
-  updateLabels,
-  waitForServer,
-} from '../hetzner/client.js';
-import { runHetzner, type HetznerDeps } from '../hetzner/run.js';
-import { realSleep } from '../hetzner/services.js';
+import type { ProvidedServer, ProviderSession } from '../provider/contract.js';
 import { fleetReplicas } from '../servers.js';
 import { describeScaleError, ScaleFailed } from './errors.js';
 import { ScaleOps } from './services.js';
@@ -50,17 +37,25 @@ export interface LiveScaleInput {
   cwd: string;
   configPath?: string | undefined;
   project: string;
-  /** Never logged, never in an error message. */
-  token: string;
-  endpoint?: string | undefined;
-  /** For tests: replaces fetch, the sleep between polls, and one SSH login attempt. */
-  fetch?: typeof fetch | undefined;
-  sleep?: ((ms: number) => Promise<void>) | undefined;
+  /**
+   * The process environment, handed to each provider in `connect`. ShipNode
+   * itself reads no credential from it.
+   */
+  env: Record<string, string | undefined>;
+  /** For tests: replaces one SSH login attempt. */
   sshProbe?: ((ssh: SshConfig) => Promise<void>) | undefined;
+  /** For tests: replaces the sleep between SSH login attempts. */
+  sleep?: ((ms: number) => Promise<void>) | undefined;
 }
 
 const SSH_RETRY_MS = 5000;
 const SSH_ATTEMPTS = 36; // 36 x 5 s = 180 s
+
+function realSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
 
 function messageOf(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
@@ -85,14 +80,14 @@ async function probeSsh(ssh: SshConfig): Promise<void> {
   connection.disconnect();
 }
 
-/** The real operations: Hetzner, the state file, SSH, and the setup/deploy commands. */
+/** One fleet's open provider session and the ids that session handed out in this run. */
+interface FleetSession {
+  readonly session: ProviderSession;
+  readonly ids: Set<string>;
+}
+
+/** The real operations: the fleet's provider, the state file, SSH, and the setup/deploy commands. */
 export function liveScaleOps(input: LiveScaleInput): ScaleOps['Service'] {
-  const deps: HetznerDeps = {
-    token: input.token,
-    ...(input.endpoint === undefined ? {} : { endpoint: input.endpoint }),
-    ...(input.fetch === undefined ? {} : { fetch: input.fetch }),
-    ...(input.sleep === undefined ? {} : { sleep: input.sleep }),
-  };
   const sleep = input.sleep ?? realSleep;
   const probe = input.sshProbe ?? probeSsh;
   const connect = async (ssh: SshConfig): Promise<{ executor: SshConnection; close: () => void }> => {
@@ -101,71 +96,69 @@ export function liveScaleOps(input: LiveScaleInput): ScaleOps['Service'] {
     return { executor: connection, close: () => connection.disconnect() };
   };
 
+  // Each fleet's provider is connected once per run.
+  const sessions = new Map<string, Promise<FleetSession>>();
+  const sessionOf = (fleet: ProviderFleet): Promise<FleetSession> => {
+    let opened = sessions.get(fleet.name);
+    if (opened === undefined) {
+      opened = fleet.provider
+        .connect({ project: input.project, fleet: fleet.name, env: input.env })
+        .then((session) => ({ session, ids: new Set<string>() }));
+      sessions.set(fleet.name, opened);
+    }
+    return opened;
+  };
+  const open = (fleet: ProviderFleet): Effect.Effect<FleetSession, ScaleFailed> =>
+    attempt('connect', undefined, () => sessionOf(fleet));
+
+  // ShipNode's own guard, on top of the provider's: a server is only ever changed or
+  // deleted when the same session listed or created it in this run.
+  const guarded = (opened: FleetSession, server: ProvidedServer, verb: string): void => {
+    if (!opened.ids.has(server.id)) {
+      throw new Error(`refusing to ${verb} ${server.name}: it was not listed or created by the provider in this run`);
+    }
+  };
+
   return {
     listLive: (fleet) =>
-      attempt('list', undefined, async () => {
-        const labels = fleetLabels(input.project, fleet.name);
-        const servers = await runHetzner(listServers(labels), deps);
-        // Whatever the API answered, only servers with both labels are ever ours.
-        return servers.filter(
-          (server) => server.labels[PROJECT_LABEL] === input.project && server.labels[FLEET_LABEL] === fleet.name,
-        );
-      }),
-
-    networkId: (fleet) =>
-      attempt('network', undefined, async () => {
-        const network = fleet.hetzner.network;
-        return network === undefined ? undefined : await runHetzner(findNetworkId(network), deps);
-      }),
-
-    create: (name, fleet, networkId) =>
-      attempt(
-        'create',
-        name,
-        () =>
-          runHetzner(
-            Effect.gen(function* () {
-              const { server } = yield* createServer({
-                name,
-                type: fleet.hetzner.type,
-                image: fleet.hetzner.image,
-                location: fleet.hetzner.location,
-                sshKeys: [...fleet.hetzner.sshKeys],
-                // Pending until it is set up, deployed and in the balancer.
-                labels: { ...fleetLabels(input.project, fleet.name), [PENDING_LABEL]: 'true' },
-                ...(networkId === undefined ? {} : { networkId }),
-              });
-              return yield* waitForServer(server.id, networkId === undefined ? {} : { needPrivateIpOn: networkId });
-            }),
-            deps,
-          ),
-        (message) =>
-          `${message}. If Hetzner created the server, it carries the fleet labels and the next shipnode scale adopts it`,
+      open(fleet).pipe(
+        Effect.flatMap((opened) =>
+          attempt('list', undefined, async () => {
+            const servers = await opened.session.list();
+            for (const server of servers) {
+              opened.ids.add(server.id);
+            }
+            return servers;
+          })),
       ),
 
-    markReady: (server) =>
-      attempt('ready', server.name, async () => {
-        // Same guard as destroy: only ever touch a server with this project's labels.
-        if (server.labels[PROJECT_LABEL] !== input.project || server.labels[FLEET_LABEL] === undefined) {
-          throw new Error(`refusing to change ${server.name}: it does not carry this project's labels`);
-        }
-        const labels: Record<string, string> = {};
-        for (const [key, value] of Object.entries(server.labels)) {
-          if (key !== PENDING_LABEL) {
-            labels[key] = value;
-          }
-        }
-        await runHetzner(updateLabels(server.id, labels), deps);
-      }),
+    create: (name, fleet) =>
+      open(fleet).pipe(
+        Effect.flatMap((opened) =>
+          attempt('create', name, async () => {
+            const server = await opened.session.create(name);
+            opened.ids.add(server.id);
+            return server;
+          })),
+      ),
 
-    destroy: (server) =>
-      attempt('destroy', server.name, async () => {
-        // Last line of defence: never delete a server without this project's labels.
-        if (server.labels[PROJECT_LABEL] !== input.project || server.labels[FLEET_LABEL] === undefined) {
-          throw new Error(`refusing to delete ${server.name}: it does not carry this project's labels`);
-        }
-        await runHetzner(deleteServer(server.id), deps);
-      }),
+    markReady: (server, fleet) =>
+      open(fleet).pipe(
+        Effect.flatMap((opened) =>
+          attempt('ready', server.name, async () => {
+            guarded(opened, server, 'change');
+            await opened.session.markReady(server);
+          })),
+      ),
+
+    destroy: (server, fleet) =>
+      open(fleet).pipe(
+        Effect.flatMap((opened) =>
+          attempt('destroy', server.name, async () => {
+            guarded(opened, server, 'delete');
+            await opened.session.destroy(server);
+          })),
+      ),
 
     saveState: (fleet, servers) =>
       attempt('save state', undefined, async () => {
@@ -192,9 +185,9 @@ export function liveScaleOps(input: LiveScaleInput): ScaleOps['Service'] {
         'ssh',
         server.name,
         async () => {
-          const identityFile = fleet.hetzner.identityFile;
+          const { identityFile, user } = fleet.provider.ssh;
           const base = { host: server.host, port: 22, ...(identityFile === undefined ? {} : { identityFile }) };
-          const users = fleet.hetzner.user === 'root' ? ['root'] : [fleet.hetzner.user, 'root'];
+          const users = user === 'root' ? ['root'] : [user, 'root'];
           for (let tries = 0; tries < SSH_ATTEMPTS; tries += 1) {
             for (const user of users) {
               try {

@@ -77,10 +77,9 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         summary: 'Put a ShipNode-managed Caddy load balancer in front of the fleet, on the first server or the given one.',
       },
       {
-        name: 'hetzner',
-        signature:
-          "hetzner(options: { type: string; location: string; sshKeys: string[]; image?: string; network?: string; user?: string; identityFile?: string }): FleetResource",
-        summary: 'Servers for this fleet are created on Hetzner Cloud by shipnode scale.',
+        name: 'provider',
+        signature: 'provider(provider: ServerProvider): FleetResource',
+        summary: 'Servers for this fleet are created and deleted by this provider when shipnode scale runs, for example hetzner({ type, location, sshKeys }).',
       },
     ],
   },
@@ -107,7 +106,7 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
       {
         name: 'autoscale',
         signature: 'autoscale(options: { min: number; max: number; load: number }): BackendResource',
-        summary: 'Let shipnode autoscale move the Hetzner fleet between min and max servers to keep the 5-minute load per core near load percent.',
+        summary: 'Let shipnode autoscale move the provider fleet between min and max servers to keep the 5-minute load per core near load percent.',
       },
       {
         name: 'connect',
@@ -254,7 +253,7 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
       {
         name: 'autoscale',
         signature: 'autoscale(options: { min: number; max: number; load: number }): FrontendResource',
-        summary: 'Let shipnode autoscale move the Hetzner fleet between min and max servers to keep the 5-minute load per core near load percent.',
+        summary: 'Let shipnode autoscale move the provider fleet between min and max servers to keep the 5-minute load per core near load percent.',
       },
       {
         name: 'connect',
@@ -351,7 +350,7 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
       {
         name: 'autoscale',
         signature: 'autoscale(options: { min: number; max: number; load: number }): WorkerResource',
-        summary: 'Let shipnode autoscale move the Hetzner fleet between min and max servers to keep the 5-minute load per core near load percent.',
+        summary: 'Let shipnode autoscale move the provider fleet between min and max servers to keep the 5-minute load per core near load percent.',
       },
       {
         name: 'connect',

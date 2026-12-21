@@ -72,7 +72,7 @@ export async function importConfigModule(cwd: string, configPath?: string): Prom
   return (mod as { default?: unknown }).default ?? mod;
 }
 
-/** The Hetzner fleets a config declares, read without compiling it. */
+/** The fleets with a provider that a config declares, read without compiling it. */
 export async function loadProviderFleets(cwd: string, configPath?: string): Promise<ProviderFleet[]> {
   const raw = await importConfigModule(cwd, configPath);
   return isComposition(raw) ? listProviderFleets(raw) : [];

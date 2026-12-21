@@ -13,6 +13,7 @@ import {
   CompositionInvalid,
   type CompositionIssue,
 } from '../../src/compose/errors.js';
+import { hetzner } from '../../src/domain/hetzner/provider.js';
 import {
   accessory,
   backend,
@@ -1840,20 +1841,20 @@ describe('replicas and minReplicas placement', () => {
   });
 });
 
-describe('Hetzner fleets', () => {
+describe('fleets with a provider', () => {
   const options = { type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] };
   const provided = [
-    { name: 'shop-web-1', id: 1, host: '203.0.113.10', privateAddress: '10.0.0.2' },
-    { name: 'shop-web-2', id: 2, host: '203.0.113.11', privateAddress: '10.0.0.3' },
+    { name: 'shop-web-1', id: '1', host: '203.0.113.10', privateAddress: '10.0.0.2' },
+    { name: 'shop-web-2', id: '2', host: '203.0.113.11', privateAddress: '10.0.0.3' },
   ];
   const providerServers = { web: provided };
 
-  it('asks an app on a Hetzner fleet to say its replicas, before anything else', async () => {
-    const web = fleet('web').hetzner(options);
+  it('asks an app on a provider fleet to say its replicas, before anything else', async () => {
+    const web = fleet('web').provider(hetzner(options));
     const expected = [
       {
         resource: 'app:api',
-        message: 'runs on Hetzner fleet:web and must say how many replicas it wants',
+        message: 'runs on fleet:web, whose servers a provider creates, and must say how many replicas it wants',
         hint: 'call .replicas(n)',
       },
     ];
@@ -1867,7 +1868,7 @@ describe('Hetzner fleets', () => {
   });
 
   it('reports more replicas than servers with the scale hint', async () => {
-    const web = fleet('web').hetzner(options);
+    const web = fleet('web').provider(hetzner(options));
     const issues = await compileIssues(
       composition([backend('api').on(web).replicas(3).domain('api.example.com')]),
       { providerServers },
@@ -1883,7 +1884,7 @@ describe('Hetzner fleets', () => {
   });
 
   it('compiles provider servers into config.servers and the app placement', () => {
-    const web = fleet('web').hetzner(options).balancer();
+    const web = fleet('web').provider(hetzner(options)).balancer();
     const api = backend('api').on(web).replicas(2).domain('api.example.com');
 
     const config = runCompose(composition([api]), { providerServers });
@@ -1905,14 +1906,14 @@ describe('Hetzner fleets', () => {
   });
 
   it('uses the fleet user and identity file for provider servers', () => {
-    const web = fleet('web').hetzner({ ...options, user: 'ops', identityFile: '~/.ssh/web' });
+    const web = fleet('web').provider(hetzner({ ...options, user: 'ops', identityFile: '~/.ssh/web' }));
     const api = backend('api').on(web).replicas(2).domain('api.example.com');
 
     const config = runCompose(composition([api]), {
       providerServers: {
         web: [
-          { name: 'w1', id: 1, host: '203.0.113.10' },
-          { name: 'w2', id: 2, host: '203.0.113.11' },
+          { name: 'w1', id: '1', host: '203.0.113.10' },
+          { name: 'w2', id: '2', host: '203.0.113.11' },
         ],
       },
     });
@@ -1927,7 +1928,7 @@ describe('Hetzner fleets', () => {
 
   it('puts .add() members before provider servers', () => {
     const fixed = server('fixed').ssh('198.51.100.5');
-    const web = fleet('web').add(fixed).hetzner(options).balancer();
+    const web = fleet('web').add(fixed).provider(hetzner(options)).balancer();
     const api = backend('api').on(web).replicas(3).domain('api.example.com');
 
     const config = runCompose(composition([api]), { providerServers });
@@ -1939,7 +1940,7 @@ describe('Hetzner fleets', () => {
 
   it('picks replicas(1) from the combined list', () => {
     const fixed = server('fixed').ssh('198.51.100.5');
-    const web = fleet('web').add(fixed).hetzner(options);
+    const web = fleet('web').add(fixed).provider(hetzner(options));
     const api = backend('api').on(web).replicas(1).domain('api.example.com');
 
     const config = runCompose(composition([api]), { providerServers });
@@ -1950,7 +1951,7 @@ describe('Hetzner fleets', () => {
   });
 
   it('checks minReplicas against the combined list', async () => {
-    const web = fleet('web').hetzner(options).minReplicas(2);
+    const web = fleet('web').provider(hetzner(options)).minReplicas(2);
     const api = backend('api').on(web).replicas(2).domain('api.example.com');
 
     const issues = await compileIssues(composition([api]), { providerServers });
@@ -1960,8 +1961,8 @@ describe('Hetzner fleets', () => {
     ]);
   });
 
-  it('reports an empty Hetzner fleet with the scale hint', async () => {
-    const web = fleet('web').hetzner(options).balancer();
+  it('reports an empty provider fleet with the scale hint', async () => {
+    const web = fleet('web').provider(hetzner(options)).balancer();
     const issues = await compileIssues(
       composition([backend('api').on(web).replicas(2).domain('api.example.com')]),
     );
@@ -1977,7 +1978,7 @@ describe('Hetzner fleets', () => {
 
   it('reports a provider server that clashes with a server in the config', async () => {
     const clash = server('shop-web-1').ssh('198.51.100.5');
-    const web = fleet('web').add(clash).hetzner(options);
+    const web = fleet('web').add(clash).provider(hetzner(options));
     const issues = await compileIssues(
       composition([backend('api').on(web).replicas(2).domain('api.example.com')]),
       { providerServers },
@@ -1991,8 +1992,8 @@ describe('Hetzner fleets', () => {
   });
 
   it('reports bad hetzner() options on the fleet', async () => {
-    const noType = fleet('web').hetzner({ type: '', location: 'nbg1', sshKeys: ['laptop'] });
-    const noKeys = fleet('db').hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: [] });
+    const noType = fleet('web').provider(hetzner({ type: '', location: 'nbg1', sshKeys: ['laptop'] }));
+    const noKeys = fleet('db').provider(hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: [] }));
     const issues = await compileIssues(
       composition([
         backend('api').on(noType).replicas(2).domain('api.example.com'),
@@ -2002,8 +2003,8 @@ describe('Hetzner fleets', () => {
         providerServers: {
           web: provided,
           db: [
-            { name: 'db-1', id: 3, host: '203.0.113.20' },
-            { name: 'db-2', id: 4, host: '203.0.113.21' },
+            { name: 'db-1', id: '3', host: '203.0.113.20' },
+            { name: 'db-2', id: '4', host: '203.0.113.21' },
           ],
         },
       },
@@ -2012,16 +2013,16 @@ describe('Hetzner fleets', () => {
     expect(issues).toContainEqual({
       resource: 'fleet:web',
       message: 'hetzner() needs a type and a location',
-      hint: "pass type: 'cpx22' and location: 'nbg1'",
+      hint: '',
     });
     expect(issues).toContainEqual({
       resource: 'fleet:db',
       message: 'hetzner() needs at least one SSH key name',
-      hint: 'upload a key in the Hetzner console and pass its name in sshKeys',
+      hint: '',
     });
   });
 
-  it('ignores provider servers for a fleet without hetzner()', () => {
+  it('ignores provider servers for a fleet without a provider', () => {
     const plain = fleet('web').add(server('one').ssh('203.0.113.1'), server('two').ssh('203.0.113.2'));
     const api = backend('api').on(plain).replicas(2).domain('api.example.com');
 
@@ -2032,7 +2033,7 @@ describe('Hetzner fleets', () => {
   });
 });
 
-describe('autoscaled apps on Hetzner fleets', () => {
+describe('autoscaled apps on provider fleets', () => {
   const options = { type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] };
   const many = (count: number) =>
     Array.from({ length: count }, (_, index) => ({
@@ -2044,14 +2045,14 @@ describe('autoscaled apps on Hetzner fleets', () => {
   const limits = { min: 2, max: 6, load: 70 };
 
   it('needs no replicas(n): autoscale() answers the question', async () => {
-    const web = fleet('web').hetzner(options).balancer();
+    const web = fleet('web').provider(hetzner(options)).balancer();
     const api = backend('api').on(web).autoscale(limits).domain('api.example.com');
     const exit = await Effect.runPromiseExit(compileComposition(composition([api]), state(2)));
     expect(Exit.isSuccess(exit)).toBe(true);
   });
 
   it('runs on every server of the fleet and carries its limits', () => {
-    const web = fleet('web').hetzner(options).balancer();
+    const web = fleet('web').provider(hetzner(options)).balancer();
     const api = backend('api').on(web).autoscale(limits).domain('api.example.com');
 
     for (const count of [2, 3, 5]) {
@@ -2063,30 +2064,30 @@ describe('autoscaled apps on Hetzner fleets', () => {
 
   it('puts fixed members in front and still runs on all of them', () => {
     const fixed = server('fixed').ssh('198.51.100.5');
-    const web = fleet('web').add(fixed).hetzner(options).balancer();
+    const web = fleet('web').add(fixed).provider(hetzner(options)).balancer();
     const api = backend('api').on(web).autoscale(limits).domain('api.example.com');
     const config = runCompose(composition([api]), state(2));
     expect(config.apps[0]?.on).toEqual(['fixed', 'shop-web-1', 'shop-web-2']);
   });
 
   it('does not add autoscale to an app that has none', () => {
-    const web = fleet('web').hetzner(options).balancer();
+    const web = fleet('web').provider(hetzner(options)).balancer();
     const config = runCompose(composition([backend('api').on(web).replicas(2).domain('api.example.com')]), state(2));
     expect(config.apps[0]?.autoscale).toBeUndefined();
   });
 
   it('refuses an app with both replicas() and autoscale()', async () => {
-    const web = fleet('web').hetzner(options).balancer();
+    const web = fleet('web').provider(hetzner(options)).balancer();
     const api = backend('api').on(web).replicas(2).autoscale(limits).domain('api.example.com');
     expect(await compileIssues(composition([api]), state(2))).toEqual([
       { resource: 'app:api', message: 'has both replicas() and autoscale()', hint: 'keep one: a fixed count or limits' },
     ]);
   });
 
-  it('refuses autoscale() on a fleet without .hetzner() and on a single server', async () => {
+  it('refuses autoscale() on a fleet without .provider() and on a single server', async () => {
     const plain = fleet('plain').add(server('a').ssh('203.0.113.1'), server('b').ssh('203.0.113.2')).balancer();
     const expected = [
-      { resource: 'app:api', message: 'autoscale() needs a Hetzner fleet', hint: 'call .on(fleet(...).hetzner({...}))' },
+      { resource: 'app:api', message: 'autoscale() needs a fleet with a provider', hint: 'call .on(fleet(...).provider(hetzner({...})))' },
     ];
     expect(await compileIssues(composition([backend('api').on(plain).autoscale(limits).domain('api.example.com')]))).toEqual(expected);
     expect(await compileIssues(composition([backend('api').on(server('a').ssh('203.0.113.1')).autoscale(limits)]))).toEqual(expected);
@@ -2102,7 +2103,7 @@ describe('autoscaled apps on Hetzner fleets', () => {
     { min: 2, max: 4, load: 70.5 },
     { min: Number.NaN, max: 4, load: 70 },
   ])('refuses the limits %j', async (bad) => {
-    const web = fleet('web').hetzner(options).balancer();
+    const web = fleet('web').provider(hetzner(options)).balancer();
     const api = backend('api').on(web).autoscale(bad).domain('api.example.com');
     expect(await compileIssues(composition([api]), state(2))).toEqual([
       {
@@ -2114,7 +2115,7 @@ describe('autoscaled apps on Hetzner fleets', () => {
   });
 
   it('requires min to be above the fleet minReplicas', async () => {
-    const web = fleet('web').hetzner(options).balancer().minReplicas(2);
+    const web = fleet('web').provider(hetzner(options)).balancer().minReplicas(2);
     const api = backend('api').on(web).autoscale({ min: 2, max: 6, load: 70 }).domain('api.example.com');
     const issues = await compileIssues(composition([api]), state(3));
     expect(issues).toContainEqual({
@@ -2129,7 +2130,7 @@ describe('autoscaled apps on Hetzner fleets', () => {
   });
 
   it('says so when the fleet has fewer servers than min, and how to fix it', async () => {
-    const web = fleet('web').hetzner(options).balancer();
+    const web = fleet('web').provider(hetzner(options)).balancer();
     const api = backend('api').on(web).autoscale({ min: 3, max: 6, load: 70 }).domain('api.example.com');
     expect(await compileIssues(composition([api]), state(2))).toEqual([
       { resource: 'app:api', message: 'has 2 server(s) but autoscale min is 3', hint: 'run: shipnode scale web' },
@@ -2137,7 +2138,7 @@ describe('autoscaled apps on Hetzner fleets', () => {
   });
 
   it('keeps the empty-fleet message when there are no servers at all', async () => {
-    const web = fleet('web').hetzner(options).balancer();
+    const web = fleet('web').provider(hetzner(options)).balancer();
     const api = backend('api').on(web).autoscale(limits).domain('api.example.com');
     expect(await compileIssues(composition([api]))).toEqual([
       { resource: 'app:api', message: 'runs on fleet:web which has no servers yet', hint: 'run: shipnode scale web' },
@@ -2145,7 +2146,7 @@ describe('autoscaled apps on Hetzner fleets', () => {
   });
 
   it('applies the existing minReplicas check to the real server count', async () => {
-    const web = fleet('web').hetzner(options).balancer().minReplicas(2);
+    const web = fleet('web').provider(hetzner(options)).balancer().minReplicas(2);
     const api = backend('api').on(web).autoscale({ min: 3, max: 6, load: 70 }).domain('api.example.com');
     const issues = await compileIssues(composition([api]), state(2));
     expect(issues.map((issue) => issue.message)).toContain('minReplicas(2) must be lower than its 2 replicas');

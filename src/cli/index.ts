@@ -208,11 +208,11 @@ program
 
 program
   .command('scale [fleet]')
-  .description('Create or delete Hetzner servers so a fleet matches the replicas the config asks for')
+  .description('Create or delete servers at the provider so a fleet matches the replicas the config asks for')
   .option('--dry-run', 'Show what would be created or deleted without changing anything')
   .option('--yes', 'Delete servers without asking (for CI and scripts)')
-  .option('--keep-servers', 'Take servers out of the fleet without deleting them at Hetzner')
-  .option('--sync', 'Only rebuild .shipnode/servers.json from the servers at Hetzner')
+  .option('--keep-servers', 'Take servers out of the fleet without deleting them at the provider')
+  .option('--sync', 'Only rebuild .shipnode/servers.json from the servers at the provider')
   .option('--no-deploy', 'Create and delete servers without setting them up or deploying')
   .option('--json', 'Print the plan as JSON and change nothing')
   .option('--config <path>', 'Use a specific config file')
@@ -228,7 +228,7 @@ program
 
 program
   .command('autoscale [fleet]')
-  .description('Measure load on a Hetzner fleet and add or remove servers between the limits the config sets')
+  .description('Measure load on a provider fleet and add or remove servers between the limits the config sets')
   .option('--dry-run', 'Show the measurement and the decision without changing anything')
   .option('--json', 'Print the decision as JSON and change nothing')
   .option('--no-deploy', 'Create and delete servers without setting them up or deploying')

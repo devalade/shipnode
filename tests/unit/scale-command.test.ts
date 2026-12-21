@@ -1,9 +1,10 @@
 import { Effect } from 'effect';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderFleet } from '../../src/compose/provider-fleets.js';
-import { PENDING_LABEL, type HetznerServer } from '../../src/domain/hetzner/client.js';
+import type { ProvidedServer } from '../../src/domain/provider/contract.js';
 import { ScaleFailed } from '../../src/domain/scale/errors.js';
 import type { ScaleOps } from '../../src/domain/scale/services.js';
+import { fakeProvider } from '../testing/fake-provider.js';
 
 const mocks = vi.hoisted(() => ({
   loadProviderFleets: vi.fn(),
@@ -35,7 +36,7 @@ const { cmdScale } = await import('../../src/cli/commands/scale.js');
 function fleet(overrides: Partial<ProviderFleet> = {}): ProviderFleet {
   return {
     name: 'web',
-    hetzner: { type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'], image: 'ubuntu-24.04', user: 'deploy' },
+    provider: fakeProvider({ name: 'hetzner' }).provider,
     fixedServers: [],
     minReplicas: undefined,
     balancer: true,
@@ -44,21 +45,19 @@ function fleet(overrides: Partial<ProviderFleet> = {}): ProviderFleet {
   };
 }
 
-function live(index: number): HetznerServer {
+function live(index: number): ProvidedServer {
   return {
-    id: index,
+    id: String(index),
     name: `shop-web-${index}`,
-    status: 'running',
-    ipv4: `10.0.0.${index}`,
-    privateIps: [],
-    labels: { 'shipnode.project': 'shop', 'shipnode.fleet': 'web' },
+    host: `10.0.0.${index}`,
+    privateAddress: undefined,
     created: undefined,
+    pending: false,
   };
 }
 
-function pending(index: number): HetznerServer {
-  const base = live(index);
-  return { ...base, labels: { ...base.labels, [PENDING_LABEL]: 'true' } };
+function pending(index: number): ProvidedServer {
+  return { ...live(index), pending: true };
 }
 
 interface Fake {
@@ -66,7 +65,7 @@ interface Fake {
   calls: string[];
 }
 
-function fakeOps(servers: HetznerServer[]): Fake {
+function fakeOps(servers: ProvidedServer[]): Fake {
   const calls: string[] = [];
   const record = <A>(label: string, value: A): Effect.Effect<A> => {
     calls.push(label);
@@ -74,7 +73,6 @@ function fakeOps(servers: HetznerServer[]): Fake {
   };
   const ops: ScaleOps['Service'] = {
     listLive: () => record('listLive', servers),
-    networkId: () => record('networkId', undefined),
     create: (name) => record(`create:${name}`, live(Number(name.split('-').pop()))),
     markReady: (server) => record(`markReady:${server.name}`, undefined),
     destroy: (server) => record(`destroy:${server.name}`, undefined),
@@ -135,36 +133,43 @@ afterEach(() => {
 });
 
 describe('cmdScale', () => {
-  it('fails when the config has no Hetzner fleet', async () => {
+  it('fails when the config has no fleet with a provider', async () => {
     mocks.loadProviderFleets.mockResolvedValue([]);
     await cmdScale(process.cwd(), undefined, {});
-    expect(mocks.ui.error).toHaveBeenCalledWith('No Hetzner fleet in this config. Add .hetzner({...}) to a fleet.');
+    expect(mocks.ui.error).toHaveBeenCalledWith('No fleet with a provider in this config. Add .provider(...) to a fleet.');
     expect(process.exitCode).toBe(1);
     expect(mocks.liveScaleOps).not.toHaveBeenCalled();
   });
 
   it('lists the known fleets when the name is unknown', async () => {
     await cmdScale(process.cwd(), 'nope', {});
-    expect(mocks.ui.error).toHaveBeenCalledWith("No Hetzner fleet named 'nope'. Known fleets: web");
+    expect(mocks.ui.error).toHaveBeenCalledWith("No fleet with a provider named 'nope'. Known fleets: web");
     expect(process.exitCode).toBe(1);
     expect(mocks.liveScaleOps).not.toHaveBeenCalled();
   });
 
-  it('fails without HCLOUD_TOKEN and never builds the operations', async () => {
-    vi.stubEnv('HCLOUD_TOKEN', '');
-    await cmdScale(process.cwd(), undefined, {});
-    expect(mocks.ui.error).toHaveBeenCalledWith(expect.stringContaining('HCLOUD_TOKEN is not set'));
-    expect(process.exitCode).toBe(1);
-    expect(mocks.liveScaleOps).not.toHaveBeenCalled();
-  });
-
-  it('never prints the token', async () => {
+  it('hands no credential to the operations: it passes the environment and nothing else', async () => {
     const fake = fakeOps([]);
     mocks.liveScaleOps.mockReturnValue(fake.ops);
     await cmdScale(process.cwd(), undefined, { dryRun: true });
     expect(output).not.toContain('token-for-tests');
     expect(JSON.stringify(mocks.ui.error.mock.calls)).not.toContain('token-for-tests');
-    expect(mocks.liveScaleOps).toHaveBeenCalledWith(expect.objectContaining({ token: 'token-for-tests', project: 'shop' }));
+    expect(mocks.liveScaleOps).toHaveBeenCalledWith(expect.objectContaining({ env: process.env, project: 'shop' }));
+    expect(mocks.liveScaleOps.mock.calls[0]?.[0]).not.toHaveProperty('token');
+  });
+
+  it('a missing credential surfaces as the provider\'s own connect failure, and nothing is changed', async () => {
+    const fake = fakeOps([live(1)]);
+    mocks.liveScaleOps.mockReturnValue({
+      ...fake.ops,
+      listLive: () =>
+        Effect.fail(new ScaleFailed({ step: 'connect', message: 'HCLOUD_TOKEN is not set. export HCLOUD_TOKEN=...' })),
+    });
+    await cmdScale(process.cwd(), undefined, { yes: true });
+    expect(mocks.ui.error).toHaveBeenCalledWith(expect.stringContaining('HCLOUD_TOKEN is not set'));
+    expect(mocks.ui.error).toHaveBeenCalledWith(expect.stringContaining('scale: connect failed'));
+    expect(process.exitCode).toBe(1);
+    expect(changes(fake.calls)).toEqual([]);
   });
 
   it('refuses a fleet whose app does not say how many replicas, before any call', async () => {
@@ -184,7 +189,7 @@ describe('cmdScale', () => {
     await cmdScale(process.cwd(), undefined, { dryRun: true });
     expect(mocks.ui.error).not.toHaveBeenCalled();
     expect(process.exitCode).toBeUndefined();
-    expect(output).toContain('fleet web: wants 3 Hetzner server(s), has 3');
+    expect(output).toContain('fleet web: wants 3 server(s) from hetzner, has 3');
     expect(changes(fake.calls)).toEqual([]);
   });
 
@@ -195,7 +200,7 @@ describe('cmdScale', () => {
     const fake = fakeOps([live(1), live(2), live(3)]);
     mocks.liveScaleOps.mockReturnValue(fake.ops);
     await cmdScale(process.cwd(), undefined, { dryRun: true });
-    expect(output).toContain('fleet web: wants 2 Hetzner server(s), has 3');
+    expect(output).toContain('fleet web: wants 2 server(s) from hetzner, has 3');
     expect(output).toContain('remove: shop-web-3');
   });
 
@@ -203,7 +208,7 @@ describe('cmdScale', () => {
     const fake = fakeOps([live(1)]);
     mocks.liveScaleOps.mockReturnValue(fake.ops);
     await cmdScale(process.cwd(), undefined, { dryRun: true, yes: true });
-    expect(output).toContain('fleet web: wants 2 Hetzner server(s), has 1');
+    expect(output).toContain('fleet web: wants 2 server(s) from hetzner, has 1');
     expect(output).toContain('create: shop-web-2');
     expect(changes(fake.calls)).toEqual([]);
     expect(process.exitCode).toBeUndefined();
@@ -217,15 +222,15 @@ describe('cmdScale', () => {
     expect(parsed).toEqual({
       fleets: [{
         fleet: 'web',
-        wantsHetznerServers: 2,
+        wantsServers: 2,
         has: 3,
         create: [],
-        remove: [{ id: 3, name: 'shop-web-3', ipv4: '10.0.0.3' }],
+        remove: [{ id: '3', name: 'shop-web-3', host: '10.0.0.3' }],
         finish: [],
         adopt: [
-          { id: 1, name: 'shop-web-1', ipv4: '10.0.0.1' },
-          { id: 2, name: 'shop-web-2', ipv4: '10.0.0.2' },
-          { id: 3, name: 'shop-web-3', ipv4: '10.0.0.3' },
+          { id: '1', name: 'shop-web-1', host: '10.0.0.1' },
+          { id: '2', name: 'shop-web-2', host: '10.0.0.2' },
+          { id: '3', name: 'shop-web-3', host: '10.0.0.3' },
         ],
         stale: [],
       }],
@@ -238,7 +243,7 @@ describe('cmdScale', () => {
     mocks.liveScaleOps.mockReturnValue(fake.ops);
     mocks.readProviderState.mockResolvedValue({
       version: 1,
-      fleets: { web: [{ name: 'shop-web-1', id: 1, host: '10.0.0.1' }, { name: 'shop-web-2', id: 2, host: '10.0.0.2' }] },
+      fleets: { web: [{ name: 'shop-web-1', id: '1', host: '10.0.0.1' }, { name: 'shop-web-2', id: '2', host: '10.0.0.2' }] },
     });
     await cmdScale(process.cwd(), undefined, {});
     expect(output).toContain('nothing to do');
@@ -352,7 +357,7 @@ describe('cmdScale', () => {
   describe('pending servers', () => {
     const recordedBoth = {
       version: 1,
-      fleets: { web: [{ name: 'shop-web-1', id: 1, host: '10.0.0.1' }, { name: 'shop-web-2', id: 2, host: '10.0.0.2' }] },
+      fleets: { web: [{ name: 'shop-web-1', id: '1', host: '10.0.0.1' }, { name: 'shop-web-2', id: '2', host: '10.0.0.2' }] },
     };
 
     it('prints the finish line and does not say nothing to do', async () => {

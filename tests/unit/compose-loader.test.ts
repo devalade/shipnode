@@ -181,9 +181,9 @@ describe('loadConfig — compositions and 3.x configs', () => {
 
 describe('loadConfig — Hetzner fleets and the local state file', () => {
   const hetznerConfig = `
-import { defineConfig, backend, fleet } from '${srcIndex}';
+import { defineConfig, backend, fleet, hetzner } from '${srcIndex}';
 
-const web = fleet('web').hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] });
+const web = fleet('web').provider(hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] }));
 
 export default defineConfig([backend('api').on(web).replicas(1).domain('api.example.com')]);
 `;

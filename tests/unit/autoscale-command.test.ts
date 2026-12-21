@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderFleet } from '../../src/compose/provider-fleets.js';
 import type { AutoscaleDecision } from '../../src/domain/autoscale/pass.js';
 import type { AutoscaleOps } from '../../src/domain/autoscale/services.js';
-import { PENDING_LABEL, type HetznerServer } from '../../src/domain/hetzner/client.js';
+import type { ProvidedServer } from '../../src/domain/provider/contract.js';
+import { ScaleFailed } from '../../src/domain/scale/errors.js';
 import type { ScaleOps } from '../../src/domain/scale/services.js';
+import { fakeProvider } from '../testing/fake-provider.js';
 
 const TOKEN = 'token-for-tests-9f3a';
 
@@ -56,7 +58,7 @@ const LIMITS = { min: 2, max: 6, load: 70 };
 function fleet(overrides: Partial<ProviderFleet> = {}): ProviderFleet {
   return {
     name: 'web',
-    hetzner: { type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'], image: 'ubuntu-24.04', user: 'deploy' },
+    provider: fakeProvider({ name: 'hetzner' }).provider,
     fixedServers: [],
     minReplicas: undefined,
     balancer: true,
@@ -65,23 +67,19 @@ function fleet(overrides: Partial<ProviderFleet> = {}): ProviderFleet {
   };
 }
 
-const OURS = { 'shipnode.project': 'shop', 'shipnode.fleet': 'web' };
-
-function live(index: number, labels: Record<string, string> = OURS): HetznerServer {
+function live(index: number): ProvidedServer {
   return {
-    id: index,
+    id: String(index),
     name: `shop-web-${index}`,
-    status: 'running',
-    ipv4: `10.0.0.${index}`,
-    privateIps: [],
-    labels,
+    host: `10.0.0.${index}`,
+    privateAddress: undefined,
     created: '2026-01-01T00:00:00Z',
+    pending: false,
   };
 }
 
-function pending(index: number): HetznerServer {
-  const base = live(index);
-  return { ...base, labels: { ...base.labels, [PENDING_LABEL]: 'true' } };
+function pending(index: number): ProvidedServer {
+  return { ...live(index), pending: true };
 }
 
 interface Fake {
@@ -95,9 +93,9 @@ interface Fake {
  * `after` is what listing returns from the second call on (a fleet whose pending servers were finished).
  */
 function fake(
-  servers: HetznerServer[],
+  servers: ProvidedServer[],
   load: number | Record<string, number | undefined> | undefined,
-  after?: HetznerServer[],
+  after?: ProvidedServer[],
 ): Fake {
   const calls: string[] = [];
   let listed = 0;
@@ -110,7 +108,6 @@ function fake(
       listed += 1;
       return record('listLive', listed > 1 && after !== undefined ? after : servers);
     },
-    networkId: () => record('networkId', undefined),
     create: (name) => record(`create:${name}`, live(Number(name.split('-').pop()))),
     markReady: (server) => record(`markReady:${server.name}`, undefined),
     destroy: (server) => record(`destroy:${server.name}`, undefined),
@@ -181,7 +178,7 @@ describe('cmdAutoscale: input', () => {
     mocks.loadProviderFleets.mockResolvedValue([fleet({ apps: [{ name: 'api', replicas: 2, autoscale: undefined }] })]);
     await cmdAutoscale(process.cwd(), undefined, {});
     expect(mocks.ui.error).toHaveBeenCalledWith(
-      'No autoscaled app in this config. Add .autoscale({ min, max, load }) to an app on a Hetzner fleet.',
+      'No autoscaled app in this config. Add .autoscale({ min, max, load }) to an app on a fleet with a provider.',
     );
     expect(process.exitCode).toBe(1);
     expect(mocks.liveScaleOps).not.toHaveBeenCalled();
@@ -194,13 +191,19 @@ describe('cmdAutoscale: input', () => {
     expect(mocks.liveScaleOps).not.toHaveBeenCalled();
   });
 
-  it('fails without HCLOUD_TOKEN and never builds the operations', async () => {
-    vi.stubEnv('HCLOUD_TOKEN', '');
+  it('a missing credential surfaces as the provider\'s own connect failure, and nothing is changed', async () => {
+    const f = fake([live(1), live(2)], 140);
+    use(f);
+    mocks.liveScaleOps.mockReturnValue({
+      ...f.scale,
+      listLive: () =>
+        Effect.fail(new ScaleFailed({ step: 'connect', message: 'HCLOUD_TOKEN is not set. export HCLOUD_TOKEN=...' })),
+    });
     await cmdAutoscale(process.cwd(), undefined, {});
     expect(mocks.ui.error).toHaveBeenCalledWith(expect.stringContaining('HCLOUD_TOKEN is not set'));
     expect(process.exitCode).toBe(1);
-    expect(mocks.liveScaleOps).not.toHaveBeenCalled();
-    expect(mocks.liveAutoscaleOps).not.toHaveBeenCalled();
+    expect(changes(f.calls)).toEqual([]);
+    expect(measures(f.calls)).toEqual([]);
   });
 
   it('only looks at autoscaled fleets', async () => {
@@ -229,7 +232,8 @@ describe('cmdAutoscale: safety', () => {
     expect(JSON.stringify(mocks.ui.error.mock.calls)).not.toContain(TOKEN);
     expect(JSON.stringify(mocks.ui.warn.mock.calls)).not.toContain(TOKEN);
     expect(JSON.stringify(mocks.ui.success.mock.calls)).not.toContain(TOKEN);
-    expect(mocks.liveScaleOps).toHaveBeenCalledWith(expect.objectContaining({ token: TOKEN, project: 'shop' }));
+    expect(mocks.liveScaleOps).toHaveBeenCalledWith(expect.objectContaining({ env: process.env, project: 'shop' }));
+    expect(mocks.liveScaleOps.mock.calls[0]?.[0]).not.toHaveProperty('token');
   });
 
   it('creates and deletes nothing when no replica answered', async () => {
@@ -294,13 +298,11 @@ describe('cmdAutoscale: safety', () => {
     expect(process.exitCode).toBeUndefined();
   });
 
-  it('only ever deletes labelled servers of this project and fleet, and never counts the others', async () => {
-    const stranger = live(7, {});
-    const otherProject = live(8, { 'shipnode.project': 'other', 'shipnode.fleet': 'web' });
-    const otherFleet = live(9, { 'shipnode.project': 'shop', 'shipnode.fleet': 'db' });
-    const half = { 'shipnode.project': 'shop' };
-    const unmarked = live(10, half);
-    const f = fake([live(1), live(2), live(3), live(4), stranger, otherProject, otherFleet, unmarked], 10);
+  it('only ever counts, measures and deletes the servers its provider listed', async () => {
+    // Ownership is the provider's job (tests/unit/hetzner-provider.test.ts drops servers without both
+    // labels) and liveScaleOps refuses an id it did not list (scale-apply.test.ts). Here: the command
+    // works from the list and from nothing else.
+    const f = fake([live(1), live(2), live(3), live(4)], 10);
     use(f);
     await cmdAutoscale(process.cwd(), undefined, {});
     expect(destroys(f.calls)).toEqual(['destroy:shop-web-4']);
@@ -444,9 +446,7 @@ describe('cmdAutoscale: a pass', () => {
     const placements = vi.fn()
       .mockReturnValueOnce(Effect.succeed({}))
       .mockReturnValueOnce(Effect.succeed({ api: ['shop-web-1', 'shop-web-2'] }));
-    const edgeLabels = { 'shipnode.project': 'shop', 'shipnode.fleet': 'edge' };
-    const listLive: ScaleOps['Service']['listLive'] = (which) =>
-      Effect.succeed(which.name === 'edge' ? [live(1, edgeLabels), live(2, edgeLabels)] : [live(1), live(2)]);
+    const listLive: ScaleOps['Service']['listLive'] = () => Effect.succeed([live(1), live(2)]);
     mocks.liveScaleOps.mockReturnValue({ ...f.scale, placements, listLive });
     mocks.liveAutoscaleOps.mockReturnValue(f.auto);
     await cmdAutoscale(process.cwd(), undefined, { dryRun: true });
