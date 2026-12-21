@@ -63,3 +63,17 @@ ShipNode now holds a credential that can create and delete servers, and running 
 ## Next
 
 Autoscaling: a scheduled `shipnode autoscale` that measures load and moves the replica count between a minimum and a maximum, using the same steps. Because the count would then change outside the config, where that number is kept is a question for its own ADR.
+
+## Verified
+
+The built CLI was run against a stand-in for the Hetzner API on the developer's machine (no real server, no real token), with `--no-deploy` because the stand-in's servers cannot be reached over SSH:
+
+- A missing token and a wrong token each stop with a clear message; the token appears in no output or file.
+- `--dry-run` sends no request that changes anything and writes no state file.
+- 0 to 2 and 2 to 3 servers: created with both labels, the network, the type, location, image and key from the config, and recorded with public and private addresses. A second run does nothing.
+- 3 to 1 without a terminal and without `--yes` changes nothing. `--keep-servers` takes servers out of the state file and deletes none. `--yes` deletes the highest-numbered servers.
+- A server labelled for another project and an unlabelled server were never listed or deleted.
+- `--sync` rebuilds a lost state file.
+- With a balancer that could not be reached during a scale down, the command stopped and deleted nothing.
+
+Not verified: a run against the real Hetzner API, and the setup and deploy steps on a newly created server. Those need the owner's token and create billable servers.

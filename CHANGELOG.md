@@ -11,6 +11,7 @@ All notable changes to `@devalade/shipnode` will be documented here.
 
 ### Added
 - A one-server config is now a few lines: `defineConfig([server('1.2.3.4'), backend('shop').domain('api.example.com').connect(postgres())])`. `server()` takes an IP address or hostname directly, `postgres()` and `redis()` need no name, `.on()` and `.port()` are optional, and `shipnode init` writes this form.
+- `fleet.hetzner({ type, location, sshKeys })` and `shipnode scale`: a fleet whose servers ShipNode creates and deletes on Hetzner Cloud to match the `.replicas(n)` its apps ask for. Opt-in; needs `HCLOUD_TOKEN`. `deploy` never creates or deletes a server.
 - `shipnode prune` removes apps, balancer sites and accessory containers the config no longer places on a server. Deploy marks what it creates with the project name, and prune only removes what carries this project's mark.
 - `.replicas(n)` on an app picks `n` servers from its fleet, the same ones on every run.
 - `fleet.minReplicas(n)`: deploy refuses to touch a healthy replica when fewer than `n` others are healthy. `deploy --ignore-min-replicas` skips the check.

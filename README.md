@@ -311,6 +311,7 @@ const api = backend('api').connect(search); // gets SEARCH_HOST and SEARCH_PORT
 | `fleet(name).add(server, …)` | Several servers running the same app |
 | `fleet(name).add(…).balancer(server?)` | Same, with a Caddy load balancer ShipNode manages (on the first server, or the one given) |
 | `fleet(name).add(…).minReplicas(n)` | Deploy refuses to touch a healthy replica when fewer than `n` others are healthy |
+| `fleet(name).hetzner({ type, location, sshKeys })` | Servers for this fleet are created on Hetzner Cloud by `shipnode scale` |
 | `backend(name)` | A Node.js web app |
 | `frontend(name)` | A static site, built locally |
 | `worker(name)` | A long-running process with no port |
@@ -439,6 +440,7 @@ shipnode metrics                    # Open PM2 monit dashboard
 shipnode harden                # SSH hardening, UFW firewall, fail2ban
 shipnode unlock                # Clear a stuck deployment lock
 shipnode prune                 # Remove what the config no longer places on a server (asks first)
+shipnode scale                 # Create or delete Hetzner servers to match .replicas(n) (needs HCLOUD_TOKEN)
 ```
 
 ### Users

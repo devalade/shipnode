@@ -1,0 +1,88 @@
+---
+title: shipnode scale
+description: Create or delete Hetzner servers so a fleet matches the replicas the config asks for.
+---
+
+You write how many replicas an app wants. `scale` makes the servers match.
+
+```ts
+import { backend, defineConfig, fleet } from '@devalade/shipnode';
+
+const web = fleet('web')
+  .hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] })
+  .balancer();
+
+export default defineConfig([
+  backend('api').on(web).replicas(4).domain('api.example.com'),
+]);
+```
+
+```bash
+export HCLOUD_TOKEN=...      # a Hetzner Cloud API token with read and write access
+npx shipnode scale --dry-run # see what it would do
+npx shipnode scale
+```
+
+Change `.replicas(4)` to another number and run `scale` again. It creates the missing servers or removes the extra ones.
+
+## What it does
+
+**Scaling up**, for each missing server:
+
+1. Creates it at Hetzner and waits until it is running.
+2. Records it in `.shipnode/servers.json` straight away.
+3. Sets it up and deploys the apps placed on it, the same way `shipnode setup` and `shipnode deploy` do.
+4. Rewrites the balancer so it receives traffic.
+
+**Scaling down**, for each extra server, highest number first:
+
+1. Takes it out of `.shipnode/servers.json`.
+2. Rewrites the balancer so it receives no traffic.
+3. Deletes it at Hetzner, after asking.
+
+## `.hetzner()` settings
+
+| Setting | Required | Purpose |
+|---|---|---|
+| `type` | yes | Hetzner server type, for example `cpx22`. There is no default. |
+| `location` | yes | Hetzner location, for example `nbg1`. There is no default. |
+| `sshKeys` | yes | Names of SSH keys already uploaded to your Hetzner project. |
+| `image` | no | Defaults to `ubuntu-24.04`. |
+| `network` | no | Name of an existing Hetzner network. Servers join it and talk to each other on private addresses. |
+| `user` | no | SSH user ShipNode deploys as. Defaults to `deploy`. |
+| `identityFile` | no | Path to the private key to connect with. |
+
+An app on a Hetzner fleet must say `.replicas(n)`. The fleet gets as many servers as its most demanding app. A fleet can also hold servers you added yourself with `.add()`; they count towards the total and `scale` never touches them.
+
+## What it will and will not touch
+
+- **Your token** is read from `HCLOUD_TOKEN` and is never written to a file.
+- **Labels decide ownership.** Every server `scale` creates is labelled with the project and the fleet. It only lists and only deletes servers that carry both labels.
+- **`shipnode deploy` never creates or deletes a server.** If a fleet is short, deploy stops and tells you to run `scale`.
+- **Deleting asks first.** Without a terminal, nothing is deleted unless you pass `--yes`.
+
+## The state file
+
+`.shipnode/servers.json` lists the servers of each Hetzner fleet. The other commands read it, so `validate`, `plan` and `deploy` work without the token. Commit it. In CI, or after someone else scaled, run `shipnode scale --sync` to rebuild it from Hetzner.
+
+## After scaling
+
+- New servers have no firewall. Run `shipnode harden --on <server>` for each one. Until then a balanced app's replica port is reachable directly over plain HTTP; a `network` keeps balancer traffic private.
+- If an app has fewer replicas than the fleet has servers, growing or shrinking the fleet can move it to a different server. `scale` deploys it where it is newly placed and tells you which old copy to remove with [`shipnode prune`](/docs/commands/prune/).
+
+## Options
+
+| Flag | Purpose |
+|---|---|
+| `[fleet]` | Only this fleet. Without it, every Hetzner fleet. |
+| `--dry-run` | Print what would be created or deleted. Changes nothing. |
+| `--yes` | Delete servers without asking. |
+| `--keep-servers` | Take extra servers out of the fleet but do not delete them at Hetzner. |
+| `--no-deploy` | Create or delete servers and record them, without setup or deploy. |
+| `--sync` | Only rebuild `.shipnode/servers.json` from Hetzner. |
+| `--json` | Print the plan as JSON. Changes nothing. |
+| `--config <path>` | Use a non-default config file. |
+
+## Limits
+
+`scale` runs when you run it. Nothing watches the servers in between, so a server that dies is not replaced until the next run. It creates billable servers on your Hetzner account.

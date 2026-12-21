@@ -185,6 +185,7 @@ shipnode deploy --skip-build
 shipnode deploy --watch [--app name]   # dev loop: patches the live release, no rollback target
 shipnode unlock            # stuck .shipnode/deploy.lock (directory)
 shipnode prune             # remove apps/balancer sites/accessory containers no longer in the config; asks first, --dry-run to list
+shipnode scale             # Hetzner fleets: create/delete servers to match .replicas(n); needs HCLOUD_TOKEN, --dry-run to preview
 shipnode config show [--app name]
 shipnode user add alice --key ~/.ssh/alice.pub --sudo
 ```

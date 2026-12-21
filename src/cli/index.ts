@@ -207,6 +207,26 @@ program
   }));
 
 program
+  .command('scale [fleet]')
+  .description('Create or delete Hetzner servers so a fleet matches the replicas the config asks for')
+  .option('--dry-run', 'Show what would be created or deleted without changing anything')
+  .option('--yes', 'Delete servers without asking (for CI and scripts)')
+  .option('--keep-servers', 'Take servers out of the fleet without deleting them at Hetzner')
+  .option('--sync', 'Only rebuild .shipnode/servers.json from the servers at Hetzner')
+  .option('--no-deploy', 'Create and delete servers without setting them up or deploying')
+  .option('--json', 'Print the plan as JSON and change nothing')
+  .option('--config <path>', 'Use a specific config file')
+  .action(async (fleet, opts) => (await import('./commands/scale.js')).cmdScale(process.cwd(), fleet, {
+    config: opts.config,
+    dryRun: opts.dryRun,
+    yes: opts.yes,
+    keepServers: opts.keepServers,
+    sync: opts.sync,
+    deploy: opts.deploy,
+    json: opts.json,
+  }));
+
+program
   .command('metrics')
   .description('Open PM2 monit (or systemctl status for watt apps) over SSH (escape hatch; shipnode monitor is namespaced)')
   .option('--app <name>', 'Target a specific app')

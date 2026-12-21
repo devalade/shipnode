@@ -77,6 +77,24 @@ export default defineConfig([
 - `shipnode graph` and `shipnode plan` show which servers were chosen.
 - When the pick changes, the copy on a server that is no longer chosen keeps running. Remove it with [`shipnode prune`](/docs/commands/prune/).
 
+## Servers created for you on Hetzner
+
+With `.hetzner({...})` on the fleet, the replica count on the app decides how many servers exist. [`shipnode scale`](/docs/commands/scale/) creates or deletes them.
+
+```ts
+import { backend, defineConfig, fleet } from '@devalade/shipnode';
+
+const web = fleet('web')
+  .hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] })
+  .balancer();
+
+export default defineConfig([
+  backend('api').on(web).replicas(4).instances(2).domain('api.example.com'),
+]);
+```
+
+That is four servers with two copies of the app on each, behind one address. Before the first `shipnode scale`, the fleet has no servers and every other command says so.
+
 ## A minimum that guards the roll
 
 `.minReplicas(n)` on a fleet makes deploy check the other replicas before it touches one.
