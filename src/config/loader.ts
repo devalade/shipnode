@@ -77,16 +77,20 @@ export async function loadConfig(
 ): Promise<ShipnodeConfig> {
   const raw = await importConfigModule(cwd, configPath);
 
+  let config: ShipnodeConfig;
   if (isComposition(raw)) {
-    return runCompose(raw, {
+    config = runCompose(raw, {
       secrets: options.secrets ?? 'required',
       defaultRemotePath: '/var/www/' + (await readProjectName(cwd)),
     });
+  } else if (raw && typeof raw === 'object' && 'build' in raw && typeof (raw as ShipnodeBuilder).build === 'function') {
+    config = (raw as ShipnodeBuilder).build();
+  } else {
+    config = assembleConfig(raw as Partial<ShipnodeConfig>);
   }
 
-  if (raw && typeof raw === 'object' && 'build' in raw && typeof (raw as ShipnodeBuilder).build === 'function') {
-    return (raw as ShipnodeBuilder).build();
+  if (config.project !== undefined) {
+    return config;
   }
-
-  return assembleConfig(raw as Partial<ShipnodeConfig>);
+  return { ...config, project: await readProjectName(cwd) };
 }

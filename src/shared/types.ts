@@ -359,6 +359,8 @@ export interface ShipnodeConfig {
   nodeVersion: string;
   /** Named environment exposed to hook contexts. Defaults to `production`. */
   environment?: string;
+  /** The project this config belongs to: the package.json name. Deploy marks what it creates with it so `shipnode prune` never touches another project's apps. */
+  project?: string;
   pkgManager?: PkgManager;
   /** Override the install command run on the server. Defaults to the package manager's standard install (e.g. `npm ci`). Use to add flags like `--legacy-peer-deps`, switch to a frozen-lockfile variant, etc. */
   installCommand?: string;

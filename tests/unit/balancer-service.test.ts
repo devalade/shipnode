@@ -76,6 +76,36 @@ describe('applyBalancer', () => {
     expect(executor.getHistory().some((entry) => entry.command.includes('systemctl reload caddy'))).toBe(false);
   });
 
+  it('writes the project header at the top of the balancer file', async () => {
+    const config = { ...balancedConfig(), project: 'shop' };
+    const app = balancedApp();
+    const executor = new FakeRemoteExecutor();
+    const connect = vi.fn(async (_ssh: SshConfig): Promise<{ executor: RemoteExecutor; close: () => void }> => ({
+      executor,
+      close: vi.fn(),
+    }));
+
+    await applyBalancer(config, app, connect);
+
+    const commands = executor.getHistory().map((entry) => entry.command);
+    expect(commands[0]).toContain("echo '# shipnode project: shop\napi.example.com {");
+  });
+
+  it('ignores an unsafe project name in the balancer header', async () => {
+    const config = { ...balancedConfig(), project: 'bad;name' };
+    const app = balancedApp();
+    const executor = new FakeRemoteExecutor();
+    const connect = vi.fn(async (_ssh: SshConfig): Promise<{ executor: RemoteExecutor; close: () => void }> => ({
+      executor,
+      close: vi.fn(),
+    }));
+
+    await applyBalancer(config, app, connect);
+
+    const commands = executor.getHistory().map((entry) => entry.command);
+    expect(commands[0]).not.toContain('# shipnode project:');
+  });
+
   it('opens no connection when the app has no balancer', async () => {
     const config = balancedConfig();
     const app: ShipnodeApp = { ...balancedApp(), balancer: undefined };

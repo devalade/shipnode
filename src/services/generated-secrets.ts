@@ -104,14 +104,16 @@ async function resolveConfig(cwd: string, configPath?: string): Promise<Shipnode
   if (!isComposition(raw)) {
     return loadConfig(cwd, configPath);
   }
-  const defaultRemotePath = '/var/www/' + (await readProjectName(cwd));
+  const projectName = await readProjectName(cwd);
+  const defaultRemotePath = '/var/www/' + projectName;
   const first = runCompose(raw, { secrets: 'required', defaultRemotePath });
   const pending = pendingGeneratedSecrets(first);
   if (pending.length === 0) {
-    return first;
+    return first.project === undefined ? { ...first, project: projectName } : first;
   }
   const passwords = await resolveGeneratedSecrets(first, sshConnect);
-  return runCompose(raw, { secrets: 'required', passwords, defaultRemotePath });
+  const resolved = runCompose(raw, { secrets: 'required', passwords, defaultRemotePath });
+  return resolved.project === undefined ? { ...resolved, project: projectName } : resolved;
 }
 
 const resolvedConfigCache = new Map<string, Promise<ShipnodeConfig>>();

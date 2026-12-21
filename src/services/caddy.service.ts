@@ -3,6 +3,7 @@ import type { RemoteExecutor } from '../domain/remote/executor.js';
 import { getWebApp } from '../domain/pm2/apps.js';
 import { BALANCED_FLEET_PORT, fleetListenPort, fleetReplicas, isFleet } from '../domain/servers.js';
 import { hostForUrl } from '../domain/validation/ip.js';
+import { balancerProjectHeader } from '../shared/ownership.js';
 
 export function renderCaddyAppend(app: ShipnodeApp): string {
   const append = app.caddy?.append?.trim();
@@ -230,7 +231,7 @@ export class CaddyService {
   async configureBalancer(app: ShipnodeApp): Promise<void> {
     await this.writeSite(
       `${app.name}-balancer`,
-      generateBalancerCaddyfile(app, balancerUpstreams(this.config, app)),
+      balancerProjectHeader(this.config.project) + generateBalancerCaddyfile(app, balancerUpstreams(this.config, app)),
     );
   }
 

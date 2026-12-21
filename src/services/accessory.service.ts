@@ -3,6 +3,7 @@ import type { AccessoryConfig, RegistryConfig, ShipnodeConfig } from '../shared/
 import type { RemoteExecutor } from '../domain/remote/executor.js';
 import { MissingAccessoryHealthCheckError, type AccessoryCommandError } from '../shared/result-errors.js';
 import { containsUnresolvedSecret } from '../shared/secrets.js';
+import { PROJECT_LABEL, isSafeProjectName } from '../shared/ownership.js';
 
 function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\"'\"'")}'`;
@@ -36,6 +37,7 @@ export function buildAccessoryRunCommand(
   name: string,
   accessory: AccessoryConfig,
   workspaceRegistry?: RegistryConfig,
+  project?: string,
 ): string {
   const mounts = accessoryMounts(accessory);
   const ports = arrayOf(accessory.port).map((port) => `-p ${shellQuote(port)}`);
@@ -72,6 +74,9 @@ export function buildAccessoryRunCommand(
     `sudo docker network inspect ${shellQuote(network)} >/dev/null 2>&1 || sudo docker network create ${shellQuote(network)} >/dev/null; `,
   );
   const command = arrayOf(accessory.command).map(shellQuote).join(' ');
+  const projectLabel = project !== undefined && isSafeProjectName(project)
+    ? `--label ${shellQuote(`${PROJECT_LABEL}=${project}`)} `
+    : '';
 
   return [
     login,
@@ -79,7 +84,7 @@ export function buildAccessoryRunCommand(
     ...networkSetup,
     `sudo docker pull ${shellQuote(accessory.image)} && `,
     `sudo docker rm -f ${shellQuote(containerName)} >/dev/null 2>&1 || true; `,
-    `sudo docker run -d --restart ${shellQuote(accessory.restart ?? 'unless-stopped')} --name ${shellQuote(containerName)} `,
+    `sudo docker run -d --restart ${shellQuote(accessory.restart ?? 'unless-stopped')} --name ${shellQuote(containerName)} ${projectLabel}`,
     args ? `${args} ` : '',
     shellQuote(accessory.image),
     command ? ` ${command}` : '',
@@ -110,7 +115,9 @@ export class AccessoryService {
       if (hasUnresolvedSecret) {
         throw new Error(`Accessory '${name}' has an unresolved generated secret. Run shipnode deploy.`);
       }
-      await this.executor.execOrThrow(buildAccessoryRunCommand(name, accessory, this.config.registry));
+      await this.executor.execOrThrow(
+        buildAccessoryRunCommand(name, accessory, this.config.registry, this.config.project),
+      );
       if (accessory.healthCheck) {
         await this.executor.execOrThrow(
           `sudo docker exec ${shellQuote(getAccessoryContainerName(name))} sh -lc ${shellQuote(accessory.healthCheck.command)}`,

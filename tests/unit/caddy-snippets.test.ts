@@ -270,5 +270,22 @@ describe('managed balancer Caddy output', () => {
     expect(command).toContain('$SUDO tee /etc/caddy/conf.d/api-balancer.caddy');
     expect(command).toContain('reverse_proxy 127.0.0.1:8480 10.0.0.2:8480');
     expect(command).not.toContain('reload caddy');
+    expect(command).not.toContain('# shipnode project:');
+  });
+
+  it('starts the balancer file with the project header', async () => {
+    const app: ShipnodeApp = {
+      ...baseApp,
+      zeroDowntime: false,
+      on: ['a', 'b'],
+      balancer: { on: 'a' },
+    };
+    const executor = new FakeRemoteExecutor();
+    const fleetConfig: ShipnodeConfig = { ...twoServers, project: 'shop', apps: [app] };
+
+    await new CaddyService(executor, fleetConfig).configureBalancer(app);
+
+    const command = executor.getLastCommand()?.command ?? '';
+    expect(command).toContain("echo '# shipnode project: shop\napi.example.com {");
   });
 });

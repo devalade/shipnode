@@ -395,6 +395,7 @@ const ShipnodeConfigBaseSchema = z.object({
   remotePath: z.string().min(1, 'Remote path is required').default('/var/www/app'),
   nodeVersion: z.string().default('lts'),
   environment: z.string().min(1, 'environment must be a non-empty string').optional(),
+  project: z.string().optional(),
   pkgManager: z.enum(['npm', 'yarn', 'pnpm', 'bun']).optional(),
   installCommand: z.string().min(1).optional(),
   database: DatabaseConfigSchema,

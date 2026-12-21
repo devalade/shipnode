@@ -54,6 +54,23 @@ describe('buildAccessoryRunCommand', () => {
     expect(cmd).toContain("'redis:7' 'redis-server' '--appendonly' 'yes'");
   });
 
+  it('labels the container with the project name right after --name', () => {
+    const cmd = buildAccessoryRunCommand('redis', {
+      image: 'redis:7',
+    }, undefined, 'shop');
+
+    expect(cmd).toContain("--name 'shipnode-redis' --label 'shipnode.project=shop' ");
+    expect(cmd).not.toContain("--label 'shipnode.project='");
+  });
+
+  it('adds no project label without a safe project name', () => {
+    const plain = buildAccessoryRunCommand('redis', { image: 'redis:7' });
+    const unsafe = buildAccessoryRunCommand('redis', { image: 'redis:7' }, undefined, 'bad;name');
+
+    expect(plain).not.toContain('shipnode.project=');
+    expect(unsafe).not.toContain('shipnode.project=');
+  });
+
   it('accepts Compose-style volumes as an alias for directories', () => {
     const cmd = buildAccessoryRunCommand('pocketbase', {
       image: 'ghcr.io/muchobien/pocketbase:0.28.4',
@@ -87,6 +104,25 @@ describe('buildAccessoryRunCommand', () => {
     });
 
     expect(cmd).toContain('Registry password env REGISTRY_TOKEN is not set on the remote host');
+  });
+
+  it('passes config.project through ensureAll to the docker run label', async () => {
+    const executor = new FakeRemoteExecutor();
+    const config: ShipnodeConfig = {
+      ssh: { host: '1.2.3.4', user: 'deploy', port: 22 },
+      servers: { default: { host: '1.2.3.4', user: 'deploy', port: 22 } },
+      remotePath: '/var/www/app',
+      nodeVersion: 'lts',
+      project: 'shop',
+      apps: [],
+      accessories: { redis: { image: 'redis:7' } },
+    };
+
+    await new AccessoryService(executor, config).ensureAll();
+
+    const commands = executor.getHistory().map((entry) => entry.command);
+    const run = commands.find((cmd) => cmd.includes('sudo docker run')) ?? '';
+    expect(run).toContain("--label 'shipnode.project=shop'");
   });
 
   it('runs accessory health checks and lifecycle commands through docker', async () => {

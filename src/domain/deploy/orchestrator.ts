@@ -9,6 +9,7 @@ import { HealthCheckService } from '../../services/health.service.js';
 import { CaddyService } from '../../services/caddy.service.js';
 import { AccessoryService } from '../../services/accessory.service.js';
 import { DeployError } from '../../shared/errors.js';
+import { isSafeProjectName, writeProjectMarkerCommand } from '../../shared/ownership.js';
 import { getPm2Name } from '../pm2/apps.js';
 import {
   readDeployState,
@@ -144,6 +145,9 @@ export class DeployOrchestrator {
       previousReleasePath = await releases.getCurrentReleasePath();
       const releasePath = await releases.createReleasePath(timestamp);
       await releases.setupReleaseStructure();
+      if (this.config.project !== undefined && isSafeProjectName(this.config.project)) {
+        await this.executor.execOrThrow(writeProjectMarkerCommand(appPath, this.config.project));
+      }
 
       const ctx: StrategyContext = {
         config: this.config,

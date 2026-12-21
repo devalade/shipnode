@@ -131,6 +131,18 @@ describe('loadConfig — compositions and 3.x configs', () => {
     const config = await loadConfig(projectDir);
 
     expect(config.remotePath).toBe('/var/www/shop');
+    expect(config.project).toBe('shop');
+  });
+
+  it('sets project from the unscoped package.json name of the config directory', async () => {
+    const projectDir = join(dir, 'named-project');
+    await mkdir(projectDir);
+    await writeFile(join(projectDir, 'package.json'), JSON.stringify({ name: '@acme/my-shop' }));
+    await writeFile(join(projectDir, 'shipnode.config.ts'), compositionConfig);
+
+    const config = await loadConfig(projectDir);
+
+    expect(config.project).toBe('my-shop');
   });
 
   it('keeps an explicit composition remotePath over the project default', async () => {

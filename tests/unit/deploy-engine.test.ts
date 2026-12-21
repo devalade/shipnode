@@ -140,6 +140,63 @@ describe('StrategyRegistry', () => {
   });
 });
 
+describe('deploy ownership marker', () => {
+  function markerOrchestrator(
+    executor: FakeRemoteExecutor,
+    config: ShipnodeConfig,
+  ): DeployOrchestrator {
+    const strategies = new StrategyRegistry().register({
+      name: 'stub',
+      matches: () => true,
+      create: () => ({ name: 'stub', stage: async () => {} }),
+    });
+    return new DeployOrchestrator(
+      config,
+      executor,
+      new DeployLock(executor, config.remotePath),
+      new HealthCheckService(executor, config),
+      new CaddyService(executor, config),
+      undefined,
+      strategies,
+    );
+  }
+
+  it('writes the project name to <remotePath>/<app>/.shipnode/project', async () => {
+    const executor = new FakeRemoteExecutor();
+    stubLock(executor);
+    const config = { ...makeConfig(), project: 'shop' };
+
+    await markerOrchestrator(executor, config).deploy({ cwd: '/test', skipBuild: false });
+
+    const commands = executor.getHistory().map((entry) => entry.command);
+    const marker = commands.find((cmd) => cmd.includes('.shipnode/project'));
+    expect(marker).toBeDefined();
+    expect(marker).toContain("printf '%s\\n' 'shop' > '/var/www/app/app/.shipnode/project'");
+  });
+
+  it('writes no marker when project is undefined', async () => {
+    const executor = new FakeRemoteExecutor();
+    stubLock(executor);
+    const config = makeConfig();
+
+    await markerOrchestrator(executor, config).deploy({ cwd: '/test', skipBuild: false });
+
+    const commands = executor.getHistory().map((entry) => entry.command);
+    expect(commands.some((cmd) => cmd.includes('.shipnode/project'))).toBe(false);
+  });
+
+  it('writes no marker when project is unsafe', async () => {
+    const executor = new FakeRemoteExecutor();
+    stubLock(executor);
+    const config = { ...makeConfig(), project: 'bad;name' };
+
+    await markerOrchestrator(executor, config).deploy({ cwd: '/test', skipBuild: false });
+
+    const commands = executor.getHistory().map((entry) => entry.command);
+    expect(commands.some((cmd) => cmd.includes('.shipnode/project'))).toBe(false);
+  });
+});
+
 describe('Deploy events', () => {
   function stubSuccessfulBackendDeploy(executor: FakeRemoteExecutor): void {
     stubLock(executor);
