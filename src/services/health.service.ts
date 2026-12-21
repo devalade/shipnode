@@ -254,9 +254,11 @@ export class HealthCheckService {
     for (const proc of procs) {
       const unit = unitFor(app, proc, resolvePm2Name);
       const result = await this.executor.exec(
-        `systemctl show ${unit} -p ActiveState -p NRestarts --value 2>/dev/null | paste -sd' '`,
+        `systemctl show ${unit} -p ActiveState -p NRestarts 2>/dev/null`,
       );
-      const [state = 'unknown', restarts = '0'] = result.stdout.trim().split(/\s+/);
+      // Read by name: systemd prints properties in its own order, not the one asked for.
+      const state = /^ActiveState=(\S+)$/m.exec(result.stdout)?.[1] ?? 'unknown';
+      const restarts = /^NRestarts=(\d+)$/m.exec(result.stdout)?.[1] ?? '0';
       if (state !== 'active') {
         failures.push(`${unit}: state=${state}`);
         bad.push(unit);

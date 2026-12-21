@@ -272,22 +272,22 @@ describe('deploy health check on watt', () => {
   const ok = (e: FakeRemoteExecutor) => e.when((c) => c.includes('curl'), { stdout: '200 5', stderr: '', exitCode: 0 });
 
   it('passes when every unit is active with no restarts', async () => {
-    const e = ok(new FakeRemoteExecutor()).when((c) => c.includes('systemctl show'), { stdout: 'active 0', stderr: '', exitCode: 0 });
+    const e = ok(new FakeRemoteExecutor()).when((c) => c.includes('systemctl show'), { stdout: 'NRestarts=0\nActiveState=active\n', stderr: '', exitCode: 0 });
     await expect(svc(e).perform({ ...app(), healthCheck: { ...app().healthCheck, startupDelay: 0 } })).resolves.toBeDefined();
     expect(e.getHistory().some((h) => h.command.includes('pm2'))).toBe(false);
   });
   it('fails on an inactive unit and includes journal output', async () => {
     const e = ok(new FakeRemoteExecutor())
       .when((c) => c.includes('journalctl'), { stdout: 'boom: cannot find module', stderr: '', exitCode: 0 })
-      .when((c) => c.includes('systemctl show'), { stdout: 'failed 0', stderr: '', exitCode: 0 });
+      .when((c) => c.includes('systemctl show'), { stdout: 'NRestarts=0\nActiveState=failed\n', stderr: '', exitCode: 0 });
     await expect(svc(e).perform({ ...app(), healthCheck: { ...app().healthCheck, startupDelay: 0 } })).rejects.toThrow(/state=failed[\s\S]*cannot find module/);
   });
   it('fails a unit that systemd already restarted (crash loop)', async () => {
-    const e = ok(new FakeRemoteExecutor()).when((c) => c.includes('systemctl show'), { stdout: 'active 2', stderr: '', exitCode: 0 });
+    const e = ok(new FakeRemoteExecutor()).when((c) => c.includes('systemctl show'), { stdout: 'NRestarts=2\nActiveState=active\n', stderr: '', exitCode: 0 });
     await expect(svc(e).perform({ ...app(), healthCheck: { ...app().healthCheck, startupDelay: 0 } })).rejects.toThrow(/NRestarts=2/);
   });
   it('checks the coloured unit during blue-green', async () => {
-    const e = ok(new FakeRemoteExecutor()).when((c) => c.includes('systemctl show'), { stdout: 'active 0', stderr: '', exitCode: 0 });
+    const e = ok(new FakeRemoteExecutor()).when((c) => c.includes('systemctl show'), { stdout: 'NRestarts=0\nActiveState=active\n', stderr: '', exitCode: 0 });
     const a = app();
     await svc(e).perform({ ...a, healthCheck: { ...a.healthCheck, startupDelay: 0 } }, {
       httpPort: 13000,

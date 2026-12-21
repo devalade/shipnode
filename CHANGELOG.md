@@ -21,6 +21,7 @@ All notable changes to `@devalade/shipnode` will be documented here.
   - An `autoscale` pass that finishes one server and creates another deploys with the current server list.
 - The first deploy of `postgres()` or `redis()` waits up to a minute for the container to be ready. Before, the health check ran once, right after the start, and could fail the deploy.
 - The firewall rules for Docker ports match the port published on the server, not the port inside the container. A mapping like `5433:5432` was left open to everyone.
+- Apps on the `watt` runtime deploy again on Ubuntu 24.04. The health check read systemd's answer in the wrong order and failed a healthy app with `state=0`.
 - One lost SSH handshake no longer stops a command: connecting is tried up to three times before login.
 
 ### Added

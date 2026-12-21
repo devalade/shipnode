@@ -22,3 +22,9 @@ Blue-green (ADR-0005) works unchanged in shape: the idle colour is a separate un
 - **Observation reads systemd, not PM2.** `status`, the monitor and `--json` sample `systemctl show` for each candidate unit. CPU is a rate but systemd only exposes a cumulative counter, so the observe script samples it twice ~200ms apart (adds ~0.2s per poll on hosts running watt apps). `metrics` shows a refreshing `systemctl status` since there is no `pm2 monit` equivalent.
 - **Deploy health is systemd-aware.** A unit must be `active` with `NRestarts=0`; a crash loop under `Restart=always` would otherwise look healthy between crashes. Failures include the last journal lines.
 - `harden`'s PM2 steps do not apply to watt apps: units are enabled at install time and start at boot without a saved process list.
+
+## Dynamic workers: tried, not offered
+
+On 2026-12-21 a Watt app ran behind the balancer on two real servers, 24 clients for 45 seconds, no failed request. With `static: 2` both workers took an even share. With `dynamic: true` (1 to 2 workers) Watt started the second worker after a few seconds, but it received no request for the rest of the run: Caddy keeps its connections open, and an open connection stays with the worker that accepted it. ShipNode keeps rendering a static count.
+
+Watt reports event loop utilisation per worker without any setup, on a local socket: `GET /api/v1/metrics` on `/tmp/platformatic/runtimes/<pid>/socket`, metric `nodejs_eventloop_utilization`. In the same run it reached 1 within about ten seconds, while the 5-minute load per core stayed at or below 26%.
