@@ -148,6 +148,10 @@ export function fail2banEnableCommand(): string {
  * rewrite. Allowed sources RETURN (falling through to Docker's own ACCEPT);
  * everything else for that port is dropped.
  *
+ * DOCKER-USER sees packets after DNAT, where `--dport` is the container port, so
+ * rules match the original published port through conntrack. `--ctdir ORIGINAL`
+ * keeps the container's replies out of the DROP.
+ *
  * Ordering is why the DROP is inserted before the RETURNs: each `-I ... 1`
  * pushes the previous entry down, so inserting DROP first leaves it last.
  * Appending it with `-A` would place it after the RETURN that Docker keeps at
@@ -166,20 +170,25 @@ export function dockerUserRules(rules: FirewallRule[]): string[] {
       .map((rule) => rule.from!);
     if (sources.length === 0) continue;
 
+    const match = `-p tcp -m conntrack --ctorigdstport ${port} --ctdir ORIGINAL`;
+
     // Re-running harden must not stack duplicates, so delete each rule we are
     // about to add first. `|| true` because a missing rule is the normal case.
-    for (const source of sources) {
-      commands.push(`$SUDO iptables -D DOCKER-USER -p tcp --dport ${port} -s ${source} -j RETURN 2>/dev/null || true`);
+    // The `--dport` form is what earlier versions added; remove it on upgrade.
+    for (const old of [`-p tcp --dport ${port}`, match]) {
+      for (const source of sources) {
+        commands.push(`$SUDO iptables -D DOCKER-USER ${old} -s ${source} -j RETURN 2>/dev/null || true`);
+      }
+      commands.push(`$SUDO iptables -D DOCKER-USER ${old} -j DROP 2>/dev/null || true`);
     }
-    commands.push(`$SUDO iptables -D DOCKER-USER -p tcp --dport ${port} -j DROP 2>/dev/null || true`);
 
     // `|| exit 1` on every insert: the commands are joined with `;`, so without
     // it a refused insert (no DOCKER-USER chain, a source iptables cannot parse)
     // would be masked by the persist step's exit code and the port would be
     // reported as restricted while standing wide open.
-    commands.push(`$SUDO iptables -I DOCKER-USER 1 -p tcp --dport ${port} -j DROP || exit 1`);
+    commands.push(`$SUDO iptables -I DOCKER-USER 1 ${match} -j DROP || exit 1`);
     for (const source of [...sources].reverse()) {
-      commands.push(`$SUDO iptables -I DOCKER-USER 1 -p tcp --dport ${port} -s ${source} -j RETURN || exit 1`);
+      commands.push(`$SUDO iptables -I DOCKER-USER 1 ${match} -s ${source} -j RETURN || exit 1`);
     }
   }
 

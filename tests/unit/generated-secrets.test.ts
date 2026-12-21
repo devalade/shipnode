@@ -80,6 +80,19 @@ describe('pendingGeneratedSecrets', () => {
   });
 });
 
+describe('pendingGeneratedSecrets for redis', () => {
+  it('collects a redis accessory with an unresolved password', () => {
+    const config = baseConfig({
+      accessories: {
+        cache: { image: 'redis:7', env: { REDISCLI_AUTH: UNRESOLVED_SECRET } },
+        explicit: { image: 'redis:7', env: { REDISCLI_AUTH: 'secret' } },
+      },
+    });
+
+    expect(pendingGeneratedSecrets(config)).toEqual([{ accessory: 'cache', server: 'box' }]);
+  });
+});
+
 describe('resolveGeneratedSecrets', () => {
   it('returns trimmed values, opens one connection per server and closes each', async () => {
     const config = baseConfig({

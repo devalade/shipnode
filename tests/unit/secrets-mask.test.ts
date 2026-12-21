@@ -23,6 +23,13 @@ describe('maskSecret', () => {
     expect(maskSecret('REDIS_URL', 'redis://127.0.0.1:6379')).toBe('redis://127.0.0.1:6379');
   });
 
+  it('masks the redis password in env and in a URL with no user', () => {
+    expect(maskSecret('REDISCLI_AUTH', 's3cr3t')).toBe('********');
+    expect(maskSecret('REDIS_URL', 'redis://:s3cr3t@127.0.0.1:6379')).toBe(
+      'redis://:********@127.0.0.1:6379',
+    );
+  });
+
   it('fully hides a password containing an encoded @', () => {
     expect(
       maskSecret('DATABASE_URL', 'postgres://postgres:p%40ss@127.0.0.1:5432/postgres'),

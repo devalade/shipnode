@@ -110,8 +110,8 @@ Every method returns a new value and leaves the one it was called on unchanged, 
 | `backend(name)` | A Node.js app supervised by PM2, watt or orange | `.source`, `.on`, `.connect`, `.port`, `.domain`, `.healthCheck`, `.zeroDowntime`, `.blueGreenRetention`, `.start`, `.instances`, `.maxMemory`, `.process`, `.env`, `.prebuilt`, `.watt`, `.orange`, `.caddy`, `.plainHttp`, `.envFile`, `.sharedDirs`, `.sharedFiles`, `.keepReleases`, `.preDeploy`, `.postDeploy`, `.beforeFleet`, `.afterFleet` |
 | `frontend(name)` | Static files served by Caddy | `.source`, `.on`, `.connect`, `.domain`, `.buildDir`, `.env`, `.caddy`, `.plainHttp`, `.envFile`, `.sharedDirs`, `.sharedFiles`, `.keepReleases`, `.preDeploy`, `.postDeploy`, `.beforeFleet`, `.afterFleet` |
 | `worker(name)` | A long-running process without a port | `.source`, `.on`, `.connect`, `.start`, `.instances`, `.maxMemory`, `.placement`, `.env`, `.envFile`, `.sharedDirs`, `.sharedFiles`, `.keepReleases`, `.preDeploy`, `.postDeploy`, `.beforeFleet`, `.afterFleet` |
-| `postgres(name)` | PostgreSQL in Docker on one server | `.on`, `.version` (default 17), `.password` (required), `.backup` |
-| `redis(name)` | Redis in Docker on one server | `.on`, `.version` (default 7) |
+| `postgres(name)` | PostgreSQL in Docker on one server | `.on`, `.version` (default 17), `.password` (generated on the server without it), `.port` (default 5432), `.backup` |
+| `redis(name)` | Redis in Docker on one server | `.on`, `.version` (default 7), `.password` (generated on the server without it), `.port` (default 6379) |
 | `accessory(name)` | Any other Docker image | `.on`, `.version`, `.image`, `.port`, `.env`, `.volumes`, `.command`, `.healthCheck` |
 
 `.source(dir)` is the app's directory inside the repository. `defineConfig` takes workspace-wide settings as a second argument: `remotePath`, `nodeVersion`, `pkgManager`, `installCommand`, `environment`, `cloudflare` and `registry`.
@@ -204,13 +204,14 @@ With this config:
 
 | App | Gets |
 |---|---|
-| `api` | `DATABASE_URL=postgres://database:…@127.0.0.1:5432/database` and `REDIS_URL=redis://127.0.0.1:6379` |
+| `api` | `DATABASE_URL=postgres://database:…@127.0.0.1:5432/database` and `REDIS_URL=redis://:…@127.0.0.1:6379` |
 | `web` (at build time) | `API_URL=https://api.example.com` |
 
 So in your code you only read `process.env.DATABASE_URL`, `process.env.REDIS_URL` or `process.env.API_URL`.
 
 More rules:
 
+- A server can run several databases or caches. Give each extra one its own port: `postgres('stats').port(5433)`. The connection URLs use that port.
 - Each connection also gets a variable named after it: `DATABASE_URL` and `CACHE_URL` above, or `PAYMENTS_URL` for `backend('payments')`. Use these when an app connects to two databases or two backends.
 - A backend connected to another backend gets `https://<domain>`, or `http://<address>:<port>` if it has no domain.
 - A frontend runs in the browser, so it only gets backends that have a domain. A frontend also gets each URL as `VITE_<NAME>`, `NEXT_PUBLIC_<NAME>` and `PUBLIC_<NAME>`, so Vite, Next.js, Astro and SvelteKit read it without extra config. Your own `.env()` values always win.

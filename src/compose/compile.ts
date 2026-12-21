@@ -19,7 +19,7 @@ import type {
   SshConfig,
 } from '../shared/types.js';
 import { LOCAL_ACCESSORY_HOST } from '../domain/networking.js';
-import { hostForUrl, isIPv6 } from '../domain/validation/ip.js';
+import { hostForUrl, isIPv6, isValidPort } from '../domain/validation/ip.js';
 import type { ProviderServer } from '../config/provider-state.js';
 import { CompositionInvalid, describeCompositionIssues, type CompositionIssue } from './errors.js';
 import { analyzeGraph, type ResourceInput } from './graph.js';
@@ -38,6 +38,7 @@ import {
   type AutoscaleOptions,
   type FleetResource,
   type PostgresAccessoryDefinition,
+  type RedisAccessoryDefinition,
 } from './resources.js';
 
 /** The servers of each fleet by fleet id: `.add()` members, then provider servers. */
@@ -529,6 +530,18 @@ function resolvePostgresAccessory(
   };
 }
 
+function resolveRedisPassword(
+  name: string,
+  def: RedisAccessoryDefinition,
+  passwords: Readonly<Record<string, string>> | undefined,
+): string {
+  if (def.passwordDeclared === true) {
+    return def.password ?? '';
+  }
+  const supplied = passwords?.[name];
+  return supplied !== undefined && supplied.length > 0 ? supplied : UNRESOLVED_SECRET;
+}
+
 function postgresRolePassword(password: string, role: string, unresolved: boolean): string {
   return unresolved ? password : rolePassword(password, role);
 }
@@ -566,20 +579,22 @@ function connectEnv(
       }
       if (target.definition.service === 'postgres') {
         const resolved = resolvePostgresAccessory(target.name, target.definition, passwords);
+        const hostPort = target.definition.port ?? 5432;
         let value: string;
         if (resolved.database !== undefined) {
           const name = resolved.database;
-          value = `postgres://${name}:${postgresRolePassword(resolved.password, name, resolved.unresolved)}@${hostForUrl(host)}:5432/${name}`;
+          value = `postgres://${name}:${postgresRolePassword(resolved.password, name, resolved.unresolved)}@${hostForUrl(host)}:${hostPort}/${name}`;
         } else if (resolved.databasePerApp) {
           const role = pgNameFor(app.name);
-          value = `postgres://${role}:${postgresRolePassword(resolved.password, role, resolved.unresolved)}@${hostForUrl(host)}:5432/${role}`;
+          value = `postgres://${role}:${postgresRolePassword(resolved.password, role, resolved.unresolved)}@${hostForUrl(host)}:${hostPort}/${role}`;
         } else {
-          value = `postgres://postgres:${encodeURIComponent(resolved.password)}@${hostForUrl(host)}:5432/postgres`;
+          value = `postgres://postgres:${encodeURIComponent(resolved.password)}@${hostForUrl(host)}:${hostPort}/postgres`;
         }
         injected[`${envPrefix(target.name)}_URL`] = value;
         postgresUrls.push(value);
       } else if (target.definition.service === 'redis') {
-        const value = `redis://${hostForUrl(host)}:6379`;
+        const password = resolveRedisPassword(target.name, target.definition, passwords);
+        const value = `redis://:${encodeURIComponent(password)}@${hostForUrl(host)}:${target.definition.port ?? 6379}`;
         injected[`${envPrefix(target.name)}_URL`] = value;
         redisUrls.push(value);
       } else if (target.definition.service === 'custom' && target.definition.port !== undefined) {
@@ -1013,7 +1028,7 @@ function compileAccessory(
         : '/var/lib/postgresql/data';
       const config: AccessoryConfig = {
         image: `postgres:${def.version}`,
-        port: `${bindAddress}:5432:5432`,
+        port: `${bindAddress}:${def.port ?? 5432}:5432`,
         directories: [`shipnode-${accessory.name}-data:${dataDir}`],
         env: { POSTGRES_PASSWORD: resolved.password },
         healthCheck: { command: 'pg_isready -U postgres' },
@@ -1034,10 +1049,21 @@ function compileAccessory(
       return config;
     }
     case 'redis': {
+      const password = resolveRedisPassword(accessory.name, def, passwords);
+      if (def.passwordDeclared === true && secrets === 'required' && password.length === 0) {
+        issues.push({
+          resource: accessory.id,
+          message: 'needs a password',
+          hint: 'call .password(process.env.REDIS_PASSWORD)',
+        });
+      }
       const config: AccessoryConfig = {
         image: `redis:${def.version}`,
-        port: `${bindAddress}:6379:6379`,
+        port: `${bindAddress}:${def.port ?? 6379}:6379`,
         directories: [`shipnode-${accessory.name}-data:/data`],
+        // redis-cli reads REDISCLI_AUTH, so the health check authenticates.
+        env: { REDISCLI_AUTH: password },
+        command: ['sh', '-c', 'exec docker-entrypoint.sh redis-server --requirepass "$REDISCLI_AUTH"'],
         healthCheck: { command: 'redis-cli ping' },
       };
       if (on !== undefined) {
@@ -1080,9 +1106,9 @@ function compileAccessory(
 function accessoryPort(accessory: AccessoryResource): number | undefined {
   switch (accessory.definition.service) {
     case 'postgres':
-      return 5432;
+      return accessory.definition.port ?? 5432;
     case 'redis':
-      return 6379;
+      return accessory.definition.port ?? 6379;
     case 'custom':
       return accessory.definition.port;
   }
@@ -1318,6 +1344,7 @@ export function compileComposition(
           readonly on: string | undefined;
           readonly password: string | undefined;
           readonly database: string | undefined;
+          readonly port: number;
         }
       | undefined;
     for (const resource of graph.resources) {
@@ -1326,6 +1353,13 @@ export function compileComposition(
       }
       const on = resolveAccessoryOn(resource, serverResources, issues);
       const port = accessoryPort(resource);
+      if (resource.definition.service !== 'custom' && port !== undefined && !isValidPort(port)) {
+        issues.push({
+          resource: resource.id,
+          message: 'port must be a whole number from 1 to 65535',
+          hint: 'call .port(n) with a port from 1 to 65535',
+        });
+      }
       if (on !== undefined && port !== undefined) {
         const key = `${on}:${port}`;
         const existing = occupied.get(key);
@@ -1333,7 +1367,9 @@ export function compileComposition(
           issues.push({
             resource: resource.id,
             message: `uses port ${port} on server:${on}, already taken by ${existing.id}`,
-            hint: 'run it on another server',
+            hint: resource.definition.service === 'custom'
+              ? 'run it on another server'
+              : 'give it another port with .port(n), or run it on another server',
           });
         } else {
           occupied.set(key, resource);
@@ -1386,6 +1422,7 @@ export function compileComposition(
             on,
             password: resolved.password,
             database: resolved.database,
+            port: resource.definition.port ?? 5432,
           };
         }
       }
@@ -1404,7 +1441,7 @@ export function compileComposition(
       const database: NetworkDatabaseConfig = {
         type: 'postgres',
         host: '127.0.0.1',
-        port: 5432,
+        port: backedUp.port,
         name: backedUp.database ?? 'postgres',
         user: 'postgres',
         password: backedUp.password ?? '',

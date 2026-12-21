@@ -558,10 +558,14 @@ export interface PostgresAccessoryDefinition extends AccessoryDefinitionBase {
   readonly backup?: BackupConfig;
   readonly database?: string;
   readonly databasePerApp?: boolean;
+  readonly port?: number;
 }
 
 export interface RedisAccessoryDefinition extends AccessoryDefinitionBase {
   readonly service: 'redis';
+  readonly password?: string;
+  readonly passwordDeclared?: boolean;
+  readonly port?: number;
 }
 
 export interface CustomAccessoryDefinition extends AccessoryDefinitionBase {
@@ -619,6 +623,11 @@ export class PostgresResource extends AccessoryBase<PostgresResource, PostgresAc
     return this.withDefinition({ ...this.definition, password, passwordDeclared: true });
   }
 
+  /** The port published on the server; the container still listens on 5432. */
+  port(port: number): PostgresResource {
+    return this.withDefinition({ ...this.definition, port });
+  }
+
   backup(options: BackupConfig): PostgresResource {
     return this.withDefinition({ ...this.definition, backup: { ...options } });
   }
@@ -642,6 +651,15 @@ export class RedisResource extends AccessoryBase<RedisResource, RedisAccessoryDe
 
   protected withDefinition(definition: RedisAccessoryDefinition): RedisResource {
     return new RedisResource(this.name, definition);
+  }
+
+  password(password: string | undefined): RedisResource {
+    return this.withDefinition({ ...this.definition, password, passwordDeclared: true });
+  }
+
+  /** The port published on the server; the container still listens on 6379. */
+  port(port: number): RedisResource {
+    return this.withDefinition({ ...this.definition, port });
   }
 }
 

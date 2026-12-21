@@ -95,6 +95,16 @@ export function getAccessoryContainerName(name: string): string {
   return `shipnode-${name}`;
 }
 
+/**
+ * Try the health check for up to a minute. The container was started a moment
+ * ago, and a database that creates its files for the first time needs a few
+ * seconds. The first success counts; a failure shows the output of the last try.
+ */
+export function waitForHealthCommand(name: string, command: string): string {
+  const check = `sudo docker exec ${shellQuote(getAccessoryContainerName(name))} sh -lc ${shellQuote(command)}`;
+  return `ok=; for i in $(seq 1 30); do out=$(${check} 2>&1) && ok=1 && break; sleep 2; done; [ -n "$ok" ] || { echo "$out" >&2; false; }`;
+}
+
 export class AccessoryService {
   constructor(
     private executor: RemoteExecutor,
@@ -119,9 +129,7 @@ export class AccessoryService {
         buildAccessoryRunCommand(name, accessory, this.config.registry, this.config.project),
       );
       if (accessory.healthCheck) {
-        await this.executor.execOrThrow(
-          `sudo docker exec ${shellQuote(getAccessoryContainerName(name))} sh -lc ${shellQuote(accessory.healthCheck.command)}`,
-        );
+        await this.executor.execOrThrow(waitForHealthCommand(name, accessory.healthCheck.command));
       }
       if (accessory.init) {
         await this.executor.execOrThrow(accessory.init.command);

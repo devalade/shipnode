@@ -546,6 +546,8 @@ describe('compiling accessories', () => {
       on: 'production',
       port: '127.0.0.1:6379:6379',
       directories: ['shipnode-cache-data:/data'],
+      env: { REDISCLI_AUTH: UNRESOLVED_SECRET },
+      command: ['sh', '-c', 'exec docker-entrypoint.sh redis-server --requirepass "$REDISCLI_AUTH"'],
       healthCheck: { command: 'redis-cli ping' },
     });
     expect(config.apps[0]?.dependsOn).toEqual(['cache']);
@@ -682,8 +684,8 @@ describe('compiling accessories', () => {
 
     expect(config.accessories?.cache.port).toBe('0.0.0.0:6379:6379');
     expect(config.apps[0]?.pm2?.apps[0]?.env).toEqual({
-      CACHE_URL: 'redis://203.0.113.7:6379',
-      REDIS_URL: 'redis://203.0.113.7:6379',
+      CACHE_URL: `redis://:${UNRESOLVED_SECRET}@203.0.113.7:6379`,
+      REDIS_URL: `redis://:${UNRESOLVED_SECRET}@203.0.113.7:6379`,
       SHIPNODE_CACHE_HOST: '203.0.113.7',
     });
   });
@@ -710,7 +712,7 @@ describe('compiling accessories', () => {
       {
         resource: 'accessory:replica',
         message: 'uses port 5432 on server:production, already taken by accessory:database',
-        hint: 'run it on another server',
+        hint: 'give it another port with .port(n), or run it on another server',
       },
     ]);
   });
@@ -813,6 +815,65 @@ describe('compiling custom accessories', () => {
   });
 });
 
+describe('accessory ports and redis passwords', () => {
+  const production = server('production').ssh('203.0.113.10');
+
+  it('runs two postgres on one server on different ports', () => {
+    const first = postgres('database').on(production).password('secret');
+    const second = postgres('replica').on(production).password('secret').port(5433);
+    const api = backend('api').on(production).port(3000).connect(first, second);
+
+    const config = runCompose(composition([api]));
+
+    expect(config.accessories?.database.port).toBe('127.0.0.1:5432:5432');
+    expect(config.accessories?.replica.port).toBe('127.0.0.1:5433:5432');
+    expect(config.accessories?.database.directories).toEqual([
+      'shipnode-database-data:/var/lib/postgresql/data',
+    ]);
+    expect(config.accessories?.replica.directories).toEqual([
+      'shipnode-replica-data:/var/lib/postgresql/data',
+    ]);
+    expect(config.apps[0]?.pm2?.apps[0]?.env).toMatchObject({
+      DATABASE_URL: 'postgres://postgres:secret@127.0.0.1:5432/postgres',
+      REPLICA_URL: 'postgres://postgres:secret@127.0.0.1:5433/postgres',
+    });
+  });
+
+  it('reports a port outside 1-65535', async () => {
+    const cache = redis('cache').on(production).port(70000);
+
+    const issues = await compileIssues(composition([cache]));
+
+    expect(issues).toContainEqual({
+      resource: 'accessory:cache',
+      message: 'port must be a whole number from 1 to 65535',
+      hint: 'call .port(n) with a port from 1 to 65535',
+    });
+  });
+
+  it('puts a generated redis password in env and the URL, on the host port', () => {
+    const cache = redis('cache').on(production).port(6380);
+    const api = backend('api').on(production).port(3000).connect(cache);
+
+    const config = runCompose(composition([api]), { passwords: { cache: 'abc' } });
+
+    expect(config.accessories?.cache.port).toBe('127.0.0.1:6380:6379');
+    expect(config.accessories?.cache.env).toEqual({ REDISCLI_AUTH: 'abc' });
+    expect(config.apps[0]?.pm2?.apps[0]?.env?.REDIS_URL).toBe('redis://:abc@127.0.0.1:6380');
+  });
+
+  it('encodes an explicit redis password and keeps it out of the command', () => {
+    const cache = redis('cache').on(production).password('p@ss/word');
+    const api = backend('api').on(production).port(3000).connect(cache);
+
+    const config = runCompose(composition([api]));
+
+    expect(config.accessories?.cache.env).toEqual({ REDISCLI_AUTH: 'p@ss/word' });
+    expect(JSON.stringify(config.accessories?.cache.command)).not.toContain('p@ss/word');
+    expect(config.apps[0]?.pm2?.apps[0]?.env?.REDIS_URL).toBe('redis://:p%40ss%2Fword@127.0.0.1:6379');
+  });
+});
+
 describe('connection variables', () => {
   it('injects connection URLs and lets .env() override them', () => {
     const production = server('production').ssh('203.0.113.10');
@@ -832,8 +893,8 @@ describe('connection variables', () => {
     expect(app?.pm2?.apps[0]?.env).toEqual({
       DB_URL: 'postgres://postgres:p%40ss%2Fw%3Frd@127.0.0.1:5432/postgres',
       DATABASE_URL: 'x',
-      CACHE_URL: 'redis://127.0.0.1:6379',
-      REDIS_URL: 'redis://127.0.0.1:6379',
+      CACHE_URL: `redis://:${UNRESOLVED_SECRET}@127.0.0.1:6379`,
+      REDIS_URL: `redis://:${UNRESOLVED_SECRET}@127.0.0.1:6379`,
       OTHERAPI_URL: 'http://127.0.0.1:4000',
       SHIPNODE_DB_HOST: '127.0.0.1',
       SHIPNODE_CACHE_HOST: '127.0.0.1',

@@ -460,6 +460,11 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         summary: 'Set the PostgreSQL password.',
       },
       {
+        name: 'port',
+        signature: 'port(port: number): PostgresResource',
+        summary: 'Set the port published on the server (default 5432).',
+      },
+      {
         name: 'backup',
         signature: 'backup(options: BackupConfig): PostgresResource',
         summary: 'Back up the workspace database and shared files to S3.',
@@ -490,6 +495,16 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         name: 'version',
         signature: 'version(version: string): RedisResource',
         summary: 'Set the Redis image version.',
+      },
+      {
+        name: 'password',
+        signature: 'password(password: string | undefined): RedisResource',
+        summary: 'Set the Redis password; without it one is generated on the server.',
+      },
+      {
+        name: 'port',
+        signature: 'port(port: number): RedisResource',
+        summary: 'Set the port published on the server (default 6379).',
       },
     ],
   },

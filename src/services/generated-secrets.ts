@@ -25,7 +25,9 @@ export function pendingGeneratedSecrets(
   const pending: Array<{ accessory: string; server: string }> = [];
   const serverNames = Object.keys(config.servers);
   for (const [name, accessory] of Object.entries(config.accessories ?? {})) {
-    if (accessory.env?.['POSTGRES_PASSWORD'] !== UNRESOLVED_SECRET) {
+    const password = accessory.env?.['POSTGRES_PASSWORD'];
+    const redisPassword = accessory.env?.['REDISCLI_AUTH'];
+    if (password !== UNRESOLVED_SECRET && redisPassword !== UNRESOLVED_SECRET) {
       continue;
     }
     let server = accessory.on;

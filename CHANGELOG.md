@@ -5,6 +5,7 @@ All notable changes to `@devalade/shipnode` will be documented here.
 ## [Unreleased]
 
 ### Changed
+- **`redis()` now has a password**, generated on the server on the next deploy. Connected apps get it in `REDIS_URL` and `<NAME>_URL`. An app that builds its Redis address by hand must read the URL instead, or set one with `.password()`.
 - **`remotePath` now defaults to `/var/www/<name in package.json>`** for `defineConfig([...])` configs, instead of `/var/www/app`. If you relied on the old default, add `remotePath: '/var/www/app'` to keep deploying to the same folder.
 - Configs are now written with `defineConfig([...resources])`. `shipnode init` and `shipnode up` generate this form, and the README and docs teach only it. A database or Redis chosen during `init` now runs in Docker and is connected to the app with `.connect()`.
 - The 3.x builder (`shipnode.backend()…build()`, `app()`) is deprecated. Existing configs keep working. See the mapping in the [composition docs](https://shipnode.dev/docs/composition/).
@@ -18,12 +19,15 @@ All notable changes to `@devalade/shipnode` will be documented here.
   - The balancer's first reload no longer fails with "permission denied" on its log file.
   - `identityFile: '~/.ssh/id_ed25519'` works: a leading `~/` is expanded.
   - An `autoscale` pass that finishes one server and creates another deploys with the current server list.
+- The first deploy of `postgres()` or `redis()` waits up to a minute for the container to be ready. Before, the health check ran once, right after the start, and could fail the deploy.
+- The firewall rules for Docker ports match the port published on the server, not the port inside the container. A mapping like `5433:5432` was left open to everyone.
 - One lost SSH handshake no longer stops a command: connecting is tried up to three times before login.
 
 ### Added
 - A one-server config is now a few lines: `defineConfig([server('1.2.3.4'), backend('shop').domain('api.example.com').connect(postgres())])`. `server()` takes an IP address or hostname directly, `postgres()` and `redis()` need no name, `.on()` and `.port()` are optional, and `shipnode init` writes this form.
 - `.autoscale({ min, max, load })` on an app and `shipnode autoscale`: one pass that measures the 5-minute load per core on a Hetzner fleet and adds or removes servers between the limits. Meant to run on a schedule; it deletes servers without asking.
 - `fleet.provider(hetzner({ type, location, sshKeys }))` and `shipnode scale`: a fleet whose servers ShipNode creates and deletes through a provider (Hetzner Cloud is built in; others plug in through the provider contract) to match the `.replicas(n)` its apps ask for. Opt-in; needs `HCLOUD_TOKEN`. `deploy` never creates or deletes a server.
+- `.port(n)` on `postgres()` and `redis()`: a server can run more than one of each.
 - `shipnode scale` and `shipnode autoscale` turn on the firewall of every server they create, before the first deploy (ADR 0026).
 - `shipnode prune` removes apps, balancer sites and accessory containers the config no longer places on a server. Deploy marks what it creates with the project name, and prune only removes what carries this project's mark.
 - `.replicas(n)` on an app picks `n` servers from its fleet, the same ones on every run.

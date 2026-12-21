@@ -16,7 +16,8 @@ function looksLikeSecretKey(key: string): boolean {
     upper.includes('SECRET') ||
     upper.includes('TOKEN') ||
     upper.endsWith('KEY') ||
-    upper === 'PASSWORD'
+    upper === 'PASSWORD' ||
+    upper === 'REDISCLI_AUTH'
   );
 }
 
@@ -27,5 +28,5 @@ export function maskSecret(key: string, value: string): string {
   if (looksLikeSecretKey(key)) {
     return MASK;
   }
-  return value.replace(/(:\/\/[^:/@\s]+:)[^@\s]+@/g, `$1${MASK}@`);
+  return value.replace(/(:\/\/[^:/@\s]*:)[^@\s]+@/g, `$1${MASK}@`);
 }

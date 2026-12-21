@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { generateConfig } from '../../src/cli/commands/init.js';
 import { loadConfig } from '../../src/config/loader.js';
+import { UNRESOLVED_SECRET } from '../../src/shared/secrets.js';
 
 // Every config `init` can write must load as-is: a generated file that fails
 // validation is the first thing a newcomer sees go wrong.
@@ -90,7 +91,7 @@ describe('init — generated config', () => {
       const databaseUrl = config.apps[0].pm2?.apps[0].env?.DATABASE_URL ?? '';
       expect(databaseUrl.startsWith('postgres://database:')).toBe(true);
       expect(databaseUrl.endsWith('@127.0.0.1:5432/database')).toBe(true);
-      expect(config.apps[0].pm2?.apps[0].env?.REDIS_URL).toBe('redis://127.0.0.1:6379');
+      expect(config.apps[0].pm2?.apps[0].env?.REDIS_URL).toBe(`redis://:${UNRESOLVED_SECRET}@127.0.0.1:6379`);
     } finally {
       if (previousPassword === undefined) {
         delete process.env.DB_PASSWORD;
