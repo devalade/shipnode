@@ -14,7 +14,7 @@ const web = fleet('web')
   .balancer()
   .minReplicas(1);
 
-export default defineConfig([backend('api').on(web).domain('api.example.com')]);
+export default defineConfig([backend('api').on(web).replicas(4).domain('api.example.com')]);
 ```
 
 - `type`, `location` and `sshKeys` are required. There is no built-in default for the server type or location, because Hetzner changes its line-up and a wrong default costs money. `image` defaults to `ubuntu-24.04`. `network` is optional: the name of an existing Hetzner network; servers join it and use their private address between each other.
@@ -28,15 +28,25 @@ The API token is read from the `HCLOUD_TOKEN` environment variable and nowhere e
 ### Where the list of servers lives
 
 - **Hetzner is the source of truth.** Every server ShipNode creates carries the labels `shipnode.project=<project>` and `shipnode.fleet=<fleet>`. ShipNode only ever lists, and only ever deletes, servers that carry both.
-- **`.shipnode/servers.json` is the local copy** the config is compiled from, so `validate`, `plan`, `deploy` and every other command work without the token and without the network. `scale` writes it. `shipnode scale <fleet> --sync` rebuilds it from the labels. Commit it, or run `--sync` first in CI.
-- A Hetzner fleet with no servers yet is valid for `scale` and `validate`; apps on it are reported as "no servers yet: run shipnode scale".
+- **`.shipnode/servers.json` is the local copy** the config is compiled from, so `validate`, `plan`, `deploy` and every other command work without the token and without the network. `scale` writes it. `shipnode scale --sync` rebuilds it from the labels. Commit it, or run `--sync` first in CI.
+- A Hetzner fleet with no servers yet cannot be deployed: every command except `scale` reports "has no servers yet" and says to run `shipnode scale`. `scale` reads the fleet's settings without compiling the whole config, so it can create the first server.
 
-### `shipnode scale <fleet> <count>`
+### The replica count is declared on the app
 
-`count` is the number of Hetzner servers the fleet should have.
+Decided by the owner: the number of replicas lives in the config, on the app, like `replicas` on a Kubernetes Deployment. ShipNode makes the fleet match it.
+
+- An app on a Hetzner fleet must say `.replicas(n)`.
+- The fleet needs as many servers as its most demanding app: the highest `.replicas(n)` among the apps on it. Fixed `.add()` members count towards that; Hetzner servers make up the rest.
+- An app with fewer replicas than the fleet has servers is placed by the existing rendezvous pick (ADR 0019).
+
+### `shipnode scale [fleet]`
+
+It takes no number. It compares what the config asks for with what exists and closes the gap, for one fleet or for every Hetzner fleet.
+
+- `shipnode deploy` never creates or deletes a server. When a fleet has fewer servers than the config asks for, deploy stops and says to run `shipnode scale`; when it has more, deploy goes ahead and says so.
 
 - **Up.** For each missing server: create it (named `<project>-<fleet>-<n>`), wait until it runs and answers SSH, record it in the state file, run the same steps as `shipnode setup --on` and `shipnode deploy --on` for the apps placed on it, then rewrite the balancer so it gets traffic. A server that fails partway stays in the state file and is reported, so the next run can finish or remove it.
-- **Down.** The highest-numbered servers go first. For each: take it out of the state file, rewrite the balancer so it gets no traffic, then delete it at Hetzner. Deleting asks for confirmation in a terminal and needs `--yes` without one. `--keep-servers` takes servers out of the fleet without deleting them. `minReplicas` is respected: `scale` refuses to go below `minReplicas + 1` replicas for an app.
+- **Down.** The highest-numbered servers go first. For each: take it out of the state file, rewrite the balancer so it gets no traffic, then delete it at Hetzner. Deleting asks for confirmation in a terminal and needs `--yes` without one. `--keep-servers` takes servers out of the fleet without deleting them. `minReplicas` is respected: a config whose `.replicas(n)` is not above `minReplicas` is already a config error (ADR 0019).
 - `--dry-run` prints what would be created or deleted and calls no API that changes anything.
 - Never touched: servers without both labels, and `.add()` members.
 
@@ -50,4 +60,4 @@ ShipNode now holds a credential that can create and delete servers, and running 
 
 ## Next
 
-Autoscaling: a scheduled `shipnode autoscale` that measures load and calls the same scale steps between a minimum and a maximum. Its own ADR.
+Autoscaling: a scheduled `shipnode autoscale` that measures load and moves the replica count between a minimum and a maximum, using the same steps. Because the count would then change outside the config, where that number is kept is a question for its own ADR.
