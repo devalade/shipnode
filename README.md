@@ -312,6 +312,7 @@ const api = backend('api').connect(search); // gets SEARCH_HOST and SEARCH_PORT
 | `fleet(name).add(…).balancer(server?)` | Same, with a Caddy load balancer ShipNode manages (on the first server, or the one given) |
 | `fleet(name).add(…).minReplicas(n)` | Deploy refuses to touch a healthy replica when fewer than `n` others are healthy |
 | `fleet(name).hetzner({ type, location, sshKeys })` | Servers for this fleet are created on Hetzner Cloud by `shipnode scale` |
+| `.autoscale({ min, max, load })` on an app | Instead of `.replicas(n)` on a Hetzner fleet: `shipnode autoscale` moves the server count between `min` and `max` to keep load per core near `load` percent |
 | `backend(name)` | A Node.js web app |
 | `frontend(name)` | A static site, built locally |
 | `worker(name)` | A long-running process with no port |
@@ -441,6 +442,7 @@ shipnode harden                # SSH hardening, UFW firewall, fail2ban
 shipnode unlock                # Clear a stuck deployment lock
 shipnode prune                 # Remove what the config no longer places on a server (asks first)
 shipnode scale                 # Create or delete Hetzner servers to match .replicas(n) (needs HCLOUD_TOKEN)
+shipnode autoscale             # One pass: measure load, add or remove Hetzner servers between .autoscale() limits
 ```
 
 ### Users

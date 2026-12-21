@@ -24,6 +24,7 @@ import {
   worker,
 } from '../../src/compose/resources.js';
 import { pickReplicas } from '../../src/compose/placement.js';
+import { ShipnodeAppSchema } from '../../src/config/schema.js';
 import { ConfigError } from '../../src/shared/errors.js';
 import { UNRESOLVED_SECRET } from '../../src/shared/secrets.js';
 import { rolePassword } from '../../src/compose/postgres-init.js';
@@ -2028,5 +2029,137 @@ describe('Hetzner fleets', () => {
 
     expect(Object.keys(config.servers).sort()).toEqual(['one', 'two']);
     expect(config.apps[0]?.on).toEqual(pickReplicas('api', ['one', 'two'], 2));
+  });
+});
+
+describe('autoscaled apps on Hetzner fleets', () => {
+  const options = { type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] };
+  const many = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      name: `shop-web-${index + 1}`,
+      id: index + 1,
+      host: `203.0.113.${10 + index}`,
+    }));
+  const state = (count: number): CompileCompositionOptions => ({ providerServers: { web: many(count) } });
+  const limits = { min: 2, max: 6, load: 70 };
+
+  it('needs no replicas(n): autoscale() answers the question', async () => {
+    const web = fleet('web').hetzner(options).balancer();
+    const api = backend('api').on(web).autoscale(limits).domain('api.example.com');
+    const exit = await Effect.runPromiseExit(compileComposition(composition([api]), state(2)));
+    expect(Exit.isSuccess(exit)).toBe(true);
+  });
+
+  it('runs on every server of the fleet and carries its limits', () => {
+    const web = fleet('web').hetzner(options).balancer();
+    const api = backend('api').on(web).autoscale(limits).domain('api.example.com');
+
+    for (const count of [2, 3, 5]) {
+      const config = runCompose(composition([api]), state(count));
+      expect(config.apps[0]?.on).toEqual(many(count).map((item) => item.name));
+      expect(config.apps[0]?.autoscale).toEqual(limits);
+    }
+  });
+
+  it('puts fixed members in front and still runs on all of them', () => {
+    const fixed = server('fixed').ssh('198.51.100.5');
+    const web = fleet('web').add(fixed).hetzner(options).balancer();
+    const api = backend('api').on(web).autoscale(limits).domain('api.example.com');
+    const config = runCompose(composition([api]), state(2));
+    expect(config.apps[0]?.on).toEqual(['fixed', 'shop-web-1', 'shop-web-2']);
+  });
+
+  it('does not add autoscale to an app that has none', () => {
+    const web = fleet('web').hetzner(options).balancer();
+    const config = runCompose(composition([backend('api').on(web).replicas(2).domain('api.example.com')]), state(2));
+    expect(config.apps[0]?.autoscale).toBeUndefined();
+  });
+
+  it('refuses an app with both replicas() and autoscale()', async () => {
+    const web = fleet('web').hetzner(options).balancer();
+    const api = backend('api').on(web).replicas(2).autoscale(limits).domain('api.example.com');
+    expect(await compileIssues(composition([api]), state(2))).toEqual([
+      { resource: 'app:api', message: 'has both replicas() and autoscale()', hint: 'keep one: a fixed count or limits' },
+    ]);
+  });
+
+  it('refuses autoscale() on a fleet without .hetzner() and on a single server', async () => {
+    const plain = fleet('plain').add(server('a').ssh('203.0.113.1'), server('b').ssh('203.0.113.2')).balancer();
+    const expected = [
+      { resource: 'app:api', message: 'autoscale() needs a Hetzner fleet', hint: 'call .on(fleet(...).hetzner({...}))' },
+    ];
+    expect(await compileIssues(composition([backend('api').on(plain).autoscale(limits).domain('api.example.com')]))).toEqual(expected);
+    expect(await compileIssues(composition([backend('api').on(server('a').ssh('203.0.113.1')).autoscale(limits)]))).toEqual(expected);
+  });
+
+  it.each([
+    { min: 0, max: 4, load: 70 },
+    { min: 3, max: 2, load: 70 },
+    { min: 2, max: 4, load: 0 },
+    { min: 2, max: 4, load: 101 },
+    { min: 1.5, max: 4, load: 70 },
+    { min: 2, max: 4.5, load: 70 },
+    { min: 2, max: 4, load: 70.5 },
+    { min: Number.NaN, max: 4, load: 70 },
+  ])('refuses the limits %j', async (bad) => {
+    const web = fleet('web').hetzner(options).balancer();
+    const api = backend('api').on(web).autoscale(bad).domain('api.example.com');
+    expect(await compileIssues(composition([api]), state(2))).toEqual([
+      {
+        resource: 'app:api',
+        message: 'autoscale needs whole numbers with 1 <= min <= max and 1 <= load <= 100',
+        hint: 'call .autoscale({ min: 2, max: 6, load: 70 })',
+      },
+    ]);
+  });
+
+  it('requires min to be above the fleet minReplicas', async () => {
+    const web = fleet('web').hetzner(options).balancer().minReplicas(2);
+    const api = backend('api').on(web).autoscale({ min: 2, max: 6, load: 70 }).domain('api.example.com');
+    const issues = await compileIssues(composition([api]), state(3));
+    expect(issues).toContainEqual({
+      resource: 'app:api',
+      message: "autoscale min (2) must be above the fleet's minReplicas (2)",
+      hint: 'a roll takes one replica at a time',
+    });
+
+    const fine = backend('api').on(web).autoscale({ min: 3, max: 6, load: 70 }).domain('api.example.com');
+    const exit = await Effect.runPromiseExit(compileComposition(composition([fine]), state(3)));
+    expect(Exit.isSuccess(exit)).toBe(true);
+  });
+
+  it('says so when the fleet has fewer servers than min, and how to fix it', async () => {
+    const web = fleet('web').hetzner(options).balancer();
+    const api = backend('api').on(web).autoscale({ min: 3, max: 6, load: 70 }).domain('api.example.com');
+    expect(await compileIssues(composition([api]), state(2))).toEqual([
+      { resource: 'app:api', message: 'has 2 server(s) but autoscale min is 3', hint: 'run: shipnode scale web' },
+    ]);
+  });
+
+  it('keeps the empty-fleet message when there are no servers at all', async () => {
+    const web = fleet('web').hetzner(options).balancer();
+    const api = backend('api').on(web).autoscale(limits).domain('api.example.com');
+    expect(await compileIssues(composition([api]))).toEqual([
+      { resource: 'app:api', message: 'runs on fleet:web which has no servers yet', hint: 'run: shipnode scale web' },
+    ]);
+  });
+
+  it('applies the existing minReplicas check to the real server count', async () => {
+    const web = fleet('web').hetzner(options).balancer().minReplicas(2);
+    const api = backend('api').on(web).autoscale({ min: 3, max: 6, load: 70 }).domain('api.example.com');
+    const issues = await compileIssues(composition([api]), state(2));
+    expect(issues.map((issue) => issue.message)).toContain('minReplicas(2) must be lower than its 2 replicas');
+  });
+
+  it('is accepted by the app schema only with whole limits in range', () => {
+    const parse = (autoscale: unknown) => ShipnodeAppSchema.safeParse({ name: 'api', autoscale }).success;
+    expect(parse({ min: 1, max: 1, load: 1 })).toBe(true);
+    expect(parse({ min: 2, max: 6, load: 100 })).toBe(true);
+    expect(parse({ min: 0, max: 6, load: 70 })).toBe(false);
+    expect(parse({ min: 3, max: 2, load: 70 })).toBe(false);
+    expect(parse({ min: 2, max: 6, load: 0 })).toBe(false);
+    expect(parse({ min: 2, max: 6, load: 101 })).toBe(false);
+    expect(parse({ min: 2.5, max: 6, load: 70 })).toBe(false);
+    expect(parse({ min: 2, max: 6 })).toBe(false);
   });
 });

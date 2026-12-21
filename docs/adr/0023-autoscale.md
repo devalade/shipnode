@@ -32,6 +32,7 @@ The Kubernetes one: `wanted = ceil(current × measured / target)`, clamped to `m
 - Nothing changes while the measured value is within 10% of the target.
 - **Up** goes straight to `wanted`.
 - **Down** removes one server per pass, and never within 10 minutes of the newest server's creation time (read from Hetzner), so a fleet that just grew is not shrunk before the load average has caught up.
+- When a replica does not answer, the fleet is not shrunk in that pass: the server may be down, and the fleet is then already smaller than it looks.
 - When no replica answers, nothing changes and the pass fails.
 
 ### One pass
@@ -49,3 +50,11 @@ Reaction time is the schedule plus the time to create and deploy a server: minut
 ## Not in this decision
 
 Replacing failed servers, scaling on request rate or latency, scaling `.instances()`, and running the loop on the servers themselves.
+
+## Verified
+
+Unit tests cover the rule, the measurement parsing and the command, including that only servers carrying both labels are ever counted, measured or deleted. The built CLI was run against a stand-in for the Hetzner API on the developer's machine: an empty fleet grew to `min`; `--dry-run` wrote nothing; with servers that could not be reached the pass failed and changed nothing; `shipnode scale` left the fleet alone inside its limits and asked before shrinking it when `max` was lowered. The load command was run on Ubuntu 24.04 and its output parsed.
+
+Not verified: a pass that measures real servers over SSH and then deletes one, and anything against the real Hetzner API. Those need the owner's token and billable servers.
+
+Known gap: a new server whose setup or deploy fails stays recorded without the app; the pass fails and a person has to finish it.

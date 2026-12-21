@@ -39,8 +39,7 @@ function fleet(overrides: Partial<ProviderFleet> = {}): ProviderFleet {
     fixedServers: [],
     minReplicas: undefined,
     balancer: true,
-    apps: [{ name: 'api', replicas: 2 }],
-    wantedServers: 2,
+    apps: [{ name: 'api', replicas: 2, autoscale: undefined }],
     ...overrides,
   };
 }
@@ -53,6 +52,7 @@ function live(index: number): HetznerServer {
     ipv4: `10.0.0.${index}`,
     privateIps: [],
     labels: { 'shipnode.project': 'shop', 'shipnode.fleet': 'web' },
+    created: undefined,
   };
 }
 
@@ -162,11 +162,35 @@ describe('cmdScale', () => {
   });
 
   it('refuses a fleet whose app does not say how many replicas, before any call', async () => {
-    mocks.loadProviderFleets.mockResolvedValue([fleet({ apps: [{ name: 'api', replicas: undefined }], wantedServers: 0 })]);
+    mocks.loadProviderFleets.mockResolvedValue([fleet({ apps: [{ name: 'api', replicas: undefined, autoscale: undefined }] })]);
     await cmdScale(process.cwd(), undefined, { yes: true });
     expect(mocks.ui.error).toHaveBeenCalledWith(expect.stringContaining('has no .replicas(n)'));
     expect(process.exitCode).toBe(1);
     expect(mocks.liveScaleOps).not.toHaveBeenCalled();
+  });
+
+  it('accepts an autoscaled app: the guard only refuses apps that say nothing', async () => {
+    mocks.loadProviderFleets.mockResolvedValue([
+      fleet({ apps: [{ name: 'api', replicas: undefined, autoscale: { min: 2, max: 4, load: 70 } }] }),
+    ]);
+    const fake = fakeOps([live(1), live(2), live(3)]);
+    mocks.liveScaleOps.mockReturnValue(fake.ops);
+    await cmdScale(process.cwd(), undefined, { dryRun: true });
+    expect(mocks.ui.error).not.toHaveBeenCalled();
+    expect(process.exitCode).toBeUndefined();
+    expect(output).toContain('fleet web: wants 3 Hetzner server(s), has 3');
+    expect(changes(fake.calls)).toEqual([]);
+  });
+
+  it('brings an autoscaled fleet above its max down to it', async () => {
+    mocks.loadProviderFleets.mockResolvedValue([
+      fleet({ apps: [{ name: 'api', replicas: undefined, autoscale: { min: 1, max: 2, load: 70 } }] }),
+    ]);
+    const fake = fakeOps([live(1), live(2), live(3)]);
+    mocks.liveScaleOps.mockReturnValue(fake.ops);
+    await cmdScale(process.cwd(), undefined, { dryRun: true });
+    expect(output).toContain('fleet web: wants 2 Hetzner server(s), has 3');
+    expect(output).toContain('remove: shop-web-3');
   });
 
   it('--dry-run prints the plan and calls nothing that changes anything', async () => {

@@ -296,6 +296,11 @@ export const ShipnodeAppSchema = z.object({
   appType: z.enum(['backend', 'frontend']).default('backend'),
   on: ServerTargetSchema.optional(),
   minReplicas: z.number().int().positive().optional(),
+  autoscale: z.object({
+    min: z.number().int().min(1),
+    max: z.number().int().min(1),
+    load: z.number().int().min(1).max(100),
+  }).refine((limits) => limits.max >= limits.min, { message: 'autoscale max must be at least min', path: ['max'] }).optional(),
   appRoot: z.string().optional(),
   prebuilt: PrebuiltConfigSchema.optional(),
   domain: z.string().refine(isValidDomain, 'Must be a valid domain (no protocol)').optional(),

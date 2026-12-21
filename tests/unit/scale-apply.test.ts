@@ -18,8 +18,10 @@ function fleet(overrides: Partial<ProviderFleet> = {}): ProviderFleet {
     fixedServers: [],
     minReplicas: undefined,
     balancer: true,
-    apps: [{ name: 'api', replicas: 3 }, { name: 'worker', replicas: 3 }],
-    wantedServers: 3,
+    apps: [
+      { name: 'api', replicas: 3, autoscale: undefined },
+      { name: 'worker', replicas: 3, autoscale: undefined },
+    ],
     ...overrides,
   };
 }
@@ -32,6 +34,7 @@ function server(index: number): HetznerServer {
     ipv4: `10.0.0.${index}`,
     privateIps: [],
     labels: { 'shipnode.project': PROJECT, 'shipnode.fleet': 'web' },
+    created: undefined,
   };
 }
 
@@ -90,7 +93,7 @@ const DEFAULTS: ScaleOptions = { yes: false, keepServers: false, deploy: true };
 function planOf(live: HetznerServer[], wanted: number, f: ProviderFleet = fleet()): ScalePlan {
   return planScale({
     project: PROJECT,
-    fleet: { ...f, wantedServers: wanted },
+    fleet: { ...f, apps: [{ name: 'api', replicas: wanted, autoscale: undefined }] },
     recorded: live.map((entry) => ({ name: entry.name, id: entry.id, host: entry.ipv4 ?? '' })),
     live,
   });
@@ -338,7 +341,8 @@ describe('applyScale: scale down', () => {
     });
     const adopted = planScale({
       project: PROJECT,
-      fleet: fleet({ wantedServers: 2 }),
+      fleet: fleet(),
+      wantedTotal: 2,
       recorded: [],
       live: [server(1), server(2)],
     });
@@ -362,7 +366,8 @@ describe('applyScale: nothing to create or remove', () => {
   it('only repairs the state file when the plan has adopt entries and nothing else', async () => {
     const plan = planScale({
       project: PROJECT,
-      fleet: fleet({ wantedServers: 2 }),
+      fleet: fleet(),
+      wantedTotal: 2,
       recorded: [],
       live: [server(1), server(2)],
     });
@@ -378,13 +383,14 @@ describe('applyScale: nothing to create or remove', () => {
   it('repairs the state file when the plan has only stale entries', async () => {
     const plan = planScale({
       project: PROJECT,
-      fleet: fleet({ wantedServers: 1 }),
+      fleet: fleet(),
+      wantedTotal: 1,
       recorded: [{ name: 'shop-web-1', id: 1, host: '10.0.0.1' }, { name: 'gone', id: 99, host: '10.0.0.99' }],
       live: [server(1)],
     });
     expect(plan.stale).toHaveLength(1);
     const { ops, calls, states } = fakeOps();
-    await runScale(applyScale({ plan, fleet: fleet({ wantedServers: 1 }), networkId: undefined, options: DEFAULTS }), ops);
+    await runScale(applyScale({ plan, fleet: fleet(), networkId: undefined, options: DEFAULTS }), ops);
     expect(calls.filter((call) => call !== 'placements')).toEqual(['saveState']);
     expect(states).toEqual([NAMES([1])]);
   });

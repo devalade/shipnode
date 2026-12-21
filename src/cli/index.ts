@@ -227,6 +227,20 @@ program
   }));
 
 program
+  .command('autoscale [fleet]')
+  .description('Measure load on a Hetzner fleet and add or remove servers between the limits the config sets')
+  .option('--dry-run', 'Show the measurement and the decision without changing anything')
+  .option('--json', 'Print the decision as JSON and change nothing')
+  .option('--no-deploy', 'Create and delete servers without setting them up or deploying')
+  .option('--config <path>', 'Use a specific config file')
+  .action(async (fleet, opts) => (await import('./commands/autoscale.js')).cmdAutoscale(process.cwd(), fleet, {
+    config: opts.config,
+    dryRun: opts.dryRun,
+    json: opts.json,
+    deploy: opts.deploy,
+  }));
+
+program
   .command('metrics')
   .description('Open PM2 monit (or systemctl status for watt apps) over SSH (escape hatch; shipnode monitor is namespaced)')
   .option('--app <name>', 'Target a specific app')

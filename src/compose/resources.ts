@@ -281,6 +281,14 @@ function copyProcess(options: ProcessOptions): ProcessOptions {
   return process;
 }
 
+/** Limits for `shipnode autoscale`: the server count of the app's Hetzner fleet moves between them. */
+export interface AutoscaleOptions {
+  readonly min: number;
+  readonly max: number;
+  /** The 5-minute load per core, in percent, the count tries to keep. */
+  readonly load: number;
+}
+
 export interface AppDefinition {
   readonly appKind: AppKind;
   readonly source?: string;
@@ -300,6 +308,7 @@ export interface AppDefinition {
   readonly processes?: readonly ProcessOptions[];
   readonly placement?: Pm2Placement;
   readonly replicas?: number;
+  readonly autoscale?: AutoscaleOptions;
   readonly start?: string;
   readonly instances?: number;
   readonly env?: Readonly<Record<string, string>>;
@@ -340,6 +349,14 @@ abstract class AppBase<Self> {
 
   replicas(count: number): Self {
     return this.withDefinition({ ...this.definition, replicas: count });
+  }
+
+  /** Let `shipnode autoscale` move the fleet's server count between `min` and `max` to keep `load` percent. */
+  autoscale(options: AutoscaleOptions): Self {
+    return this.withDefinition({
+      ...this.definition,
+      autoscale: { min: options.min, max: options.max, load: options.load },
+    });
   }
 
   connect(...targets: Array<AppResource | AccessoryResource>): Self {

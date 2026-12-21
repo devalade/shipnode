@@ -17,6 +17,8 @@ export interface HetznerServer {
   ipv4: string | undefined;
   privateIps: { network: number; ip: string }[];
   labels: Record<string, string>;
+  /** When Hetzner created the server (ISO 8601); undefined when the API did not say. */
+  created: string | undefined;
 }
 
 type ApiFailure = HetznerApiError | HetznerUnexpectedResponse;
@@ -106,6 +108,7 @@ export function parseServer(value: unknown): HetznerServer | undefined {
     ipv4: parseIpv4(value.public_net),
     privateIps: parsePrivateIps(value.private_net),
     labels: parseLabels(value.labels),
+    created: typeof value.created === 'string' ? value.created : undefined,
   };
 }
 

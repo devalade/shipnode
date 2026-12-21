@@ -95,6 +95,22 @@ export default defineConfig([
 
 That is four servers with two copies of the app on each, behind one address. Before the first `shipnode scale`, the fleet has no servers and every other command says so.
 
+## A count that follows the load
+
+Replace `.replicas(4)` with limits, and [`shipnode autoscale`](/docs/commands/autoscale/) moves the number of servers between them. Run it on a schedule.
+
+```ts
+import { backend, defineConfig, fleet } from '@devalade/shipnode';
+
+const web = fleet('web')
+  .hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] })
+  .balancer();
+
+export default defineConfig([
+  backend('api').on(web).autoscale({ min: 2, max: 6, load: 70 }).domain('api.example.com'),
+]);
+```
+
 ## A minimum that guards the roll
 
 `.minReplicas(n)` on a fleet makes deploy check the other replicas before it touches one.

@@ -1,0 +1,92 @@
+---
+title: shipnode autoscale
+description: Measure load on a Hetzner fleet and add or remove servers between the limits the config sets.
+---
+
+You set limits. `autoscale` measures the load and moves the number of servers between them.
+
+```ts
+import { backend, defineConfig, fleet } from '@devalade/shipnode';
+
+const web = fleet('web')
+  .hetzner({ type: 'cpx22', location: 'nbg1', sshKeys: ['laptop'] })
+  .balancer();
+
+export default defineConfig([
+  backend('api').on(web).autoscale({ min: 2, max: 6, load: 70 }).domain('api.example.com'),
+]);
+```
+
+```bash
+export HCLOUD_TOKEN=...
+npx shipnode scale              # once: creates the first `min` servers
+npx shipnode autoscale --dry-run
+npx shipnode autoscale
+```
+
+`.autoscale({ min, max, load })` replaces `.replicas(n)`. The app runs on every server of the fleet.
+
+## One pass
+
+Each run does this once and exits:
+
+1. Lists the fleet's servers at Hetzner and updates `.shipnode/servers.json`.
+2. Reads the 5-minute load average of each server over SSH, divided by its CPU cores.
+3. Computes `wanted = current × measured ÷ load`, kept between `min` and `max`.
+4. Creates or deletes servers the same way [`shipnode scale`](/docs/commands/scale/) does.
+
+The rules that keep it calm:
+
+- Nothing changes while the measured load is within 10% of the target.
+- Scaling up goes straight to the wanted number.
+- Scaling down removes one server per run, and never within 10 minutes of the newest server being created.
+- If a server does not answer, the fleet is not shrunk in that run.
+- If no server answers, nothing changes and the run fails.
+
+## Run it on a schedule
+
+Nothing runs between passes, so a scheduler has to start them. With GitHub Actions:
+
+```yaml
+name: autoscale
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+concurrency: autoscale
+jobs:
+  autoscale:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci && npm run build
+      - run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+      - run: npx shipnode autoscale
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+```
+
+The count now changes outside your repository. Any other job that deploys should run `npx shipnode scale --sync` first, so it sees the servers that exist.
+
+## What to know before you turn it on
+
+- **It deletes servers without asking**, because nobody is there to answer. It only ever deletes servers that carry ShipNode's labels for this project and fleet.
+- **It follows load. It does not replace a dead server.** A server that stops answering is left out of the measurement and stays in the fleet.
+- **A new server whose setup or deploy fails stays in the fleet without the app.** The run fails, so watch for failed runs; finish it with `shipnode setup --on <server>` and `shipnode deploy`.
+- **It reacts in minutes.** The schedule, plus the time to create a server and deploy to it.
+- **`shipnode scale` leaves the count alone** while it is between `min` and `max`.
+
+## Options
+
+| Flag | Purpose |
+|---|---|
+| `[fleet]` | Only this fleet. Without it, every fleet with an autoscaled app. |
+| `--dry-run` | Print the measurement and the decision. Changes nothing. |
+| `--json` | Print the decision as JSON. Changes nothing. |
+| `--no-deploy` | Create or delete servers without setup or deploy. |
+| `--config <path>` | Use a non-default config file. |

@@ -1,4 +1,4 @@
-import type { ProviderFleet } from '../../compose/provider-fleets.js';
+import { wantedServers, type ProviderFleet } from '../../compose/provider-fleets.js';
 import type { ProviderServer } from '../../config/provider-state.js';
 import { serverIndex, serverName, type HetznerServer } from '../hetzner/client.js';
 
@@ -24,6 +24,12 @@ export interface ScaleInput {
   recorded: ProviderServer[];
   /** Servers at Hetzner carrying both labels of this project and fleet. */
   live: HetznerServer[];
+  /**
+   * How many servers the fleet should have in total (fixed members included).
+   * Without it the apps' `replicas` and autoscale limits decide, and an autoscaled
+   * fleet inside its limits keeps the count it has.
+   */
+  wantedTotal?: number;
 }
 
 function byName(a: { name: string }, b: { name: string }): number {
@@ -42,7 +48,8 @@ function byName(a: { name: string }, b: { name: string }): number {
  */
 export function planScale(input: ScaleInput): ScalePlan {
   const { project, fleet, recorded, live } = input;
-  const wantedHetzner = Math.max(0, fleet.wantedServers - fleet.fixedServers.length);
+  const wantedTotal = input.wantedTotal ?? wantedServers(fleet, fleet.fixedServers.length + live.length);
+  const wantedHetzner = Math.max(0, wantedTotal - fleet.fixedServers.length);
 
   const liveIds = new Set(live.map((server) => server.id));
   const recordedIds = new Set(recorded.map((server) => server.id));

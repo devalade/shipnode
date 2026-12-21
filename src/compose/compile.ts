@@ -35,6 +35,7 @@ import {
   ServerResource,
   type AccessoryResource,
   type AppResource,
+  type AutoscaleOptions,
   type FleetResource,
   type PostgresAccessoryDefinition,
 } from './resources.js';
@@ -215,6 +216,11 @@ function validateReplicas(
 ): void {
   const replicas = app.definition.replicas;
   const on = app.definition.on;
+  const autoscale = app.definition.autoscale;
+  if (autoscale !== undefined) {
+    validateAutoscale(app, autoscale, fleets, issues);
+    return;
+  }
   if (replicas === undefined) {
     if (isResource(on) && on.kind === 'fleet' && on.definition.hetzner !== undefined) {
       issues.push({
@@ -257,6 +263,68 @@ function validateReplicas(
       resource: app.id,
       message: `asks for ${replicas} replicas but the fleet has ${size} servers`,
       hint: provided ? scaleHint(target) : 'add servers to the fleet or lower .replicas()',
+    });
+  }
+}
+
+function isWhole(value: number): boolean {
+  return Number.isInteger(value);
+}
+
+/** The rules for `.autoscale()`: it needs a Hetzner fleet, sane limits, and room above minReplicas. */
+function validateAutoscale(
+  app: AppResource,
+  autoscale: AutoscaleOptions,
+  fleets: FleetMembers,
+  issues: CompositionIssue[],
+): void {
+  const { min, max, load } = autoscale;
+  const target = app.definition.on;
+  if (app.definition.replicas !== undefined) {
+    issues.push({
+      resource: app.id,
+      message: 'has both replicas() and autoscale()',
+      hint: 'keep one: a fixed count or limits',
+    });
+  }
+  if (!isResource(target) || target.kind !== 'fleet' || target.definition.hetzner === undefined) {
+    issues.push({
+      resource: app.id,
+      message: 'autoscale() needs a Hetzner fleet',
+      hint: 'call .on(fleet(...).hetzner({...}))',
+    });
+    return;
+  }
+  if (!isWhole(min) || !isWhole(max) || !isWhole(load) || min < 1 || max < min || load < 1 || load > 100) {
+    issues.push({
+      resource: app.id,
+      message: 'autoscale needs whole numbers with 1 <= min <= max and 1 <= load <= 100',
+      hint: 'call .autoscale({ min: 2, max: 6, load: 70 })',
+    });
+    return;
+  }
+  const fleetMin = target.definition.minReplicas;
+  if (fleetMin !== undefined && min <= fleetMin) {
+    issues.push({
+      resource: app.id,
+      message: `autoscale min (${min}) must be above the fleet's minReplicas (${fleetMin})`,
+      hint: 'a roll takes one replica at a time',
+    });
+  }
+  const size = membersOf(target, fleets).length;
+  if (size === 0) {
+    issues.push({
+      resource: app.id,
+      message: `runs on fleet:${target.name} which has no servers yet`,
+      hint: scaleHint(target),
+    });
+    return;
+  }
+  if (size < min) {
+    issues.push({
+      resource: app.id,
+      message: `has ${size} server(s) but autoscale min is ${min}`,
+      hint: scaleHint(target),
     });
   }
 }
@@ -678,6 +746,9 @@ function compileApp(
     }
     if (minReplicas !== undefined) {
       input.minReplicas = minReplicas;
+    }
+    if (def.autoscale !== undefined) {
+      input.autoscale = { min: def.autoscale.min, max: def.autoscale.max, load: def.autoscale.load };
     }
     if (def.source !== undefined) {
       input.appRoot = def.source;

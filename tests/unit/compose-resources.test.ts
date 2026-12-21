@@ -731,3 +731,18 @@ describe('isResource', () => {
     expect(isResource([])).toBe(false);
   });
 });
+
+describe('autoscale', () => {
+  it('stores a copy of the limits immutably on every app kind', () => {
+    const limits = { min: 2, max: 6, load: 70 };
+    const base = backend('api');
+    const scaled = base.autoscale(limits);
+    expect(scaled).not.toBe(base);
+    expect(scaled.definition.autoscale).toEqual(limits);
+    expect(scaled.definition.autoscale).not.toBe(limits);
+    expect(base.definition.autoscale).toBeUndefined();
+    expect(frontend('web').autoscale(limits).definition.autoscale).toEqual(limits);
+    expect(frontend('web').definition.autoscale).toBeUndefined();
+    expect(worker('jobs').autoscale(limits).definition.autoscale).toEqual(limits);
+  });
+});

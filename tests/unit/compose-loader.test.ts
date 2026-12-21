@@ -208,7 +208,7 @@ export default defineConfig([backend('api').on(web).replicas(1).domain('api.exam
 
     const fleets = await loadProviderFleets(dir);
     expect(fleets.map((item) => item.name)).toEqual(['web']);
-    expect(fleets[0]?.wantedServers).toBe(1);
+    expect(fleets[0]?.apps.map((app) => app.replicas)).toEqual([1]);
   });
 
   it('compiles the servers named in .shipnode/servers.json', async () => {

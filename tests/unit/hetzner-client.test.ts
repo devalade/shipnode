@@ -263,6 +263,12 @@ describe('parseServer', () => {
     });
   });
 
+  it('reads the creation time when it is a string', () => {
+    expect(parseServer(server({ created: '2026-06-01T11:57:00+00:00' }))?.created).toBe('2026-06-01T11:57:00+00:00');
+    expect(parseServer(server())?.created).toBeUndefined();
+    expect(parseServer(server({ created: 1717243020 }))?.created).toBeUndefined();
+  });
+
   it('rejects a server without an id', () => {
     expect(parseServer({ name: 'x' })).toBeUndefined();
     expect(parseServer(null)).toBeUndefined();

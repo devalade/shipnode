@@ -32,6 +32,7 @@ ${chalk.bold('PROCESS MANAGEMENT')}
   ${chalk.green('monitor')}           Live TUI dashboard with stats and logs
   ${chalk.green('prune')}             Remove apps, balancer sites and accessories the config no longer places on a server
   ${chalk.green('scale')} [fleet]     Create or delete Hetzner servers so a fleet matches the config's replicas
+  ${chalk.green('autoscale')} [fleet] Measure load and add or remove Hetzner servers between the config's limits
 
 ${chalk.bold('SECURITY & MAINTENANCE')}
   ${chalk.green('harden')}            Apply server security hardening

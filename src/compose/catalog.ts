@@ -105,6 +105,11 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         summary: 'Run this many copies on the fleet, picked by rendezvous hashing.',
       },
       {
+        name: 'autoscale',
+        signature: 'autoscale(options: { min: number; max: number; load: number }): BackendResource',
+        summary: 'Let shipnode autoscale move the Hetzner fleet between min and max servers to keep the 5-minute load per core near load percent.',
+      },
+      {
         name: 'connect',
         signature: 'connect(...targets: Array<AppResource | AccessoryResource>): BackendResource',
         summary: 'Declare app and accessory dependencies.',
@@ -247,6 +252,11 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         summary: 'Run this many copies on the fleet, picked by rendezvous hashing.',
       },
       {
+        name: 'autoscale',
+        signature: 'autoscale(options: { min: number; max: number; load: number }): FrontendResource',
+        summary: 'Let shipnode autoscale move the Hetzner fleet between min and max servers to keep the 5-minute load per core near load percent.',
+      },
+      {
         name: 'connect',
         signature: 'connect(...targets: Array<AppResource | AccessoryResource>): FrontendResource',
         summary: 'Pass connected backends to the build as <NAME>_URL, and API_URL when there is one.',
@@ -337,6 +347,11 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         name: 'replicas',
         signature: 'replicas(count: number): WorkerResource',
         summary: 'Run this many copies on the fleet, picked by rendezvous hashing.',
+      },
+      {
+        name: 'autoscale',
+        signature: 'autoscale(options: { min: number; max: number; load: number }): WorkerResource',
+        summary: 'Let shipnode autoscale move the Hetzner fleet between min and max servers to keep the 5-minute load per core near load percent.',
       },
       {
         name: 'connect',

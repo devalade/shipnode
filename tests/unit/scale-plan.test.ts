@@ -11,14 +11,13 @@ function fleet(overrides: Partial<ProviderFleet> = {}): ProviderFleet {
     fixedServers: [],
     minReplicas: undefined,
     balancer: true,
-    apps: [{ name: 'api', replicas: 2 }],
-    wantedServers: 2,
+    apps: [{ name: 'api', replicas: 2, autoscale: undefined }],
     ...overrides,
   };
 }
 
 function live(name: string, id: number): HetznerServer {
-  return { id, name, status: 'running', ipv4: `10.0.0.${id}`, privateIps: [], labels: {} };
+  return { id, name, status: 'running', ipv4: `10.0.0.${id}`, privateIps: [], labels: {}, created: undefined };
 }
 
 function recorded(name: string, id: number): ProviderServer {
@@ -52,7 +51,7 @@ describe('planScale', () => {
   it('fills a gap in the indices first', () => {
     const plan = planScale({
       project: 'shop',
-      fleet: fleet({ wantedServers: 3 }),
+      fleet: fleet({ apps: [{ name: 'api', replicas: 3, autoscale: undefined }] }),
       recorded: [],
       live: [live('shop-web-1', 1), live('shop-web-3', 3)],
     });
@@ -62,7 +61,7 @@ describe('planScale', () => {
   it('creates several names in a gap and then after the highest index', () => {
     const plan = planScale({
       project: 'shop',
-      fleet: fleet({ wantedServers: 4 }),
+      fleet: fleet({ apps: [{ name: 'api', replicas: 4, autoscale: undefined }] }),
       recorded: [],
       live: [live('shop-web-2', 2)],
     });
@@ -72,7 +71,7 @@ describe('planScale', () => {
   it('counts fixed members towards what the apps ask for', () => {
     const plan = planScale({
       project: 'shop',
-      fleet: fleet({ wantedServers: 3, fixedServers: ['edge'] }),
+      fleet: fleet({ apps: [{ name: 'api', replicas: 3, autoscale: undefined }], fixedServers: ['edge'] }),
       recorded: [],
       live: [],
     });
@@ -83,7 +82,7 @@ describe('planScale', () => {
   it('never asks for a negative number of servers when fixed members are enough', () => {
     const plan = planScale({
       project: 'shop',
-      fleet: fleet({ wantedServers: 1, fixedServers: ['a', 'b'] }),
+      fleet: fleet({ apps: [{ name: 'api', replicas: 1, autoscale: undefined }], fixedServers: ['a', 'b'] }),
       recorded: [],
       live: [live('shop-web-1', 1)],
     });
@@ -94,7 +93,7 @@ describe('planScale', () => {
   it('removes the highest index first when scaling down', () => {
     const plan = planScale({
       project: 'shop',
-      fleet: fleet({ wantedServers: 1 }),
+      fleet: fleet({ apps: [{ name: 'api', replicas: 1, autoscale: undefined }] }),
       recorded: [],
       live: [live('shop-web-1', 1), live('shop-web-10', 10), live('shop-web-2', 2)],
     });
@@ -106,7 +105,7 @@ describe('planScale', () => {
   it('removes a server whose name has no index last', () => {
     const plan = planScale({
       project: 'shop',
-      fleet: fleet({ wantedServers: 1 }),
+      fleet: fleet({ apps: [{ name: 'api', replicas: 1, autoscale: undefined }] }),
       recorded: [],
       live: [live('mystery', 9), live('shop-web-1', 1), live('shop-web-2', 2)],
     });
@@ -117,7 +116,7 @@ describe('planScale', () => {
   it('removes everything when no app asks for servers', () => {
     const plan = planScale({
       project: 'shop',
-      fleet: fleet({ wantedServers: 0, apps: [] }),
+      fleet: fleet({ apps: [] }),
       recorded: [],
       live: [live('shop-web-1', 1), live('shop-web-2', 2)],
     });
@@ -149,7 +148,7 @@ describe('planScale', () => {
   });
 
   it('keeps names stable when the project and fleet contain characters serverName sanitises', () => {
-    const odd = fleet({ name: 'Web.One', wantedServers: 3 });
+    const odd = fleet({ name: 'Web.One', apps: [{ name: 'api', replicas: 3, autoscale: undefined }] });
     const first = planScale({ project: 'My_Shop', fleet: odd, recorded: [], live: [] });
     expect(first.create).toEqual(['my-shop-web-one-1', 'my-shop-web-one-2', 'my-shop-web-one-3']);
 
@@ -164,10 +163,69 @@ describe('planScale', () => {
 
     const down = planScale({
       project: 'My_Shop',
-      fleet: { ...odd, wantedServers: 1 },
+      fleet: { ...odd, apps: [{ name: 'api', replicas: 1, autoscale: undefined }] },
       recorded: [],
       live: [live('my-shop-web-one-1', 1), live('my-shop-web-one-2', 2)],
     });
     expect(names(down.remove)).toEqual(['my-shop-web-one-2']);
   });
 });
+
+describe('planScale: autoscaled fleets', () => {
+  const scaled = (min: number, max: number): Partial<ProviderFleet> => ({
+    apps: [{ name: 'api', replicas: undefined, autoscale: { min, max, load: 70 } }],
+  });
+  const servers = (count: number): HetznerServer[] =>
+    Array.from({ length: count }, (_, index) => live(`shop-web-${index + 1}`, index + 1));
+
+  it('has nothing to do while the count is inside its limits', () => {
+    for (const count of [2, 3, 4, 5, 6]) {
+      const plan = planScale({ project: 'shop', fleet: fleet(scaled(2, 6)), recorded: [], live: servers(count) });
+      expect(plan.create).toEqual([]);
+      expect(plan.remove).toEqual([]);
+      expect(plan.wantedHetzner).toBe(count);
+    }
+  });
+
+  it('creates up to min when the fleet is below it', () => {
+    const plan = planScale({ project: 'shop', fleet: fleet(scaled(3, 6)), recorded: [], live: servers(1) });
+    expect(plan.create).toEqual(['shop-web-2', 'shop-web-3']);
+    expect(plan.remove).toEqual([]);
+  });
+
+  it('removes down to max when the fleet is above it', () => {
+    const plan = planScale({ project: 'shop', fleet: fleet(scaled(2, 4)), recorded: [], live: servers(6) });
+    expect(names(plan.remove)).toEqual(['shop-web-6', 'shop-web-5']);
+    expect(plan.create).toEqual([]);
+  });
+
+  it('counts fixed members in the total it holds inside the limits', () => {
+    const plan = planScale({
+      project: 'shop',
+      fleet: fleet({ ...scaled(2, 4), fixedServers: ['edge'] }),
+      recorded: [],
+      live: servers(4),
+    });
+    expect(plan.wantedHetzner).toBe(3);
+    expect(names(plan.remove)).toEqual(['shop-web-4']);
+  });
+
+  it('lets wantedTotal override what the apps ask for', () => {
+    const up = planScale({ project: 'shop', fleet: fleet(scaled(2, 6)), recorded: [], live: servers(3), wantedTotal: 5 });
+    expect(up.create).toEqual(['shop-web-4', 'shop-web-5']);
+    const down = planScale({ project: 'shop', fleet: fleet(scaled(2, 6)), recorded: [], live: servers(3), wantedTotal: 2 });
+    expect(names(down.remove)).toEqual(['shop-web-3']);
+    const fixedOnes = planScale({
+      project: 'shop',
+      fleet: fleet({ fixedServers: ['edge'] }),
+      recorded: [],
+      live: servers(2),
+      wantedTotal: 2,
+    });
+    expect(fixedOnes.wantedHetzner).toBe(1);
+    expect(names(fixedOnes.remove)).toEqual(['shop-web-2']);
+    const zero = planScale({ project: 'shop', fleet: fleet(), recorded: [], live: servers(2), wantedTotal: 0 });
+    expect(zero.wantedHetzner).toBe(0);
+  });
+});
+

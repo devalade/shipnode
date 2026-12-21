@@ -108,9 +108,9 @@ async function run(cwd: string, fleetName: string | undefined, options: ScaleCom
 
   // Deleting servers because an app forgot to say how many it needs would be a disaster.
   for (const fleet of selected) {
-    const silent = fleet.apps.filter((app) => app.replicas === undefined);
+    const silent = fleet.apps.filter((app) => app.replicas === undefined && app.autoscale === undefined);
     if (silent.length > 0) {
-      failWith(`App ${silent.map((app) => app.name).join(', ')} on fleet '${fleet.name}' has no .replicas(n). Say how many servers it needs; nothing was changed.`);
+      failWith(`App ${silent.map((app) => app.name).join(', ')} on fleet '${fleet.name}' has no .replicas(n) or .autoscale({ ... }). Say how many servers it needs; nothing was changed.`);
       return;
     }
   }
