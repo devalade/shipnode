@@ -21,6 +21,7 @@ import { LOCAL_ACCESSORY_HOST } from '../domain/networking.js';
 import { hostForUrl, isIPv6 } from '../domain/validation/ip.js';
 import { CompositionInvalid, describeCompositionIssues, type CompositionIssue } from './errors.js';
 import { analyzeGraph, type ResourceInput } from './graph.js';
+import { pickReplicas } from './placement.js';
 import {
   isValidPgName,
   pgNameFor,
@@ -91,6 +92,7 @@ function resolveBalancer(
   app: AppResource,
   issues: CompositionIssue[],
   reportedFleets: Set<string>,
+  placed: ReadonlyArray<string> | undefined,
 ): string | undefined {
   const target = app.definition.on;
   if (!isResource(target) || target.kind !== 'fleet') {
@@ -109,6 +111,13 @@ function resolveBalancer(
         hint: 'call .add(server(...)) or remove .balancer()',
       });
     }
+  }
+  if (app.definition.replicas !== undefined && (placed?.length ?? 0) === 1) {
+    issues.push({
+      resource: app.id,
+      message: 'a balanced app needs two or more replicas',
+      hint: 'raise .replicas() or remove .balancer()',
+    });
   }
   if (app.definition.domain === undefined) {
     issues.push({
@@ -170,7 +179,79 @@ function appServerNames(
   if (members.length === 0) {
     return undefined;
   }
-  return members.map((member) => member.name);
+  const names = members.map((member) => member.name);
+  const replicas = app.definition.replicas;
+  if (replicas === undefined) {
+    return names;
+  }
+  if (!Number.isInteger(replicas) || replicas < 1 || replicas > names.length) {
+    return names;
+  }
+  return pickReplicas(app.name, names, replicas);
+}
+
+function validateReplicas(app: AppResource, issues: CompositionIssue[]): void {
+  const replicas = app.definition.replicas;
+  if (replicas === undefined) {
+    return;
+  }
+  const target = app.definition.on;
+  if (!isResource(target) || target.kind !== 'fleet') {
+    issues.push({
+      resource: app.id,
+      message: 'replicas() needs a fleet',
+      hint: 'call .on(fleet(...))',
+    });
+    return;
+  }
+  if (!Number.isInteger(replicas) || replicas < 1) {
+    issues.push({
+      resource: app.id,
+      message: 'replicas must be a whole number, 1 or more',
+      hint: 'call .replicas(n) with a whole number',
+    });
+    return;
+  }
+  const size = target.definition.servers.length;
+  if (replicas > size) {
+    issues.push({
+      resource: app.id,
+      message: `asks for ${replicas} replicas but the fleet has ${size} servers`,
+      hint: 'add servers to the fleet or lower .replicas()',
+    });
+  }
+}
+
+function resolveMinReplicas(
+  app: AppResource,
+  replicaCount: number,
+  issues: CompositionIssue[],
+): number | undefined {
+  const target = app.definition.on;
+  if (!isResource(target) || target.kind !== 'fleet') {
+    return undefined;
+  }
+  const minReplicas = target.definition.minReplicas;
+  if (minReplicas === undefined) {
+    return undefined;
+  }
+  if (!Number.isInteger(minReplicas) || minReplicas < 1) {
+    issues.push({
+      resource: app.id,
+      message: 'minReplicas must be a whole number, 1 or more',
+      hint: 'call .minReplicas(n) with a whole number',
+    });
+    return undefined;
+  }
+  if (minReplicas >= replicaCount) {
+    issues.push({
+      resource: app.id,
+      message: `minReplicas(${minReplicas}) must be lower than its ${replicaCount} replicas`,
+      hint: 'a roll takes one replica at a time: lower minReplicas or add replicas',
+    });
+    return undefined;
+  }
+  return minReplicas;
 }
 
 function accessoryServerName(
@@ -520,12 +601,16 @@ function compileApp(
   injectedEnv: Readonly<Record<string, string>>,
   port: number | undefined,
   balancer: string | undefined,
+  minReplicas: number | undefined,
 ): AppInput {
   const def = app.definition;
   const base = (appType: 'backend' | 'frontend'): AppInput => {
     const input: AppInput = { name: app.name, appType };
     if (on !== undefined) {
       input.on = on;
+    }
+    if (minReplicas !== undefined) {
+      input.minReplicas = minReplicas;
     }
     if (def.source !== undefined) {
       input.appRoot = def.source;
@@ -970,8 +1055,14 @@ export function compileComposition(
       if (resource.kind !== 'app') {
         continue;
       }
+      validateReplicas(resource, issues);
       const on = resolveAppOn(resource, serverResources, issues);
       const appServers = appServerNames(resource, serverResources);
+      const minReplicas = resolveMinReplicas(
+        resource,
+        appServers === undefined ? 0 : appServers.length,
+        issues,
+      );
       const dependsOn: string[] = [];
       for (const target of resource.definition.connect) {
         if (isResource(target) && target.kind === 'accessory') {
@@ -1002,8 +1093,10 @@ export function compileComposition(
         ports,
         passwords,
       );
-      const balancer = resolveBalancer(resource, issues, reportedBalancers);
-      apps.push(compileApp(resource, on, dependsOn, injectedEnv, ports.get(resource.id), balancer));
+      const balancer = resolveBalancer(resource, issues, reportedBalancers, appServers);
+      apps.push(
+        compileApp(resource, on, dependsOn, injectedEnv, ports.get(resource.id), balancer, minReplicas),
+      );
       appIds.push(resource.id);
     }
 

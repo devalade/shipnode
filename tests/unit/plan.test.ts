@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdPlan } from '../../src/cli/commands/plan.js';
-import { cmdDeploy } from '../../src/cli/commands/deploy.js';
+import { cmdDeploy, renderDeployPlan } from '../../src/cli/commands/deploy.js';
 import { composition, runCompose } from '../../src/compose/compile.js';
 import { backend, postgres, server } from '../../src/compose/resources.js';
 import { buildDeployPlan } from '../../src/domain/plan.js';
@@ -351,6 +351,55 @@ describe('buildDeployPlan', () => {
     expect(app.balancerOn).toBeUndefined();
     expect(app.balancerCaddy).toBeUndefined();
     expect(app.steps.some((step) => step.startsWith('Configure the load balancer'))).toBe(false);
+  });
+
+  it('plans the minReplicas guard and renders its row and step', () => {
+    const config = baseConfig({
+      servers: {
+        'web-a': { host: '1.1.1.1', user: 'deploy', port: 22 },
+        'web-b': { host: '1.1.1.2', user: 'deploy', port: 22 },
+      },
+      accessories: {},
+      apps: [{
+        name: 'api',
+        appType: 'backend',
+        on: ['web-a', 'web-b'],
+        minReplicas: 1,
+        domain: 'api.example.com',
+        pm2: { apps: [{ name: 'api', port: 3000 }] },
+        healthCheck: { enabled: true, path: '/health', timeout: 30, retries: 3, startupDelay: 3, strict: true },
+        envFile: '.env',
+        keepReleases: 5,
+        zeroDowntime: true,
+        blueGreenRetention: 'warm',
+      }],
+    });
+
+    const result = buildDeployPlan(config, { skipBuild: true });
+    expect(result.isOk()).toBe(true);
+    if (result.isErr()) {
+      return;
+    }
+    const app = result.value.apps[0];
+    expect(app).toBeDefined();
+    if (app === undefined) {
+      return;
+    }
+    expect(app.minReplicas).toBe(1);
+    expect(app.steps).toContain('Check that 1 other replicas are healthy');
+    expect(app.steps.indexOf('Check that 1 other replicas are healthy')).toBeLessThan(
+      app.steps.indexOf('Acquire deploy lock'),
+    );
+    expect(renderDeployPlan(result.value)).toMatch(/Min replicas\s+1/);
+  });
+
+  it('leaves minReplicas out of the plan when unset', () => {
+    const result = buildDeployPlan(baseConfig(), { skipBuild: true });
+    expect(result.isOk()).toBe(true);
+    if (result.isErr()) {
+      return;
+    }
+    expect(result.value.apps[0]?.minReplicas).toBeUndefined();
   });
 
   it('returns a target error instead of throwing for an unknown server', () => {

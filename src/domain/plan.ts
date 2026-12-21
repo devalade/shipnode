@@ -60,6 +60,7 @@ export interface PlanApp {
   rolling: boolean;
   appRoot: string;
   keepReleases: number;
+  minReplicas?: number;
   domain?: string;
   port?: number;
   dependsOn: string[];
@@ -288,6 +289,9 @@ function planSteps(app: ShipnodeApp, replicas: string[]): string[] {
   if (replicas.length > 1) {
     steps.push(`Roll replica 1 of ${replicas.length}`);
   }
+  if (app.minReplicas !== undefined) {
+    steps.push(`Check that ${app.minReplicas} other replicas are healthy`);
+  }
   steps.push(
     'Acquire deploy lock',
     'Create release directory',
@@ -413,6 +417,9 @@ function buildAppPlan(
     steps: planSteps(app, replicas),
     hints,
   };
+  if (app.minReplicas !== undefined) {
+    plan.minReplicas = app.minReplicas;
+  }
   if (app.domain !== undefined) {
     plan.domain = app.domain;
   }

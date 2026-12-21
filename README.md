@@ -310,6 +310,7 @@ const api = backend('api').connect(search); // gets SEARCH_HOST and SEARCH_PORT
 | `server(name)` | A machine reached over SSH |
 | `fleet(name).add(server, …)` | Several servers running the same app |
 | `fleet(name).add(…).balancer(server?)` | Same, with a Caddy load balancer ShipNode manages (on the first server, or the one given) |
+| `fleet(name).add(…).minReplicas(n)` | Deploy refuses to touch a healthy replica when fewer than `n` others are healthy |
 | `backend(name)` | A Node.js web app |
 | `frontend(name)` | A static site, built locally |
 | `worker(name)` | A long-running process with no port |
@@ -331,6 +332,7 @@ const api = backend('api').connect(search); // gets SEARCH_HOST and SEARCH_PORT
 | Method | On | Default | Description |
 |---|---|---|---|
 | `.on(server \| fleet)` | all | the only server | Where it runs |
+| `.replicas(n)` | all | every fleet server | Run on `n` servers picked from the fleet |
 | `.source(dir)` | all | repository root | The app's folder in a monorepo |
 | `.connect(...resources)` | all | — | Deploy after these and receive their addresses; a frontend also gets VITE_, NEXT_PUBLIC_ and PUBLIC_ forms |
 | `.domain(d)` | all | — | Domain for the Caddy site (HTTPS is automatic) |

@@ -79,7 +79,7 @@ const api = backend('api').on(web).port(3000).domain('api.example.com');
 export default defineConfig([api]);
 ```
 
-A fleet rolls one server at a time with blue-green on each. Add `.balancer()` to the fleet and ShipNode runs a Caddy load balancer for it; without it you bring your own. See [Load balancer](/docs/load-balancer/).
+A fleet rolls one server at a time with blue-green on each. Add `.balancer()` to the fleet and ShipNode runs a Caddy load balancer for it; without it you bring your own. `.replicas(n)` on an app picks `n` servers from the fleet, and `.minReplicas(n)` on the fleet guards the roll. See [Load balancer](/docs/load-balancer/).
 
 ## Reusable components
 

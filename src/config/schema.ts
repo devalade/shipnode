@@ -295,6 +295,7 @@ export const ShipnodeAppSchema = z.object({
   name: z.string().refine(isValidPm2Name, 'app name must be alphanumeric, dash, or underscore (max 64 chars)').default('app'),
   appType: z.enum(['backend', 'frontend']).default('backend'),
   on: ServerTargetSchema.optional(),
+  minReplicas: z.number().int().positive().optional(),
   appRoot: z.string().optional(),
   prebuilt: PrebuiltConfigSchema.optional(),
   domain: z.string().refine(isValidDomain, 'Must be a valid domain (no protocol)').optional(),
@@ -478,6 +479,29 @@ const ShipnodeConfigBaseSchema = z.object({
 
   cfg.apps.forEach((app, index) => {
     validateTarget(app.on, ['apps', index, 'on']);
+  });
+
+  cfg.apps.forEach((app, index) => {
+    if (app.minReplicas === undefined) return;
+    const path = ['apps', index, 'minReplicas'];
+    const count = expandTarget(source, app.on).length;
+    if (count < 2) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'minReplicas needs a fleet: put the app on two or more servers',
+        path,
+      });
+      return;
+    }
+    if (app.minReplicas >= count) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          `minReplicas must be lower than the number of replicas (${count}): ` +
+          'a roll takes one replica at a time',
+        path,
+      });
+    }
   });
 
   cfg.apps.forEach((app, index) => {

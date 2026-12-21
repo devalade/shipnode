@@ -32,6 +32,7 @@ const web = fleet('web').add(a, b, c).minReplicas(2);
 - Before deploy touches a replica, it probes the app on every other replica. **It refuses to touch a healthy replica when fewer than `n` other replicas are healthy.** A replica that is already unhealthy can always be deployed, because that cannot make things worse. This also lets a first deploy through.
 - A roll takes one replica at a time, so `n` must be lower than the number of replicas the app runs on. `minReplicas(2)` on two replicas is a config error, not a roll that can never start.
 - **The probe** runs on the replica over SSH: an HTTP request to the app's fleet port with the app's domain as Host, on the health path (or `/`). An answer below 500 is healthy. A replica that cannot be reached over SSH is unhealthy.
+- An app with nothing to probe over HTTP (a worker) always reads as unhealthy, so the guard never blocks it.
 - A refused replica stops the roll like any failure: earlier replicas keep the new release, later ones keep the old.
 - `shipnode deploy --ignore-min-replicas` skips the guard, for the case where the fix is the deploy.
 

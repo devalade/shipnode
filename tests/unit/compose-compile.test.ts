@@ -22,6 +22,7 @@ import {
   server,
   worker,
 } from '../../src/compose/resources.js';
+import { pickReplicas } from '../../src/compose/placement.js';
 import { ConfigError } from '../../src/shared/errors.js';
 import { UNRESOLVED_SECRET } from '../../src/shared/secrets.js';
 import { rolePassword } from '../../src/compose/postgres-init.js';
@@ -1578,5 +1579,212 @@ describe('IPv6 servers and alternate blue-green port', () => {
 
     expect(config.apps[0]?.zeroDowntime).toBe(false);
     expect(config.apps[0]?.altPort).toBeUndefined();
+  });
+});
+
+describe('replicas and minReplicas placement', () => {
+  function fourServerFleet() {
+    return fleet('live').add(
+      server('first').ssh('203.0.113.10'),
+      server('second').ssh('203.0.113.11'),
+      server('third').ssh('203.0.113.12'),
+      server('fourth').ssh('203.0.113.13'),
+    );
+  }
+
+  it('places replicas(2) on two selected servers and keeps every fleet server in config', () => {
+    const live = fourServerFleet();
+    const api = backend('api').on(live).replicas(2).port(3000).domain('api.example.com');
+
+    const config = runCompose(composition([api]));
+    const expected = pickReplicas('api', ['first', 'second', 'third', 'fourth'], 2);
+
+    expect(config.apps[0]?.on).toEqual(expected);
+    expect(config.apps[0]?.on).toHaveLength(2);
+    expect(Object.keys(config.servers).sort()).toEqual(['first', 'fourth', 'second', 'third']);
+  });
+
+  it('runs on every fleet server without replicas()', () => {
+    const live = fourServerFleet();
+    const api = backend('api').on(live).port(3000);
+
+    const config = runCompose(composition([api]));
+
+    expect(config.apps[0]?.on).toEqual(['first', 'second', 'third', 'fourth']);
+  });
+
+  it('reports replicas() on an app that is not on a fleet', async () => {
+    const box = server('box').ssh('203.0.113.10');
+    const api = backend('api').on(box).replicas(2).port(3000);
+
+    const issues = await compileIssues(composition([api]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'app:api',
+        message: 'replicas() needs a fleet',
+        hint: 'call .on(fleet(...))',
+      },
+    ]);
+  });
+
+  it('reports replicas that is not a whole number of one or more', async () => {
+    const live = fourServerFleet();
+    const zero = await compileIssues(composition([backend('zero').on(live).replicas(0).port(3000)]));
+    const fractional = await compileIssues(
+      composition([backend('fractional').on(live).replicas(1.5).port(3001)]),
+    );
+
+    const expected = [
+      {
+        resource: 'app:zero',
+        message: 'replicas must be a whole number, 1 or more',
+        hint: 'call .replicas(n) with a whole number',
+      },
+    ];
+    expect(zero).toEqual(expected);
+    expect(fractional).toEqual([
+      {
+        ...expected[0],
+        resource: 'app:fractional',
+      },
+    ]);
+  });
+
+  it('reports replicas larger than the fleet', async () => {
+    const live = fourServerFleet();
+    const api = backend('api').on(live).replicas(5).port(3000);
+
+    const issues = await compileIssues(composition([api]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'app:api',
+        message: 'asks for 5 replicas but the fleet has 4 servers',
+        hint: 'add servers to the fleet or lower .replicas()',
+      },
+    ]);
+  });
+
+  it('compiles minReplicas from a fleet onto its apps', () => {
+    const live = fleet('live')
+      .add(
+        server('first').ssh('203.0.113.10'),
+        server('second').ssh('203.0.113.11'),
+        server('third').ssh('203.0.113.12'),
+      )
+      .minReplicas(2);
+    const api = backend('api').on(live).port(3000).domain('api.example.com');
+
+    const config = runCompose(composition([api]));
+
+    expect(config.apps[0]?.minReplicas).toBe(2);
+    expect(config.apps[0]?.on).toEqual(['first', 'second', 'third']);
+  });
+
+  it('reports minReplicas on a two-server fleet', async () => {
+    const live = fleet('live')
+      .add(server('first').ssh('203.0.113.10'), server('second').ssh('203.0.113.11'))
+      .minReplicas(2);
+    const api = backend('api').on(live).port(3000);
+
+    const issues = await compileIssues(composition([api]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'app:api',
+        message: 'minReplicas(2) must be lower than its 2 replicas',
+        hint: 'a roll takes one replica at a time: lower minReplicas or add replicas',
+      },
+    ]);
+  });
+
+  it('reports minReplicas that is not lower than the app replicas(2) on a four-server fleet', async () => {
+    const live = fourServerFleet().minReplicas(2);
+    const api = backend('api').on(live).replicas(2).port(3000);
+
+    const issues = await compileIssues(composition([api]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'app:api',
+        message: 'minReplicas(2) must be lower than its 2 replicas',
+        hint: 'a roll takes one replica at a time: lower minReplicas or add replicas',
+      },
+    ]);
+  });
+
+  it('reports minReplicas that is not a whole number of one or more', async () => {
+    const live = fourServerFleet().minReplicas(0);
+    const api = backend('api').on(live).port(3000);
+
+    const issues = await compileIssues(composition([api]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'app:api',
+        message: 'minReplicas must be a whole number, 1 or more',
+        hint: 'call .minReplicas(n) with a whole number',
+      },
+    ]);
+  });
+
+  it('reports a balanced app with a single replica', async () => {
+    const live = fourServerFleet().balancer();
+    const api = backend('api').on(live).replicas(1).port(3000).domain('api.example.com');
+
+    const issues = await compileIssues(composition([api]));
+
+    expect(issues).toEqual([
+      {
+        resource: 'app:api',
+        message: 'a balanced app needs two or more replicas',
+        hint: 'raise .replicas() or remove .balancer()',
+      },
+    ]);
+  });
+
+  it('keeps the fleet balancer on the first fleet server even when replicas exclude it', () => {
+    const names = ['first', 'second', 'third', 'fourth'];
+    let appName = '';
+    for (let index = 0; index < 100; index += 1) {
+      const candidate = `api-${index}`;
+      if (!pickReplicas(candidate, names, 2).includes('first')) {
+        appName = candidate;
+        break;
+      }
+    }
+    expect(appName).not.toBe('');
+
+    const live = fourServerFleet().balancer();
+    const api = backend(appName).on(live).replicas(2).port(3000).domain('api.example.com');
+
+    const config = runCompose(composition([api]));
+
+    expect(config.apps[0]?.on).toEqual(pickReplicas(appName, names, 2));
+    expect(config.apps[0]?.balancer).toEqual({ on: 'first' });
+  });
+
+  it('derives accessory addressing from the chosen replicas only', () => {
+    const first = server('first').ssh('203.0.113.10').privateAddress('10.0.0.10');
+    const second = server('second').ssh('203.0.113.11').privateAddress('10.0.0.11');
+    const third = server('third').ssh('203.0.113.12').privateAddress('10.0.0.12');
+    const fourth = server('fourth').ssh('203.0.113.13').privateAddress('10.0.0.13');
+    const [chosen] = pickReplicas('api', ['first', 'second', 'third', 'fourth'], 1);
+    const selected = [first, second, third, fourth].find((item) => item.name === chosen);
+    expect(selected).toBeDefined();
+    if (selected === undefined) return;
+
+    const live = fleet('live').add(first, second, third, fourth);
+    const db = postgres('database').on(selected).password('secret');
+    const api = backend('api').on(live).replicas(1).port(3000).connect(db);
+
+    const config = runCompose(composition([api]));
+
+    expect(config.apps[0]?.on).toEqual([chosen]);
+    expect(config.accessories?.database.port).toBe('127.0.0.1:5432:5432');
+    expect(config.apps[0]?.pm2?.apps[0]?.env?.DATABASE_URL).toBe(
+      'postgres://postgres:secret@127.0.0.1:5432/postgres',
+    );
   });
 });

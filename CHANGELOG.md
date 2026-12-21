@@ -11,6 +11,8 @@ All notable changes to `@devalade/shipnode` will be documented here.
 
 ### Added
 - A one-server config is now a few lines: `defineConfig([server('1.2.3.4'), backend('shop').domain('api.example.com').connect(postgres())])`. `server()` takes an IP address or hostname directly, `postgres()` and `redis()` need no name, `.on()` and `.port()` are optional, and `shipnode init` writes this form.
+- `.replicas(n)` on an app picks `n` servers from its fleet, the same ones on every run.
+- `fleet.minReplicas(n)`: deploy refuses to touch a healthy replica when fewer than `n` others are healthy. `deploy --ignore-min-replicas` skips the check.
 - `fleet.balancer()`: ShipNode sets up a Caddy load balancer for a fleet on deploy. It holds the certificate, health-checks the replicas and retries on another replica when one fails. Opt-in; without it you still bring your own.
 - `server()` accepts an IPv6 address. Reaching a database on another server still needs IPv4 addresses, and the config says so.
 - `backend.zeroDowntime(3100)` chooses the blue-green alternate port.

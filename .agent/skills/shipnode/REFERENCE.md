@@ -108,6 +108,7 @@ Configs are written with `defineConfig([...resources], options)`. Every method r
 | `server(name)` | A machine reached over SSH |
 | `fleet(name).add(server, …)` | Several servers running the same app |
 | `fleet(name).add(…).balancer(server?)` | Same, with a Caddy load balancer ShipNode manages (on the first server, or the one given) |
+| `fleet(name).add(…).minReplicas(n)` | Deploy refuses to touch a healthy replica when fewer than `n` others are healthy |
 | `backend(name)` | A Node.js web app |
 | `frontend(name)` | A static site, built locally |
 | `worker(name)` | A long-running process with no port |
@@ -129,6 +130,7 @@ Configs are written with `defineConfig([...resources], options)`. Every method r
 | Method | On | Default | Description |
 |---|---|---|---|
 | `.on(server \| fleet)` | all | the only server | Where it runs |
+| `.replicas(n)` | all | every fleet server | Run on `n` servers picked from the fleet |
 | `.source(dir)` | all | repository root | The app's folder in a monorepo |
 | `.connect(...resources)` | all | — | Deploy after these and receive their addresses |
 | `.domain(d)` | all | — | Domain for the Caddy site (HTTPS is automatic) |

@@ -10,6 +10,7 @@ import { BALANCED_FLEET_PORT, configForAppResult, configForServer, getServerTarg
 import { runDeployWatch } from './deploy-watch.js';
 import type { BuildLocation } from '../../domain/deploy/hot-sync.js';
 import { rollFleet, type FleetEvent } from '../../domain/deploy/fleet.js';
+import { guardDecision, probeReplicas } from '../../domain/deploy/min-replicas.js';
 import { newReleaseId } from '../../domain/deploy/orchestrator.js';
 import { SshConnection } from '../../infrastructure/ssh/connection.js';
 import { AccessoryService } from '../../services/accessory.service.js';
@@ -27,7 +28,7 @@ import {
   type PlanApp,
 } from '../../domain/plan.js';
 
-export async function cmdDeploy(cwd: string, options: { dryRun?: boolean; skipBuild?: boolean; app?: string; config?: string; watch?: boolean; build?: string; on?: string; json?: boolean }): Promise<void> {
+export async function cmdDeploy(cwd: string, options: { dryRun?: boolean; skipBuild?: boolean; app?: string; config?: string; watch?: boolean; build?: string; on?: string; json?: boolean; ignoreMinReplicas?: boolean }): Promise<void> {
   if (options.dryRun && options.json) {
     const { cmdPlan } = await import('./plan.js');
     await cmdPlan(cwd, {
@@ -176,7 +177,7 @@ async function rollFleetApp(
   cwd: string,
   config: ShipnodeConfig,
   app: ShipnodeApp,
-  options: { skipBuild?: boolean; on?: string },
+  options: { skipBuild?: boolean; on?: string; ignoreMinReplicas?: boolean },
 ): Promise<void> {
   const scoped = configForAppResult(config, app.name);
   if (scoped.isErr()) {
@@ -200,11 +201,22 @@ async function rollFleetApp(
   ui.banner();
   ui.step(`Rolling ${chalk.bold(app.name)} across ${replicas.join(', ')}`);
 
+  const minReplicas = app.minReplicas;
+  if (minReplicas !== undefined && options.ignoreMinReplicas === true) {
+    ui.warn(`${app.name}: minReplicas check skipped (--ignore-min-replicas)`);
+  }
+
   for (const warning of fleetWarnings(app, replicas)) ui.warn(`${app.name}: ${warning}`);
   const dependencyResult = dependencyWarnings(config, app);
   if (dependencyResult.isOk()) {
     for (const warning of dependencyResult.value) ui.warn(warning);
   }
+
+  const openConnection = async (serverName: string) => {
+    const ssh = new SshConnection();
+    await ssh.connect(configForServer(appConfig, serverName).ssh);
+    return { executor: ssh, close: () => ssh.disconnect() };
+  };
 
   const result = await rollFleet({
     replicas,
@@ -214,12 +226,19 @@ async function rollFleetApp(
     // From the full list, not the narrowed one: `--on web-b` must not promote
     // web-b to primary and start a second copy of the scheduler alongside web-a's.
     primary: allReplicas[0],
-    connect: async (serverName) => {
-      const ssh = new SshConnection();
-      await ssh.connect(configForServer(appConfig, serverName).ssh);
-      return { executor: ssh, close: () => ssh.disconnect() };
-    },
+    connect: openConnection,
     applyToReplica: async ({ serverName, executor, releaseId, role }) => {
+      if (minReplicas !== undefined && options.ignoreMinReplicas !== true) {
+        const health = await probeReplicas(app, allReplicas, openConnection);
+        const decision = guardDecision({ target: serverName, minReplicas, health });
+        if (!decision.allowed) {
+          throw new Error(decision.message);
+        }
+        const healthyOthers = health.filter(
+          (entry) => entry.server !== serverName && entry.healthy,
+        ).length;
+        ui.info(`${serverName}: ${healthyOthers} other replica(s) healthy, minReplicas ${minReplicas}`);
+      }
       const replicaConfig = { ...configForServer(appConfig, serverName), apps: [app], accessories: {} };
       if (app.balancer !== undefined) {
         // The balancer reaches this replica on a port a hardened server keeps
@@ -394,6 +413,10 @@ function renderAppPlan(app: PlanApp): string {
     ['App root', app.appRoot],
     ['Keep releases', String(app.keepReleases)],
   ];
+
+  if (app.minReplicas !== undefined) {
+    serverRows.push(['Min replicas', String(app.minReplicas)]);
+  }
 
   if (app.rolling) {
     serverRows.push(['Rolling', 'one replica at a time, blue-green per replica']);

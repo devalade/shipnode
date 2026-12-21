@@ -16,10 +16,20 @@ function writeStatusErrorJson(message: string): void {
 function statusJson(state: ObserveState, config: ShipnodeConfig): string {
   const fleets = state.fleets.map((fleet) => {
     const app = config.apps.find((candidate) => candidate.name === fleet.app);
-    if (app?.balancer === undefined) {
+    if (app === undefined) {
       return fleet;
     }
-    return { ...fleet, balancer: { on: app.balancer.on } };
+    const extra: { balancer?: { on: string }; minReplicas?: number } = {};
+    if (app.balancer !== undefined) {
+      extra.balancer = { on: app.balancer.on };
+    }
+    if (app.minReplicas !== undefined) {
+      extra.minReplicas = app.minReplicas;
+    }
+    if (Object.keys(extra).length === 0) {
+      return fleet;
+    }
+    return { ...fleet, ...extra };
   });
   return `${JSON.stringify(
     {
@@ -40,6 +50,16 @@ function printBalancers(state: ObserveState, config: ShipnodeConfig): void {
       continue;
     }
     ui.info(`balancer  ${app.balancer.on}  https://${app.domain}`);
+  }
+}
+
+function printMinReplicas(state: ObserveState, config: ShipnodeConfig): void {
+  for (const fleet of state.fleets) {
+    const app = config.apps.find((candidate) => candidate.name === fleet.app);
+    if (app?.minReplicas === undefined) {
+      continue;
+    }
+    ui.info(`min replicas  ${app.minReplicas}`);
   }
 }
 
@@ -71,4 +91,5 @@ export async function cmdStatus(
   }
   printObserveStatus(snapshot.value, { narrowed: options.on !== undefined });
   printBalancers(snapshot.value, config);
+  printMinReplicas(snapshot.value, config);
 }

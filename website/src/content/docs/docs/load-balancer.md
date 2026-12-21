@@ -36,6 +36,51 @@ The app needs a `.domain()` and the fleet needs two or more servers. Both are re
 
 One balancer is a single point of failure: if its server is down, the app is unreachable even when the replicas are healthy. For higher availability, leave `.balancer()` out and use a provider load balancer as described below.
 
+## Replicas from a pool
+
+By default an app runs on every server of its fleet. `.replicas(n)` makes the fleet a pool and lets ShipNode pick `n` servers for the app.
+
+```ts
+import { backend, defineConfig, fleet, server } from '@devalade/shipnode';
+
+const pool = fleet('pool')
+  .add(server('203.0.113.10'), server('203.0.113.11'), server('203.0.113.12'), server('203.0.113.13'))
+  .balancer();
+
+export default defineConfig([
+  backend('api').on(pool).replicas(2).domain('api.example.com'),
+  backend('admin').on(pool).replicas(2).domain('admin.example.com'),
+]);
+```
+
+- The pick depends only on the app name and the server names, so it is the same on every machine and every run.
+- Different apps spread across the pool. Raising `n` only adds servers, and changing the pool moves as few replicas as possible.
+- `shipnode graph` and `shipnode plan` show which servers were chosen.
+- When the pick changes, the copy on a server that is no longer chosen keeps running. Remove it with `shipnode prune`.
+
+## A minimum that guards the roll
+
+`.minReplicas(n)` on a fleet makes deploy check the other replicas before it touches one.
+
+```ts
+import { backend, defineConfig, fleet, server } from '@devalade/shipnode';
+
+const web = fleet('web')
+  .add(server('203.0.113.10'), server('203.0.113.11'), server('203.0.113.12'))
+  .minReplicas(2)
+  .balancer();
+
+export default defineConfig([
+  backend('api').on(web).domain('api.example.com').healthCheck('/health'),
+]);
+```
+
+- Deploy refuses to touch a healthy replica when fewer than `n` other replicas are healthy. The roll stops there and says which replicas are down.
+- A replica that is already unhealthy can always be deployed, so a first deploy and a repair both go through.
+- `n` must be lower than the number of replicas, because a roll takes one replica at a time. `minReplicas(2)` on two servers is reported when the config loads.
+- `shipnode deploy --ignore-min-replicas` skips the check, for when the deploy is the fix.
+- The check runs only during a deploy. Nothing watches the fleet between deploys, and ShipNode does not replace a dead server.
+
 ## Bring your own
 
 Without `.balancer()`, the replicas sit behind a load balancer you provision. Everything from here on describes that setup.

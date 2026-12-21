@@ -103,6 +103,7 @@ export class ServerResource {
 export interface FleetDefinition {
   readonly servers: readonly ServerResource[];
   readonly balancer?: ServerResource | true;
+  readonly minReplicas?: number;
 }
 
 export class FleetResource {
@@ -119,31 +120,56 @@ export class FleetResource {
   }
 
   add(...servers: ServerResource[]): FleetResource {
-    const definition: { servers: readonly ServerResource[]; balancer?: ServerResource | true } = {
+    const definition: {
+      servers: readonly ServerResource[];
+      balancer?: ServerResource | true;
+      minReplicas?: number;
+    } = {
       servers: appendById(this.definition.servers, servers),
     };
     if (this.definition.balancer !== undefined) {
       definition.balancer = this.definition.balancer;
     }
+    if (this.definition.minReplicas !== undefined) {
+      definition.minReplicas = this.definition.minReplicas;
+    }
     return new FleetResource(this.name, definition);
   }
 
   balancer(target: ServerResource | boolean = true): FleetResource {
+    const definition: {
+      servers: readonly ServerResource[];
+      balancer?: ServerResource | true;
+      minReplicas?: number;
+    } = {
+      servers: this.definition.servers,
+    };
+    if (this.definition.minReplicas !== undefined) {
+      definition.minReplicas = this.definition.minReplicas;
+    }
     if (typeof target === 'boolean') {
       if (target) {
-        return new FleetResource(this.name, {
-          servers: this.definition.servers,
-          balancer: true,
-        });
+        definition.balancer = true;
       }
-      return new FleetResource(this.name, {
-        servers: this.definition.servers,
-      });
+      return new FleetResource(this.name, definition);
     }
-    return new FleetResource(this.name, {
+    definition.balancer = target;
+    return new FleetResource(this.name, definition);
+  }
+
+  minReplicas(count: number): FleetResource {
+    const definition: {
+      servers: readonly ServerResource[];
+      balancer?: ServerResource | true;
+      minReplicas?: number;
+    } = {
       servers: this.definition.servers,
-      balancer: target,
-    });
+      minReplicas: count,
+    };
+    if (this.definition.balancer !== undefined) {
+      definition.balancer = this.definition.balancer;
+    }
+    return new FleetResource(this.name, definition);
   }
 }
 
@@ -218,6 +244,7 @@ export interface AppDefinition {
   readonly maxMemory?: string;
   readonly processes?: readonly ProcessOptions[];
   readonly placement?: Pm2Placement;
+  readonly replicas?: number;
   readonly start?: string;
   readonly instances?: number;
   readonly env?: Readonly<Record<string, string>>;
@@ -254,6 +281,10 @@ abstract class AppBase<Self> {
 
   on(target: ServerResource | FleetResource): Self {
     return this.withDefinition({ ...this.definition, on: target });
+  }
+
+  replicas(count: number): Self {
+    return this.withDefinition({ ...this.definition, replicas: count });
   }
 
   connect(...targets: Array<AppResource | AccessoryResource>): Self {

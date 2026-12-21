@@ -67,6 +67,11 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         summary: 'Add servers as members of the fleet.',
       },
       {
+        name: 'minReplicas',
+        signature: 'minReplicas(count: number): FleetResource',
+        summary: 'Refuse to touch a healthy replica when fewer than this many other replicas are healthy.',
+      },
+      {
         name: 'balancer',
         signature: 'balancer(target?: ServerResource | boolean): FleetResource',
         summary: 'Put a ShipNode-managed Caddy load balancer in front of the fleet, on the first server or the given one.',
@@ -87,6 +92,11 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         name: 'on',
         signature: 'on(target: ServerResource | FleetResource): BackendResource',
         summary: 'Place the app on a server or fleet.',
+      },
+      {
+        name: 'replicas',
+        signature: 'replicas(count: number): BackendResource',
+        summary: 'Run this many copies on the fleet, picked by rendezvous hashing.',
       },
       {
         name: 'connect',
@@ -226,6 +236,11 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         summary: 'Place the app on a server or fleet.',
       },
       {
+        name: 'replicas',
+        signature: 'replicas(count: number): FrontendResource',
+        summary: 'Run this many copies on the fleet, picked by rendezvous hashing.',
+      },
+      {
         name: 'connect',
         signature: 'connect(...targets: Array<AppResource | AccessoryResource>): FrontendResource',
         summary: 'Pass connected backends to the build as <NAME>_URL, and API_URL when there is one.',
@@ -311,6 +326,11 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         name: 'on',
         signature: 'on(target: ServerResource | FleetResource): WorkerResource',
         summary: 'Place the app on a server or fleet.',
+      },
+      {
+        name: 'replicas',
+        signature: 'replicas(count: number): WorkerResource',
+        summary: 'Run this many copies on the fleet, picked by rendezvous hashing.',
       },
       {
         name: 'connect',

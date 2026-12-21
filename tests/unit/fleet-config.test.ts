@@ -388,6 +388,60 @@ describe('fleet config', () => {
       expect(result.error.message).toContain('--on');
     }
   });
+
+  it('rejects minReplicas on an app that does not run on a fleet', () => {
+    const result = ShipnodeConfigSchema.safeParse(fleetWorkspace({
+      apps: [{
+        name: 'api',
+        appType: 'backend',
+        on: '10.0.0.11',
+        minReplicas: 1,
+        pm2: { apps: [{ name: 'api', port: 3333 }] },
+      }],
+    }));
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues).toContainEqual(expect.objectContaining({
+        message: 'minReplicas needs a fleet: put the app on two or more servers',
+        path: ['apps', 0, 'minReplicas'],
+      }));
+    }
+  });
+
+  it('rejects minReplicas that is not lower than the number of replicas', () => {
+    const result = ShipnodeConfigSchema.safeParse(fleetWorkspace({
+      apps: [{
+        name: 'api',
+        appType: 'backend',
+        on: ['10.0.0.11', '10.0.0.12'],
+        minReplicas: 2,
+        pm2: { apps: [{ name: 'api', port: 3333 }] },
+      }],
+    }));
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues).toContainEqual(expect.objectContaining({
+        message: 'minReplicas must be lower than the number of replicas (2): a roll takes one replica at a time',
+        path: ['apps', 0, 'minReplicas'],
+      }));
+    }
+  });
+
+  it('accepts minReplicas lower than the number of replicas', () => {
+    const result = ShipnodeConfigSchema.safeParse(fleetWorkspace({
+      apps: [{
+        name: 'api',
+        appType: 'backend',
+        on: ['10.0.0.11', '10.0.0.12'],
+        minReplicas: 1,
+        pm2: { apps: [{ name: 'api', port: 3333 }] },
+      }],
+    }));
+
+    expect(result.success).toBe(true);
+  });
 });
 
 describe('worker placement', () => {

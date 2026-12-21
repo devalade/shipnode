@@ -2,6 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { cmdDeploy, printDryRun } from '../../src/cli/commands/deploy.js';
 import type { ShipnodeConfig } from '../../src/shared/types.js';
 
+const sshMockState = vi.hoisted(() => ({
+  probeStdout: new Map<string, string>(),
+}));
+const deployExecute = vi.hoisted(() => vi.fn(async () => {}));
+
 vi.mock('../../src/config/loader.js', () => ({
   loadConfig: vi.fn(),
 }));
@@ -16,8 +21,29 @@ vi.mock('../../src/domain/deploy/fleet.js', () => ({
 
 vi.mock('../../src/infrastructure/ssh/connection.js', () => ({
   SshConnection: class {
-    async connect(): Promise<void> {}
+    private host = '';
+
+    async connect(ssh: { host: string }): Promise<void> {
+      this.host = ssh.host;
+    }
+
+    async exec(_command: string): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+      return {
+        stdout: sshMockState.probeStdout.get(this.host) ?? '200',
+        stderr: '',
+        exitCode: 0,
+      };
+    }
+
     disconnect(): void {}
+  },
+}));
+
+vi.mock('../../src/services/deploy.service.js', () => ({
+  DeployService: class {
+    async execute(...args: unknown[]): Promise<void> {
+      await deployExecute(...args);
+    }
   },
 }));
 
@@ -29,6 +55,7 @@ vi.mock('../../src/cli/ui.js', () => ({
   ui: {
     banner: vi.fn(),
     error: vi.fn(),
+    info: vi.fn(),
     note: vi.fn(),
     step: vi.fn(),
     success: vi.fn(),
@@ -42,6 +69,69 @@ const { loadConfig } = await import('../../src/config/loader.js');
 const { loadResolvedConfig } = await import('../../src/services/generated-secrets.js');
 const { rollFleet } = await import('../../src/domain/deploy/fleet.js');
 const { applyBalancer } = await import('../../src/services/balancer.service.js');
+
+function mockRollAcrossReplicas(): void {
+  vi.mocked(rollFleet).mockImplementation(async (options) => {
+    const applied: string[] = [];
+    for (const serverName of options.replicas) {
+      const session = await options.connect(serverName);
+      options.onEvent?.({ type: 'applying', server: serverName });
+      try {
+        await options.applyToReplica({
+          serverName,
+          executor: session.executor,
+          releaseId: options.releaseId,
+          role: {
+            first: serverName === options.replicas[0],
+            last: serverName === options.replicas[options.replicas.length - 1],
+            primary: serverName === (options.primary ?? options.replicas[0]),
+          },
+        });
+        options.onEvent?.({ type: 'applied', server: serverName });
+        applied.push(serverName);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        options.onEvent?.({ type: 'failed', server: serverName, message });
+        return {
+          releaseId: options.releaseId,
+          applied,
+          failed: { server: serverName, message },
+          skipped: options.replicas.filter(
+            (candidate) => candidate !== serverName && !applied.includes(candidate),
+          ),
+        };
+      } finally {
+        session.close();
+      }
+    }
+    return { releaseId: options.releaseId, applied, skipped: [] };
+  });
+}
+
+function guardFleetConfig(): ShipnodeConfig {
+  return {
+    ssh: { host: '10.0.0.11', user: 'deploy', port: 22 },
+    servers: {
+      'web-a': { host: '10.0.0.11', user: 'deploy', port: 22 },
+      'web-b': { host: '10.0.0.12', user: 'deploy', port: 22 },
+    },
+    remotePath: '/var/www/app',
+    nodeVersion: '22',
+    apps: [{
+      name: 'api',
+      appType: 'backend',
+      on: ['web-a', 'web-b'],
+      minReplicas: 1,
+      domain: 'api.example.com',
+      pm2: { apps: [{ name: 'api', port: 3000 }] },
+      healthCheck: { enabled: true, path: '/health', timeout: 30, retries: 3, startupDelay: 3, strict: true },
+      envFile: '.env',
+      keepReleases: 5,
+      zeroDowntime: true,
+      blueGreenRetention: 'warm',
+    }],
+  };
+}
 
 describe('deploy command dry run', () => {
   const config: ShipnodeConfig = {
@@ -307,5 +397,46 @@ describe('deploy command dry run', () => {
     expect(exitSpy).toHaveBeenCalledWith(1);
 
     exitSpy.mockRestore();
+  });
+
+  it('refuses to deploy a healthy replica when another replica is down below minReplicas', async () => {
+    vi.clearAllMocks();
+    sshMockState.probeStdout.clear();
+    sshMockState.probeStdout.set('10.0.0.11', '200');
+    sshMockState.probeStdout.set('10.0.0.12', '502');
+    deployExecute.mockResolvedValue(undefined);
+    vi.mocked(loadResolvedConfig).mockResolvedValue(guardFleetConfig());
+    mockRollAcrossReplicas();
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+
+    await cmdDeploy('/project', { app: 'api' });
+
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    exitSpy.mockRestore();
+    expect(deployExecute).not.toHaveBeenCalled();
+    expect(ui.error).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'refusing to deploy web-a: 0 other healthy replica(s), minReplicas is 1. ' +
+        'Unhealthy: web-b. Fix them first, or pass --ignore-min-replicas.',
+      ),
+    );
+  });
+
+  it('deploys despite a failing minReplicas guard when ignoreMinReplicas is set', async () => {
+    vi.clearAllMocks();
+    sshMockState.probeStdout.clear();
+    sshMockState.probeStdout.set('10.0.0.11', '200');
+    sshMockState.probeStdout.set('10.0.0.12', '502');
+    deployExecute.mockResolvedValue(undefined);
+    vi.mocked(loadResolvedConfig).mockResolvedValue(guardFleetConfig());
+    mockRollAcrossReplicas();
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+
+    await cmdDeploy('/project', { app: 'api', ignoreMinReplicas: true });
+
+    expect(exitSpy).not.toHaveBeenCalled();
+    exitSpy.mockRestore();
+    expect(ui.warn).toHaveBeenCalledWith('api: minReplicas check skipped (--ignore-min-replicas)');
+    expect(deployExecute).toHaveBeenCalledTimes(2);
   });
 });

@@ -248,6 +248,28 @@ describe('fleet builders', () => {
       'server:app-b',
     ]);
   });
+
+  it('sets minReplicas immutably and keeps it across add() and balancer()', () => {
+    const a = server('app-a');
+    const b = server('app-b');
+    const base = fleet('production').add(a);
+    const guarded = base.minReplicas(2);
+    const added = guarded.add(b);
+    const onFirst = guarded.balancer();
+    const cleared = guarded.balancer(false);
+    const dedicated = guarded.balancer(server('lb'));
+
+    expect(guarded).not.toBe(base);
+    expect(base.definition.minReplicas).toBeUndefined();
+    expect(guarded.definition.minReplicas).toBe(2);
+    expect(added.definition.minReplicas).toBe(2);
+    expect(onFirst.definition.minReplicas).toBe(2);
+    expect(cleared.definition.minReplicas).toBe(2);
+    expect(dedicated.definition.minReplicas).toBe(2);
+    expect(onFirst.definition.balancer).toBe(true);
+    expect(cleared.definition.balancer).toBeUndefined();
+    expect(added.definition.balancer).toBeUndefined();
+  });
 });
 
 describe('app placement and edges', () => {
@@ -273,6 +295,19 @@ describe('app placement and edges', () => {
     expect(backend('api').on(production).definition.on).toBe(production);
     expect(frontend('web').on(live).definition.on).toBe(live);
     expect(worker('jobs').on(production).definition.on).toBe(production);
+  });
+
+  it('sets replicas immutably on every app kind', () => {
+    const base = backend('api');
+    const replica = base.replicas(2);
+
+    expect(replica).not.toBe(base);
+    expect(replica.definition.replicas).toBe(2);
+    expect(base.definition.replicas).toBeUndefined();
+    expect(frontend('web').replicas(2).definition.replicas).toBe(2);
+    expect(frontend('web').definition.replicas).toBeUndefined();
+    expect(worker('jobs').replicas(2).definition.replicas).toBe(2);
+    expect(worker('jobs').definition.replicas).toBeUndefined();
   });
 
   it('merges env over previous values and freezes the result', () => {

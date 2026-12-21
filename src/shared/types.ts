@@ -287,6 +287,11 @@ export interface ShipnodeApp {
    * per replica.
    */
   on?: string | string[];
+  /**
+   * Deploy refuses to touch a healthy replica when fewer than this many other
+   * replicas are healthy.
+   */
+  minReplicas?: number;
   appRoot?: string;
   /**
    * Upload only the listed runtime paths built on the developer's machine and

@@ -60,6 +60,7 @@ program
   .option('--build <where>', 'Watch mode: where each cycle builds — remote, local, or none')
   .option('--config <path>', 'Use a specific config file')
   .option('--on <server>', 'Target a specific server (default: every server the app runs on)')
+  .option('--ignore-min-replicas', 'Deploy even when fewer healthy replicas than minReplicas would remain')
   .action(async (opts) => (await import('./commands/deploy.js')).cmdDeploy(process.cwd(), opts));
 
 program
