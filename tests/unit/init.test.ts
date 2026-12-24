@@ -86,8 +86,8 @@ describe('init — generated config', () => {
       expect(config.remotePath).toBe(`/var/www/${basename(dir)}`);
       expect(config.apps[0].domain).toBe('api.example.com');
       expect(config.accessories).toBeDefined();
-      expect(Object.keys(config.accessories ?? {}).sort()).toEqual(['cache', 'database']);
-      expect(config.apps[0].dependsOn).toEqual(['database', 'cache']);
+      expect(Object.keys(config.accessories ?? {}).sort()).toEqual(['cache', 'database', 'database-pooler']);
+      expect(config.apps[0].dependsOn).toEqual(['database', 'database-pooler', 'cache']);
       const databaseUrl = config.apps[0].pm2?.apps[0].env?.DATABASE_URL ?? '';
       expect(databaseUrl.startsWith('postgres://database:')).toBe(true);
       expect(databaseUrl.endsWith('@127.0.0.1:5432/database')).toBe(true);

@@ -97,7 +97,7 @@ describe('loadConfig — compositions and 3.x configs', () => {
       appType: 'backend',
       appRoot: 'apps/api',
       on: 'production',
-      dependsOn: ['database'],
+      dependsOn: ['database', 'database-pooler'],
       pm2: { apps: [{ name: 'api', port: 3000 }] },
     });
     expect(config.accessories?.database.image).toBe('postgres:17');

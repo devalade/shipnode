@@ -416,10 +416,12 @@ describe('compiling accessories', () => {
     expect(initCommand).not.toContain('ALTER USER');
     expect(sql).toContain('ALTER USER');
     expect(sql).not.toContain('CREATE ROLE');
-    expect(config.apps[0]?.dependsOn).toEqual(['database']);
+    expect(config.apps[0]?.dependsOn).toEqual(['database', 'database-pooler']);
     expect(config.apps[0]?.pm2?.apps[0]?.env).toEqual({
       DATABASE_URL: 'postgres://postgres:secret@127.0.0.1:5432/postgres',
+      DATABASE_POOL_URL: 'postgres://postgres:secret@127.0.0.1:6432/postgres',
       SHIPNODE_DATABASE_HOST: '127.0.0.1',
+      SHIPNODE_DATABASE_POOLER_HOST: '127.0.0.1',
     });
   });
 
@@ -653,8 +655,11 @@ describe('compiling accessories', () => {
     expect(config.accessories?.postgres.port).toBe('10.0.0.5:5432:5432');
     expect(config.apps[0]?.pm2?.apps[0]?.env).toEqual({
       POSTGRES_URL: 'postgres://postgres:secret@10.0.0.5:5432/postgres',
+      POSTGRES_POOL_URL: 'postgres://postgres:secret@10.0.0.5:6432/postgres',
       DATABASE_URL: 'postgres://postgres:secret@10.0.0.5:5432/postgres',
+      DATABASE_POOL_URL: 'postgres://postgres:secret@10.0.0.5:6432/postgres',
       SHIPNODE_POSTGRES_HOST: '10.0.0.5',
+      SHIPNODE_POSTGRES_POOLER_HOST: '10.0.0.5',
     });
   });
 
@@ -669,8 +674,11 @@ describe('compiling accessories', () => {
     expect(config.accessories?.postgres.port).toBe('0.0.0.0:5432:5432');
     expect(config.apps[0]?.pm2?.apps[0]?.env).toEqual({
       POSTGRES_URL: 'postgres://postgres:secret@203.0.113.5:5432/postgres',
+      POSTGRES_POOL_URL: 'postgres://postgres:secret@203.0.113.5:6432/postgres',
       DATABASE_URL: 'postgres://postgres:secret@203.0.113.5:5432/postgres',
+      DATABASE_POOL_URL: 'postgres://postgres:secret@203.0.113.5:6432/postgres',
       SHIPNODE_POSTGRES_HOST: '203.0.113.5',
+      SHIPNODE_POSTGRES_POOLER_HOST: '203.0.113.5',
     });
   });
 
@@ -892,11 +900,14 @@ describe('connection variables', () => {
 
     expect(app?.pm2?.apps[0]?.env).toEqual({
       DB_URL: 'postgres://postgres:p%40ss%2Fw%3Frd@127.0.0.1:5432/postgres',
+      DB_POOL_URL: 'postgres://postgres:p%40ss%2Fw%3Frd@127.0.0.1:6432/postgres',
       DATABASE_URL: 'x',
+      DATABASE_POOL_URL: 'postgres://postgres:p%40ss%2Fw%3Frd@127.0.0.1:6432/postgres',
       CACHE_URL: `redis://:${UNRESOLVED_SECRET}@127.0.0.1:6379`,
       REDIS_URL: `redis://:${UNRESOLVED_SECRET}@127.0.0.1:6379`,
       OTHERAPI_URL: 'http://127.0.0.1:4000',
       SHIPNODE_DB_HOST: '127.0.0.1',
+      SHIPNODE_DB_POOLER_HOST: '127.0.0.1',
       SHIPNODE_CACHE_HOST: '127.0.0.1',
     });
   });
@@ -1556,12 +1567,16 @@ describe('compiling deployment settings and processes', () => {
 
     expect(apps?.[1]?.env).toEqual({
       DATABASE_URL: 'custom://override',
+      DATABASE_POOL_URL: 'postgres://postgres:secret@127.0.0.1:6432/postgres',
       SHIPNODE_DATABASE_HOST: '127.0.0.1',
+      SHIPNODE_DATABASE_POOLER_HOST: '127.0.0.1',
       QUEUE: 'mail',
     });
     expect(apps?.[2]?.env).toEqual({
       DATABASE_URL: 'postgres://postgres:secret@127.0.0.1:5432/postgres',
+      DATABASE_POOL_URL: 'postgres://postgres:secret@127.0.0.1:6432/postgres',
       SHIPNODE_DATABASE_HOST: '127.0.0.1',
+      SHIPNODE_DATABASE_POOLER_HOST: '127.0.0.1',
     });
   });
 

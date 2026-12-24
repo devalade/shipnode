@@ -1,3 +1,4 @@
+import { poolerAccessory, poolerName, poolerNetwork, poolerPort, type PoolerUser } from './pgbouncer.js';
 import { instancePorts, reservedInstances } from '../domain/pm2/instances.js';
 import { isIP } from 'node:net';
 import { Cause, Effect, Exit } from 'effect';
@@ -569,6 +570,7 @@ function connectEnv(
   }
   const appServers = appServerNames(app, servers, fleets);
   const postgresUrls: string[] = [];
+  const postgresPoolUrls: string[] = [];
   const redisUrls: string[] = [];
 
   for (const target of app.definition.connect) {
@@ -600,6 +602,12 @@ function connectEnv(
         }
         injected[`${envPrefix(target.name)}_URL`] = value;
         postgresUrls.push(value);
+        if (target.definition.pool !== false) {
+          // Same address and password; only the port differs (ADR-0035).
+          const pooled = value.replace(`:${hostPort}/`, `:${poolerPort(hostPort)}/`);
+          injected[`${envPrefix(target.name)}_POOL_URL`] = pooled;
+          postgresPoolUrls.push(pooled);
+        }
       } else if (target.definition.service === 'redis') {
         const password = resolveRedisPassword(target.name, target.definition, passwords);
         const value = `redis://:${encodeURIComponent(password)}@${hostForUrl(host)}:${target.definition.port ?? 6379}`;
@@ -633,6 +641,10 @@ function connectEnv(
     const only = postgresUrls[0];
     if (only !== undefined) {
       injected.DATABASE_URL = only;
+    }
+    const [pooled] = postgresPoolUrls;
+    if (pooled !== undefined) {
+      injected.DATABASE_POOL_URL = pooled;
     }
   }
   if (redisUrls.length === 1) {
@@ -1117,6 +1129,30 @@ function compileAccessory(
   }
 }
 
+/** Every login the pooler accepts: the superuser and each database's role. */
+function poolerUsers(
+  accessory: AccessoryResource,
+  apps: ReadonlyArray<AppResource>,
+  passwords: Readonly<Record<string, string>> | undefined,
+): PoolerUser[] {
+  if (accessory.definition.service !== 'postgres') {
+    return [];
+  }
+  const resolved = resolvePostgresAccessory(accessory.name, accessory.definition, passwords);
+  if (resolved.unresolved || resolved.password.length === 0) {
+    return [];
+  }
+  const roles = resolved.database !== undefined
+    ? [resolved.database]
+    : resolved.databasePerApp
+      ? [...new Set(connectedAppNames(accessory.name, apps).map((name) => pgNameFor(name)))].sort()
+      : [];
+  return [
+    { name: 'postgres', password: resolved.password },
+    ...roles.map((role) => ({ name: role, password: rolePassword(resolved.password, role) })),
+  ];
+}
+
 function accessoryPort(accessory: AccessoryResource): number | undefined {
   switch (accessory.definition.service) {
     case 'postgres':
@@ -1330,6 +1366,10 @@ export function compileComposition(
       for (const target of resource.definition.connect) {
         if (isResource(target) && target.kind === 'accessory') {
           dependsOn.push(target.name);
+          if (target.definition.service === 'postgres' && target.definition.pool !== false) {
+            // So the firewall opens the pooler's port to this app's servers too.
+            dependsOn.push(poolerName(target.name));
+          }
           const targetServer = accessoryServerName(target, serverResources);
           const localOnly =
             targetServer !== undefined &&
@@ -1438,6 +1478,34 @@ export function compileComposition(
         // Alone on its server only when every app's servers are known and none is this one.
         on === undefined || !appServersKnown || busyServers.has(on),
       );
+      if (resource.definition.service === 'postgres' && resource.definition.pool !== false) {
+        const database = accessories[resource.name];
+        const databasePort = resource.definition.port ?? 5432;
+        if (database !== undefined) {
+          database.networks = [...(database.networks ?? []), poolerNetwork(resource.name)];
+        }
+        // A database that lost its own port to another resource already has an issue.
+        if (on !== undefined && occupied.get(`${on}:${databasePort}`)?.id === resource.id) {
+          const key = `${on}:${poolerPort(databasePort)}`;
+          const existing = occupied.get(key);
+          if (existing !== undefined && existing.id !== resource.id) {
+            issues.push({
+              resource: resource.id,
+              message: `its pooler uses port ${poolerPort(databasePort)} on server:${on}, already taken by ${existing.id}`,
+              hint: 'give one of them another .port(n), or call .pool(false)',
+            });
+          } else {
+            occupied.set(key, resource);
+          }
+        }
+        accessories[poolerName(resource.name)] = poolerAccessory({
+          database: resource.name,
+          bindAddress,
+          databasePort,
+          users: poolerUsers(resource, appResources, passwords),
+          on,
+        });
+      }
       if (resource.definition.service === 'postgres' && resource.definition.backup !== undefined) {
         if (backedUp !== undefined) {
           issues.push({

@@ -6,6 +6,7 @@ All notable changes to `@devalade/shipnode` will be documented here.
 
 ### Added
 - `postgres().tune('shared' | 'dedicated' | 'off')`. PostgreSQL is now started with settings sized to the memory and cores of its server, instead of its own defaults (ADR 0031). ShipNode picks `dedicated` when no app runs on the database's server and `shared` otherwise. The first deploy after upgrading restarts each database once.
+- **PgBouncer next to every `postgres()`.** Connected apps get `DATABASE_POOL_URL` beside `DATABASE_URL`: same login, port 6432, transaction pooling. `DATABASE_URL` is unchanged. `.pool(false)` leaves the pooler out (ADR 0035).
 - `shipnode accessory queries <name>` lists the queries a `postgres()` spent the most time on. Query tracking (`pg_stat_statements`) is on for every tuned `postgres()` (ADR 0034).
 - `.instances('max')`: one copy of a backend or worker per CPU core, counted on each server at deploy (ADR 0033).
 - `shipnode deploy --verbose` shows the output of every remote command.

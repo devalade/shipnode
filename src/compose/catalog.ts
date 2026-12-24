@@ -484,6 +484,11 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         signature: "tune(mode: 'shared' | 'dedicated' | 'off'): PostgresResource",
         summary: 'Size PostgreSQL settings to the server. Default: dedicated when no app shares the server, shared otherwise.',
       },
+      {
+        name: 'pool',
+        signature: 'pool(enabled: boolean): PostgresResource',
+        summary: 'PgBouncer next to the database; connected apps get DATABASE_POOL_URL. On by default, pool(false) leaves it out.',
+      },
     ],
   },
   {

@@ -569,6 +569,8 @@ export interface PostgresAccessoryDefinition extends AccessoryDefinitionBase {
   readonly databasePerApp?: boolean;
   readonly port?: number;
   readonly tune?: PostgresTune;
+  /** `false` leaves PgBouncer out. */
+  readonly pool?: boolean;
 }
 
 /**
@@ -664,6 +666,14 @@ export class PostgresResource extends AccessoryBase<PostgresResource, PostgresAc
    */
   tune(mode: PostgresTune): PostgresResource {
     return this.withDefinition({ ...this.definition, tune: mode });
+  }
+
+  /**
+   * PgBouncer runs next to the database and connected apps get
+   * `DATABASE_POOL_URL` beside `DATABASE_URL`. `.pool(false)` leaves it out.
+   */
+  pool(enabled: boolean): PostgresResource {
+    return this.withDefinition({ ...this.definition, pool: enabled });
   }
 }
 

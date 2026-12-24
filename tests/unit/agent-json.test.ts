@@ -137,7 +137,7 @@ describe('validate output', () => {
       ok: true,
       apps: ['api'],
       servers: ['production'],
-      accessories: ['database'],
+      accessories: ['database', 'database-pooler'],
     });
     expect(process.exitCode).toBeUndefined();
   });
@@ -152,7 +152,7 @@ describe('validate output', () => {
       ok: true,
       apps: ['api', 'edge'],
       servers: ['production'],
-      accessories: ['database'],
+      accessories: ['database', 'database-pooler'],
     });
     expect(process.exitCode).toBeUndefined();
   });

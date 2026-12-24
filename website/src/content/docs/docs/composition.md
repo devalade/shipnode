@@ -280,6 +280,28 @@ It lists the statements PostgreSQL spent the most total time on, with their call
 
 **A deploy does not restart the database.** The container of a database, a cache or any `accessory()` is replaced only when its image or one of its settings changed. A deploy that changes only your app prints `shipnode-database is unchanged, left running`, and open connections stay open. Resizing the server changes the computed settings, so the next deploy restarts the database once with the new ones.
 
+## Connection pooling
+
+Every `postgres()` comes with [PgBouncer](https://www.pgbouncer.org/) next to it. A connected app gets two addresses:
+
+| Variable | Goes to | Use it for |
+|---|---|---|
+| `DATABASE_URL` | PostgreSQL, port 5432 | Migrations, `LISTEN`/`NOTIFY`, session settings, temporary tables, long transactions |
+| `DATABASE_POOL_URL` | PgBouncer, port 6432 | The queries your app runs to answer requests |
+
+Both use the same user, password and database. Nothing changes until your app reads `DATABASE_POOL_URL`.
+
+```ts
+// Queries go through the pool; migrations keep the direct address.
+const pool = new Pool({ connectionString: process.env.DATABASE_POOL_URL ?? process.env.DATABASE_URL });
+```
+
+Why use it: PostgreSQL accepts 100 connections, and each one costs memory. With several app processes on several servers, each holding its own pool, that limit is reached quickly. PgBouncer accepts up to 2,000 app connections and lends them 20 database connections, one transaction at a time. It does not make a single query faster.
+
+The pooler runs in transaction mode: a database connection is yours for one transaction. Prepared statements work. Things that need the same connection across transactions do not, so keep those on `DATABASE_URL`.
+
+`postgres().pool(false)` leaves the pooler out.
+
 ## Sharing a database across servers
 
 An app on one server can use a database on another:
