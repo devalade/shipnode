@@ -76,7 +76,8 @@ export interface ServersInput extends ServerDefaults {
 export interface Pm2App {
   name: string;
   command?: string;
-  instances?: number;
+  /** A count, or `'max'` for one per CPU core of the server. Resolved when a command connects. */
+  instances?: number | 'max';
   maxMemory?: string;
   port?: number;
   env?: Record<string, string>;

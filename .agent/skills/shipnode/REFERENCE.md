@@ -11,7 +11,7 @@ Most commands accept `--config <path>` and `--app <name>` (multi-app). `rollback
 |---|---|
 | `init [--non-interactive] [--print]` | Generate shipnode.config.ts |
 | `setup [--no-deploy-user]` | Install Node, PM2, Caddy, mise; bootstrap `deploy` user |
-| `deploy [--dry-run] [--skip-build] [--app name]` | Deploy all apps or one |
+| `deploy [--dry-run] [--skip-build] [--verbose] [--app name]` | Deploy all apps or one |
 | `doctor [--security]` | Local + remote config / security audit |
 | `status [--app name]` | PM2 process status |
 
@@ -145,7 +145,7 @@ Configs are written with `defineConfig([...resources], options)`. Every method r
 | `.plainHttp()` / `.caddy({ append })` | all | — | Serve HTTP only; add raw Caddy directives |
 | `.port(n)` | backend | a free port | Port the web process listens on |
 | `.start(cmd)` | backend, worker | from `package.json` | Start command |
-| `.instances(n)` | backend, worker | `1` | Copies on each server. A backend's copies listen on `n` ports counting up from its port, and Caddy balances across them |
+| `.instances(n \| 'max')` | backend, worker | `1` | Copies on each server. `'max'` is one per CPU core, counted on each server at deploy. A backend's copies listen on `n` ports counting up from its port, and Caddy balances across them |
 | `.maxMemory(limit)` | backend, worker | — | Restart above this, e.g. `'512M'` |
 | `.healthCheck(path, opts?)` | backend | any response below 500 passes | Require 2xx/3xx from a path; `opts` are `timeout`, `retries`, `startupDelay` |
 | `.healthCheck(false)` | backend | — | Skip the health check |

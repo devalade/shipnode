@@ -17,6 +17,7 @@ If the health check fails, the symlink stays on the previous release and the fai
 |---|---|
 | `--dry-run` | Print what would happen without changing anything on the server. |
 | `--skip-build` | Skip the local `build` step (use existing build output). |
+| `--verbose` | Show the output of every command run on the server. Without it a deploy prints one line per step, and the output of a command only when it fails. |
 | `--watch` | Deploy once, then sync and reload on every local file change. |
 | `--build <where>` | Watch mode only: where each cycle builds — `remote`, `local`, or `none`. |
 | `--app <name>` | Deploy one app from a multi-app workspace instead of all of them. |

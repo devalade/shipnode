@@ -151,7 +151,7 @@ Registry passwords are read from environment variables on the remote host. If `R
 | `.plainHttp()` / `.caddy({ append })` | all | — | Serve HTTP only; add raw Caddy directives |
 | `.port(n)` | backend | a free port | Port the web process listens on |
 | `.start(cmd)` | backend, worker | from `package.json` | Start command |
-| `.instances(n)` | backend, worker | `1` | Copies on each server. A backend's copies listen on `n` ports counting up from its port, and Caddy balances across them |
+| `.instances(n \| 'max')` | backend, worker | `1` | Copies on each server. `'max'` is one per CPU core, counted on each server at deploy. A backend's copies listen on `n` ports counting up from its port, and Caddy balances across them |
 | `.maxMemory(limit)` | backend, worker | — | Restart above this, e.g. `'512M'` |
 | `.healthCheck(path, opts?)` | backend | any response below 500 passes | Require 2xx/3xx from a path; `opts` are `timeout`, `retries`, `startupDelay` |
 | `.healthCheck(false)` | backend | — | Skip the health check |

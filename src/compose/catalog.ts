@@ -195,7 +195,7 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
       },
       {
         name: 'process',
-        signature: 'process(options: { name: string; command: string; instances?: number; maxMemory?: string; env?: Record<string, string>; placement?: Pm2Placement }): BackendResource',
+        signature: 'process(options: { name: string; command: string; instances?: number | \'max\'; maxMemory?: string; env?: Record<string, string>; placement?: Pm2Placement }): BackendResource',
         summary: 'Add an extra PM2 process after the main one, replacing one with the same name.',
       },
       {
@@ -205,8 +205,8 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
       },
       {
         name: 'instances',
-        signature: 'instances(count: number): BackendResource',
-        summary: 'Set the number of PM2 instances.',
+        signature: 'instances(count: number | \'max\'): BackendResource',
+        summary: "Set the number of PM2 instances. 'max' is one per CPU core of each server.",
       },
       {
         name: 'env',
@@ -419,8 +419,8 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
       },
       {
         name: 'instances',
-        signature: 'instances(count: number): WorkerResource',
-        summary: 'Set the number of PM2 instances.',
+        signature: 'instances(count: number | \'max\'): WorkerResource',
+        summary: "Set the number of PM2 instances. 'max' is one per CPU core of each server.",
       },
       {
         name: 'maxMemory',

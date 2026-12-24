@@ -4,6 +4,7 @@ import { resolve } from 'path';
 import type { ShipnodeConfig, ShipnodeApp } from '../../shared/types.js';
 import { SshConnection } from '../../infrastructure/ssh/connection.js';
 import { LoggingExecutor } from '../../infrastructure/ssh/logging-executor.js';
+import { resolveInstances } from '../../domain/pm2/instances.js';
 import { DeployService } from '../../services/deploy.service.js';
 import { HealthCheckService } from '../../services/health.service.js';
 import { DeployLock } from '../../domain/release/manager.js';
@@ -27,12 +28,14 @@ import { ui } from '../ui.js';
  */
 export async function runDeployWatch(
   cwd: string,
-  config: ShipnodeConfig,
-  app: ShipnodeApp,
+  declaredConfig: ShipnodeConfig,
+  declaredApp: ShipnodeApp,
   options: { buildLocation: BuildLocation },
 ): Promise<void> {
   const ssh = new SshConnection();
-  await ssh.connect(config.ssh);
+  await ssh.connect(declaredConfig.ssh);
+  const config = await resolveInstances(ssh, declaredConfig);
+  const app = config.apps.find((candidate) => candidate.name === declaredApp.name) ?? declaredApp;
 
   const executor = new LoggingExecutor(ssh);
   const lock = new DeployLock(ssh, config.remotePath);

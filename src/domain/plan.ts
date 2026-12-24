@@ -64,6 +64,8 @@ export interface PlanApp {
   minReplicas?: number;
   /** Web instances on each server, when more than one, and the ports they take. */
   instances?: { count: number; firstPort: number; lastPort: number };
+  /** `instances('max')`: one web instance per CPU core, counted on each server at deploy. */
+  instancesPerCore?: boolean;
   domain?: string;
   port?: number;
   dependsOn: string[];
@@ -422,6 +424,9 @@ function buildAppPlan(
   };
   const instanceCount = webInstances(app);
   const webPort = app.pm2?.apps.find((pm2App) => pm2App.port !== undefined)?.port;
+  if (app.pm2?.apps.some((pm2App) => pm2App.port !== undefined && pm2App.instances === 'max') === true) {
+    plan.instancesPerCore = true;
+  }
   if (instanceCount > 1 && webPort !== undefined) {
     plan.instances = { count: instanceCount, firstPort: webPort, lastPort: webPort + instanceCount - 1 };
   }

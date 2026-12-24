@@ -1,4 +1,4 @@
-import { instancePorts } from '../domain/pm2/instances.js';
+import { instancePorts, reservedInstances } from '../domain/pm2/instances.js';
 import { isIP } from 'node:net';
 import { Cause, Effect, Exit } from 'effect';
 import { ZodError, type ZodIssue } from 'zod';
@@ -658,7 +658,7 @@ function instancePortRange(app: AppResource, basePort: number): number[] {
   if (definition.appKind !== 'backend' || definition.runtime === 'watt' || definition.runtime === 'orange') {
     return [basePort];
   }
-  return instancePorts(basePort, definition.instances ?? 1);
+  return instancePorts(basePort, reservedInstances(definition.instances));
 }
 
 function preferredPort(name: string): number {

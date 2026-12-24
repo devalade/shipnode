@@ -10,7 +10,7 @@ Measured on 23 December 2026 on real Hetzner Cloud servers that ShipNode set up,
 | | |
 |---|---|
 | App servers | Hetzner CPX22: 2 shared vCPU, 4 GB, Ubuntu 24.04, Nuremberg |
-| App | Plain `node:http` on Node.js 24, `.instances(2)`, one process per core |
+| App | Plain `node:http` on Node.js 24, `.instances('max')`, one process per core |
 | In front | Caddy with HTTPS, set up by ShipNode |
 | Load | [oha](https://github.com/hatoo/oha) on a CPX32 in the same location, HTTPS with keep-alive |
 

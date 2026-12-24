@@ -4,6 +4,9 @@ import { loadResolvedConfig } from '../../services/generated-secrets.js';
 import { DeployService } from '../../services/deploy.service.js';
 import { LoggingExecutor } from '../../infrastructure/ssh/logging-executor.js';
 import { runRemoteCommandForTargets } from '../runner.js';
+import { deployProgress, wantsVerbose } from '../deploy-progress.js';
+import { RsyncTransport } from '../../infrastructure/ssh/rsync.js';
+import { resolveInstances } from '../../domain/pm2/instances.js';
 import { ui } from '../ui.js';
 import type { AccessoryConfig, ShipnodeConfig, ShipnodeApp } from '../../shared/types.js';
 import { BALANCED_FLEET_PORT, configForAppResult, configForServer, getServerTargets, isFleet } from '../../domain/servers.js';
@@ -28,7 +31,8 @@ import {
   type PlanApp,
 } from '../../domain/plan.js';
 
-export async function cmdDeploy(cwd: string, options: { dryRun?: boolean; skipBuild?: boolean; app?: string; config?: string; watch?: boolean; build?: string; on?: string; json?: boolean; ignoreMinReplicas?: boolean }): Promise<void> {
+export async function cmdDeploy(cwd: string, options: { dryRun?: boolean; skipBuild?: boolean; app?: string; config?: string; watch?: boolean; build?: string; on?: string; json?: boolean; ignoreMinReplicas?: boolean; verbose?: boolean }): Promise<void> {
+  const verbose = wantsVerbose(options.verbose);
   if (options.dryRun && options.json) {
     const { cmdPlan } = await import('./plan.js');
     await cmdPlan(cwd, {
@@ -138,10 +142,11 @@ export async function cmdDeploy(cwd: string, options: { dryRun?: boolean; skipBu
       // An accessory another server connects to is published beyond loopback.
       // Deploy limits it to those servers itself rather than leaving it open
       // until someone remembers to run `shipnode harden`.
-      const logged = new LoggingExecutor(executor);
+      const logged = new LoggingExecutor(executor, { verbose });
       const [firewallScript] = dockerUserRules(fleetFirewallRules(workspaceConfig, serverName));
       const deployer = new DeployService(logged, deployConfig, {
         accessories: new AccessoryService(logged, deployConfig, firewallScript),
+        ...(verbose ? {} : { onEvent: deployProgress(), transport: new RsyncTransport(config.ssh, { quiet: true }) }),
       });
       await deployer.execute(cwd, options.skipBuild ?? false);
 
@@ -177,7 +182,7 @@ async function rollFleetApp(
   cwd: string,
   config: ShipnodeConfig,
   app: ShipnodeApp,
-  options: { skipBuild?: boolean; on?: string; ignoreMinReplicas?: boolean },
+  options: { skipBuild?: boolean; on?: string; ignoreMinReplicas?: boolean; verbose?: boolean },
 ): Promise<void> {
   const scoped = configForAppResult(config, app.name);
   if (scoped.isErr()) {
@@ -239,7 +244,10 @@ async function rollFleetApp(
         ).length;
         ui.info(`${serverName}: ${healthyOthers} other replica(s) healthy, minReplicas ${minReplicas}`);
       }
-      const replicaConfig = { ...configForServer(appConfig, serverName), apps: [app], accessories: {} };
+      const replicaConfig = await resolveInstances(
+        executor,
+        { ...configForServer(appConfig, serverName), apps: [app], accessories: {} },
+      );
       if (app.balancer !== undefined) {
         // The balancer reaches this replica on a port a hardened server keeps
         // closed. Open it to the balancer before the replica starts serving.
@@ -253,7 +261,12 @@ async function rollFleetApp(
           }
         }
       }
-      const deployer = new DeployService(new LoggingExecutor(executor), replicaConfig);
+      const verbose = wantsVerbose(options.verbose);
+      const deployer = new DeployService(
+        new LoggingExecutor(executor, { verbose }),
+        replicaConfig,
+        verbose ? {} : { onEvent: deployProgress(), transport: new RsyncTransport(replicaConfig.ssh, { quiet: true }) },
+      );
       await deployer.execute(cwd, options.skipBuild ?? false, releaseId, role);
     },
     onEvent: (event) => reportFleetEvent(app, event),
@@ -416,6 +429,9 @@ function renderAppPlan(app: PlanApp): string {
 
   if (app.minReplicas !== undefined) {
     serverRows.push(['Min replicas', String(app.minReplicas)]);
+  }
+  if (app.instancesPerCore === true) {
+    serverRows.push(['Instances', 'one per CPU core of each server']);
   }
   if (app.instances !== undefined) {
     serverRows.push(['Instances', `${app.instances.count} (ports ${app.instances.firstPort}-${app.instances.lastPort})`]);

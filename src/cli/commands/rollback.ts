@@ -1,3 +1,4 @@
+import { resolveInstances } from '../../domain/pm2/instances.js';
 import { runRemoteCommandForConfig } from '../runner.js';
 import { ReleaseManager } from '../../domain/release/manager.js';
 import { HealthCheckService } from '../../services/health.service.js';
@@ -113,8 +114,9 @@ async function rollbackFleet(
       return { executor: ssh, close: () => ssh.disconnect() };
     },
     applyToReplica: async ({ serverName, executor }) => {
-      const replicaConfig = { ...configForServer(appConfig, serverName), apps: [app] };
-      await rollbackReplica(executor, replicaConfig, app, stepsBack, alreadyConfirmed);
+      const replicaConfig = await resolveInstances(executor, { ...configForServer(appConfig, serverName), apps: [app] });
+      const [replicaApp = app] = replicaConfig.apps;
+      await rollbackReplica(executor, replicaConfig, replicaApp, stepsBack, alreadyConfirmed);
     },
     onEvent: (event) => reportRollbackEvent(app, event),
   });

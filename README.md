@@ -347,7 +347,7 @@ const api = backend('api').connect(search); // gets SEARCH_HOST and SEARCH_PORT
 | `.plainHttp()` / `.caddy({ append })` | all | — | Serve HTTP only; add raw Caddy directives |
 | `.port(n)` | backend | a free port | Port the web process listens on |
 | `.start(cmd)` | backend, worker | from `package.json` | Start command |
-| `.instances(n)` | backend, worker | `1` | Copies on each server. A backend's copies listen on `n` ports counting up from its port, and Caddy balances across them |
+| `.instances(n \| 'max')` | backend, worker | `1` | Copies on each server. `'max'` is one per CPU core, counted on each server at deploy. A backend's copies listen on `n` ports counting up from its port, and Caddy balances across them |
 | `.maxMemory(limit)` | backend, worker | — | Restart above this, e.g. `'512M'` |
 | `.healthCheck(path, opts?)` | backend | any response below 500 passes | Require 2xx/3xx from a path; `opts` are `timeout`, `retries`, `startupDelay` |
 | `.healthCheck(false)` | backend | — | Skip the health check |
@@ -399,6 +399,7 @@ shipnode setup                 # Install Node, PM2, Caddy, fail2ban on server
 shipnode deploy                # Deploy (zero-downtime by default)
 shipnode deploy --dry-run      # Preview without making changes
 shipnode deploy --skip-build   # Skip local build step
+shipnode deploy --verbose      # Show the output of every remote command
 shipnode deploy --watch        # Deploy once, then sync + reload on every save
 shipnode deploy --on web-a     # Deploy one server (or one replica of a fleet)
 shipnode doctor                # Check local + remote config

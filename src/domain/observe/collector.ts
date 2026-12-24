@@ -13,6 +13,7 @@ import {
 } from './parse.js';
 import { appSectionName, buildObserveScript, HEALTH_BATCH_SIZE, PM2_FAILED } from './script.js';
 import { isWatt, wattUnitName } from '../runtime/watt.js';
+import { instanceCount } from '../pm2/instances.js';
 import type { AppSnapshot, ServerSnapshot } from './snapshot.js';
 
 export interface CollectRequest {
@@ -130,5 +131,5 @@ function readApp(app: ShipnodeApp, index: number, sections: Map<string, string>,
 
 function wattWeb(app: ShipnodeApp, namespace: string): { unitBase: string; instances: number } | undefined {
   const web = app.pm2?.apps.find((p) => p.port !== undefined);
-  return web === undefined ? undefined : { unitBase: wattUnitName(namespace, web.name), instances: web.instances ?? 1 };
+  return web === undefined ? undefined : { unitBase: wattUnitName(namespace, web.name), instances: instanceCount(web.instances) };
 }

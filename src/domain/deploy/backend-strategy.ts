@@ -655,6 +655,9 @@ ${appBlocks.join(',\n')}
     opts: { nameSuffix?: string; portOverride?: number } = {},
   ): string {
     const { script: origScript, args: origArgs } = parseCommand(app.command, pkgManager);
+    if (app.instances === 'max') {
+      throw new Error(`${app.name}: instances('max') was not resolved against the server before the deploy`);
+    }
     const instances = app.instances ?? 1;
     const maxMemory = app.maxMemory ?? '512M';
 

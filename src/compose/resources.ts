@@ -221,7 +221,7 @@ export interface AppCaddyDefinition {
 export interface ProcessOptions {
   readonly name: string;
   readonly command: string;
-  readonly instances?: number;
+  readonly instances?: number | 'max';
   readonly maxMemory?: string;
   readonly env?: Record<string, string>;
   readonly placement?: Pm2Placement;
@@ -231,7 +231,7 @@ function copyProcess(options: ProcessOptions): ProcessOptions {
   const process: {
     name: string;
     command: string;
-    instances?: number;
+    instances?: number | 'max';
     maxMemory?: string;
     env?: Record<string, string>;
     placement?: Pm2Placement;
@@ -282,7 +282,7 @@ export interface AppDefinition {
   readonly replicas?: number;
   readonly autoscale?: AutoscaleOptions;
   readonly start?: string;
-  readonly instances?: number;
+  readonly instances?: number | 'max';
   readonly env?: Readonly<Record<string, string>>;
   readonly envFile?: string;
   readonly sharedDirs?: readonly string[];
@@ -458,7 +458,8 @@ export class BackendResource extends AppBase<BackendResource> {
     return this.withDefinition({ ...this.definition, start: cmd });
   }
 
-  instances(count: number): BackendResource {
+  /** Copies of the process on each server. `'max'` is one per CPU core of that server. */
+  instances(count: number | 'max'): BackendResource {
     return this.withDefinition({ ...this.definition, instances: count });
   }
 
@@ -530,7 +531,8 @@ export class WorkerResource extends AppBase<WorkerResource> {
     return this.withDefinition({ ...this.definition, start: cmd });
   }
 
-  instances(count: number): WorkerResource {
+  /** Copies of the process on each server. `'max'` is one per CPU core of that server. */
+  instances(count: number | 'max'): WorkerResource {
     return this.withDefinition({ ...this.definition, instances: count });
   }
 

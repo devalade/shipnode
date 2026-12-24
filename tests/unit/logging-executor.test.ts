@@ -36,7 +36,7 @@ describe('LoggingExecutor', () => {
     const lines = printed();
     const inner = new FakeRemoteExecutor();
     inner.when((command) => command === 'show', { stdout: 'postgres://shop:s3cr3t@db/shop', stderr: '', exitCode: 0 });
-    const result = await new LoggingExecutor(inner).exec('show');
+    const result = await new LoggingExecutor(inner, { verbose: true }).exec('show');
     expect(lines.join('')).toContain('postgres://shop:***@db/shop');
     expect(lines.join('')).not.toContain('s3cr3t');
     // The caller still gets the real output.
@@ -50,5 +50,23 @@ describe('LoggingExecutor', () => {
     const result = await new LoggingExecutor(inner).exec('pm2 jlist', { quiet: true });
     expect(lines).toEqual([]);
     expect(result.stdout).toBe('[{"name":"api"}]');
+  });
+
+  it('without verbose, prints only the output of a command that failed', async () => {
+    const lines = printed();
+    const errors: string[] = [];
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      errors.push(String(chunk));
+      return true;
+    });
+    const inner = new FakeRemoteExecutor();
+    inner.when((command) => command === 'build', { stdout: 'compiled 40 files', stderr: '', exitCode: 0 });
+    inner.when((command) => command === 'migrate', { stdout: 'applying 0003', stderr: 'relation exists', exitCode: 1 });
+    const logged = new LoggingExecutor(inner);
+    await logged.exec('build');
+    expect(lines).toEqual([]);
+    await logged.exec('migrate');
+    expect(lines.join('')).toContain('applying 0003');
+    expect(errors.join('')).toContain('relation exists');
   });
 });

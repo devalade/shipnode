@@ -158,7 +158,7 @@ export const AccessoryConfigSchema = z.preprocess(
 export const Pm2AppSchema = z.object({
   name: z.string().refine(isValidPm2Name, 'PM2 app name must be alphanumeric, dash, or underscore (max 64 chars)'),
   command: z.string().min(1).optional(),
-  instances: z.number().int().min(1).optional(),
+  instances: z.union([z.number().int().min(1), z.literal('max')]).optional(),
   maxMemory: z.string().optional(),
   port: z.number().int().min(1).max(65535).optional(),
   env: z.record(z.string(), z.string()).optional(),
@@ -363,7 +363,8 @@ export const ShipnodeAppSchema = z.object({
   // Several web instances take consecutive ports from the web port up, and the
   // idle colour takes as many from altPort up (ADR-0021).
   const web = cfg.pm2?.apps.find((a) => a.port !== undefined);
-  const instances = web?.instances ?? 1;
+  // 'max' is not known until deploy; leave room for the most it can become.
+  const instances = web?.instances === 'max' ? 64 : web?.instances ?? 1;
   if (
     cfg.appType !== 'backend' || cfg.runtime === 'watt' || cfg.runtime === 'orange' ||
     web?.port === undefined || instances <= 1
@@ -381,7 +382,7 @@ export const ShipnodeAppSchema = z.object({
     Math.abs(cfg.altPort - web.port) < instances) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: `altPort must leave room for ${instances} instances: blue and green each use ${instances} consecutive ports`,
+      message: `altPort must leave room for ${instances} instances: blue and green each use ${web.instances === 'max' ? 'up to ' : ''}${instances} consecutive ports`,
       path: ['altPort'],
     });
   }

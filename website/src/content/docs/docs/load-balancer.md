@@ -55,6 +55,8 @@ export default defineConfig([
 - It combines with a fleet: `.instances(4)` on three servers is twelve copies.
 - With the `watt` runtime, `.instances(n)` is the number of worker threads on one port instead.
 
+To use every core without typing the number, write `.instances('max')`. ShipNode counts the cores of each server when it deploys, so servers of different sizes each get the right number, up to 64.
+
 ## Replicas from a pool
 
 By default an app runs on every server of its fleet. `.replicas(n)` makes the fleet a pool and lets ShipNode pick `n` servers for the app.

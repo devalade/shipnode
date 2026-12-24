@@ -31,9 +31,15 @@ type RsyncTarget = Pick<SshConfig, 'host' | 'user' | 'port' | 'identityFile' | '
 
 /** Real file uploads over rsync/SSH. */
 export class RsyncTransport implements FileTransport {
-  constructor(private readonly ssh: RsyncTarget) {}
+  /**
+   * `quiet` uploads without the file list and progress a `stream` request
+   * shows. A failed upload still reports rsync's error. See ADR-0033.
+   */
+  constructor(private readonly ssh: RsyncTarget, private readonly settings: { quiet?: boolean } = {}) {}
 
-  async sync(request: SyncRequest): Promise<SyncResult> {
+  async sync(wanted: SyncRequest): Promise<SyncResult> {
+    const request: SyncRequest =
+      this.settings.quiet === true && wanted.stream === true ? { ...wanted, stream: false, verbose: false } : wanted;
     const args = this.buildArgs(request);
     const options: { cwd?: string; stdio?: 'inherit' } = {};
     if (request.cwd !== undefined) options.cwd = request.cwd;

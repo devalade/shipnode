@@ -1,5 +1,6 @@
 import type { Pm2App, PkgManager, ShipnodeApp, WattConfig } from '../../shared/types.js';
 import { getPm2Name } from '../pm2/apps.js';
+import { instanceCount } from '../pm2/instances.js';
 import { runWithDotenv } from '../deploy/dotenv.js';
 import { readDeployState, otherColor, type DeployColor } from '../deploy/blue-green.js';
 import type { RemoteExecutor } from '../remote/executor.js';
@@ -64,7 +65,7 @@ export function renderRuntimeConfig(web: Pm2App, watt: WattConfig): string {
   const config = {
     $schema: `https://schemas.platformatic.dev/wattpm/${WATT_VERSION}.json`,
     entrypoint: 'web',
-    workers: { static: web.instances ?? 1 },
+    workers: { static: instanceCount(web.instances) },
     server: { hostname: '0.0.0.0', port: '{PORT}' },
     applications: [{ id: 'web', path: '.', config: WATT_APP_FILE }],
     restartOnError: true,

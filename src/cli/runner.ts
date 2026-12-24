@@ -6,6 +6,7 @@ import { loadResolvedConfig } from '../services/generated-secrets.js';
 import { ui } from './ui.js';
 import { configForServer, configForAppResult, getServerTargets } from '../domain/servers.js';
 import type { SecretsMode } from '../shared/secrets.js';
+import { resolveInstances } from '../domain/pm2/instances.js';
 
 /**
  * A command that operates against a remote host through an executor.
@@ -45,7 +46,7 @@ export async function runRemoteCommand(
 
   try {
     await ssh.connect(config.ssh);
-    await command({ config, executor: ssh });
+    await command({ config: await resolveInstances(ssh, config), executor: ssh });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     ui.error(message);
@@ -124,7 +125,8 @@ export async function runRemoteCommandForTargets(
     const ssh = new SshConnection();
     try {
       const connectedAs = await connectWithFallback(ssh, target.ssh, options.sshFallback);
-      await command({ config: targetConfig, workspace, executor: ssh, serverName: target.name, ssh: connectedAs });
+      const resolved = await resolveInstances(ssh, targetConfig);
+      await command({ config: resolved, workspace, executor: ssh, serverName: target.name, ssh: connectedAs });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       ui.error(`${target.name}: ${message}`);
@@ -187,7 +189,7 @@ export async function runRemoteCommandForConfig(
 
   try {
     await ssh.connect(config.ssh);
-    await command({ config, executor: ssh });
+    await command({ config: await resolveInstances(ssh, config), executor: ssh });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     ui.error(message);
