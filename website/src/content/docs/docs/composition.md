@@ -250,7 +250,12 @@ PostgreSQL ships with settings for a machine with almost no memory: 128 MB of sh
 | `maintenance_work_mem` | 1/32, at most 2 GB | 1/16, at most 2 GB |
 | `work_mem` | From 4 MB to 64 MB, by memory | Same rule, twice the memory |
 | `random_page_cost`, `effective_io_concurrency` | 1.1 and 200, for SSD disks | Same |
-| `min_wal_size`, `max_wal_size` | 512 MB and 2 GB | Same |
+| `max_wal_size` | 1/4 of the server's memory, from 2 GB to 16 GB of disk | 1/2, same limits |
+| `checkpoint_timeout` | 15 minutes | Same |
+| `wal_compression` | `lz4` (PostgreSQL 15 and later) | Same |
+| Background writer, autovacuum | Write and clean up earlier and faster than the defaults | Same |
+| `jit` | Off: it slows the short queries apps run | Same |
+| Query tracking | `pg_stat_statements` is loaded | Same |
 | Parallel workers | One per core, never fewer than PostgreSQL's defaults | Same |
 
 On a 4 GB server shared with an app this gives `shared_buffers=476MB`. No value is ever set below PostgreSQL's own default.
@@ -263,7 +268,15 @@ postgres().tune('shared')     // plan for half of it
 postgres().tune('off')        // PostgreSQL's own defaults
 ```
 
-How much this helps depends on your data. On a 4 GB server with 1.5 GB of data we measured no real difference from the defaults; see the [benchmarks](/docs/benchmarks/). PostgreSQL's defaults are known to hold it back on servers with more memory and more data. We have not measured that case yet.
+How much this helps depends on the server and the data. On an 8-core, 32 GB server with 22 GB of data we measured 15% more writes and 8% more reads than PostgreSQL's defaults. On a 4 GB server with 1.5 GB of data we measured no real difference. See the [benchmarks](/docs/benchmarks/#postgresql). `fsync` and `synchronous_commit` stay on: a committed transaction survives a crash.
+
+To see which queries cost the most time:
+
+```bash
+shipnode accessory queries database
+```
+
+It lists the statements PostgreSQL spent the most total time on, with their call count and average time, across every database of that `postgres()`.
 
 **A deploy does not restart the database.** The container of a database, a cache or any `accessory()` is replaced only when its image or one of its settings changed. A deploy that changes only your app prints `shipnode-database is unchanged, left running`, and open connections stay open. Resizing the server changes the computed settings, so the next deploy restarts the database once with the new ones.
 

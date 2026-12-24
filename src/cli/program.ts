@@ -411,6 +411,12 @@ accessory.command('stop <name>')
   .option('--config <path>', 'Use a specific config file')
   .action(async (name: string, opts) => (await import('./commands/accessory.js')).cmdAccessoryStop(process.cwd(), name, opts));
 
+accessory.command('queries <name>')
+  .description('List the queries a postgres() spent the most time on')
+  .option('--limit <n>', 'How many queries to list', '10')
+  .option('--config <path>', 'Use a specific config file')
+  .action(async (name: string, opts) => (await import('./commands/accessory.js')).cmdAccessoryQueries(process.cwd(), name, opts));
+
 accessory.command('health <name>')
   .description('Run an accessory health check')
   .option('--config <path>', 'Use a specific config file')

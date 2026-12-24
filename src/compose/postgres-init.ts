@@ -28,6 +28,9 @@ function shellQuote(value: string): string {
 export function postgresInitSql(superPassword: string, roles: readonly string[]): string {
   const lines: string[] = [
     `ALTER USER postgres PASSWORD ${sqlLiteral(superPassword)};`,
+    // The view behind \`shipnode accessory queries\`. Created in the postgres
+    // database it reports the statements of every database. See ADR-0034.
+    'CREATE EXTENSION IF NOT EXISTS pg_stat_statements;',
   ];
   for (const role of roles) {
     const quoted = `"${role}"`;

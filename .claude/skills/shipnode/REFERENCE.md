@@ -39,6 +39,7 @@ Most commands accept `--config <path>` and `--app <name>` (multi-app). `rollback
 | `accessory restart <name>` | Restart accessory |
 | `accessory stop <name>` | Stop accessory |
 | `accessory health <name>` | Run accessory health check |
+| `accessory queries <name>` | Queries a `postgres()` spent the most time on |
 | `secret set <name> [value]` | Set remote secret (value or local env) |
 | `registry login` | Store registry token + `docker login` on target |
 

@@ -65,7 +65,7 @@ describe('postgresInitSql', () => {
   it('doubles single quotes in the super password', () => {
     const sql = postgresInitSql("pa'ss", []);
 
-    expect(sql).toBe("ALTER USER postgres PASSWORD 'pa''ss';\n");
+    expect(sql).toBe("ALTER USER postgres PASSWORD 'pa''ss';\nCREATE EXTENSION IF NOT EXISTS pg_stat_statements;\n");
   });
 });
 

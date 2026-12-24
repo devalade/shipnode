@@ -27,7 +27,11 @@ const MEMORY_SHARE: Record<PostgresTuningMode, number> = { shared: 50, dedicated
 /** The connection limit the work_mem figure is computed for (PostgreSQL's default). */
 const MAX_CONNECTIONS = 100;
 
-export function postgresTuning(mode: PostgresTuningMode): PostgresTuning {
+/**
+ * `major` is the PostgreSQL major version when the image tag says it. Settings
+ * that only newer servers accept are left out when it is unknown.
+ */
+export function postgresTuning(mode: PostgresTuningMode, major?: number): PostgresTuning {
   const share = MEMORY_SHARE[mode];
   // Every value has a floor at PostgreSQL's own default, so a very small
   // server is never given less than it would get without tuning.
@@ -42,6 +46,9 @@ export function postgresTuning(mode: PostgresTuningMode): PostgresTuning {
     `pg_par=$((pg_cores / 2)); [ "$pg_par" -ge 2 ] || pg_par=2; [ "$pg_par" -le 4 ] || pg_par=4`,
     `pg_workers=$pg_cores; [ "$pg_workers" -ge 8 ] || pg_workers=8`,
     `pg_shm=$((pg_budget / 8)); [ "$pg_shm" -ge 64 ] || pg_shm=64`,
+    // Room for write-ahead log between checkpoints: half the budget, 2 to 16 GB of disk.
+    `pg_wal=$((pg_budget / 2)); [ "$pg_wal" -ge 2048 ] || pg_wal=2048; [ "$pg_wal" -le 16384 ] || pg_wal=16384`,
+    `pg_wb=$((pg_sb / 32)); [ "$pg_wb" -ge 16 ] || pg_wb=16; [ "$pg_wb" -le 64 ] || pg_wb=64`,
   ].join('; ');
 
   const settings = [
@@ -52,9 +59,26 @@ export function postgresTuning(mode: PostgresTuningMode): PostgresTuning {
     // Cloud servers have SSD or NVMe disks; the defaults assume a spinning disk.
     'random_page_cost=1.1',
     'effective_io_concurrency=200',
-    // Fewer forced checkpoints under writes. Costs up to 2 GB of disk.
-    'min_wal_size=512MB',
-    'max_wal_size=2GB',
+    // Checkpoints by the clock, not forced by write volume: a forced one
+    // makes every write after it log whole pages again. See ADR-0034.
+    'min_wal_size=$((pg_wal / 4))MB',
+    'max_wal_size=${pg_wal}MB',
+    'checkpoint_timeout=15min',
+    // lz4 needs PostgreSQL 15; older servers compress with their built-in method.
+    `wal_compression=${major !== undefined && major >= 15 ? 'lz4' : 'on'}`,
+    'wal_buffers=${pg_wb}MB',
+    // Write dirty pages in the background, so queries rarely have to.
+    'bgwriter_delay=50ms',
+    'bgwriter_lru_maxpages=400',
+    // Compiling a query costs more than it saves on the short queries apps run.
+    'jit=off',
+    // Clean up after 5% of a table changed, not 20%, and do it faster.
+    'autovacuum_vacuum_scale_factor=0.05',
+    'autovacuum_analyze_scale_factor=0.02',
+    'autovacuum_vacuum_cost_limit=2000',
+    // What `shipnode accessory queries` reads.
+    'shared_preload_libraries=pg_stat_statements',
+    'track_io_timing=on',
     'max_worker_processes=${pg_workers}',
     'max_parallel_workers=${pg_workers}',
     'max_parallel_workers_per_gather=${pg_par}',

@@ -92,7 +92,16 @@ The lost requests were sent on a connection that Caddy closed while it reloaded 
 | Read and write (TPC-B) | 4,631 transactions per second | 4,539 |
 | Read only | 39,523 | 39,124 |
 
-ShipNode sizes PostgreSQL's settings to the server ([how](/docs/composition/#database-settings-and-restarts)). At this size it makes no difference you can measure: all the data fits in memory either way. We have not measured a larger server or data larger than memory, where the defaults are known to hold PostgreSQL back.
+At this size the settings make no difference you can measure: all the data fits in memory either way.
+
+On a larger server they do. A Hetzner CCX33 (8 dedicated vCPU, 32 GB, local NVMe) with nothing but PostgreSQL 17, pgbench with 150 million rows (22 GB), 64 clients, mean of two or three 5 minute runs:
+
+| Settings | Read and write (TPC-B) | Read only |
+|---|---|---|
+| ShipNode's settings | 13,225 transactions per second | 79,146 |
+| PostgreSQL defaults | 11,477 | 73,576 |
+
+That is 15% more writes and 8% more reads. The settings are sized to the server ([how](/docs/composition/#database-settings-and-restarts)), and they include query tracking, which costs about 4% of that. `fsync` and `synchronous_commit` stay on. We have not compared with any managed database service.
 
 ## How long things take
 

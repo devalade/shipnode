@@ -97,6 +97,12 @@ export async function cmdAccessoryStop(cwd: string, name: string, options: { con
   });
 }
 
+export async function cmdAccessoryQueries(cwd: string, name: string, options: { config?: string; limit?: string }): Promise<void> {
+  await runAccessoryCommand(cwd, { config: options.config, name, secrets: 'optional' }, async (service) => {
+    console.log(await service.queries(name, Number.parseInt(options.limit ?? '10', 10) || 10));
+  });
+}
+
 export async function cmdAccessoryHealth(cwd: string, name: string, options: { config?: string }): Promise<void> {
   await runAccessoryCommand(cwd, { config: options.config, name, secrets: 'optional' }, async (service) => {
     const result = await service.health(name);

@@ -82,7 +82,10 @@ export function buildAccessoryRunCommand(
   const projectLabel = project !== undefined && isSafeProjectName(project)
     ? `--label ${shellQuote(`${PROJECT_LABEL}=${project}`)} `
     : '';
-  const tuning = accessory.postgresTuning === undefined ? undefined : postgresTuning(accessory.postgresTuning);
+  const imageMajor = /^postgres:(\d+)/.exec(accessory.image)?.[1];
+  const tuning = accessory.postgresTuning === undefined
+    ? undefined
+    : postgresTuning(accessory.postgresTuning, imageMajor === undefined ? undefined : Number.parseInt(imageMajor, 10));
   const image = shellQuote(accessory.image);
   const container = shellQuote(containerName);
 
@@ -193,6 +196,35 @@ export class AccessoryService {
 
   async stop(name: string): Promise<void> {
     await this.executor.execOrThrow(`sudo docker stop ${shellQuote(getAccessoryContainerName(name))}`);
+  }
+
+  /**
+   * The statements PostgreSQL spent the most time on since it started
+   * counting, slowest total first. Needs pg_stat_statements, which a tuned
+   * postgres() loads (ADR-0034).
+   */
+  async queries(name: string, limit = 10): Promise<string> {
+    const rows = Math.min(Math.max(1, Math.floor(limit)), 100);
+    const sql =
+      'select calls, round(total_exec_time::numeric) as total_ms, round(mean_exec_time::numeric, 2) as mean_ms, ' +
+      "rows, d.datname as database, left(regexp_replace(query, '\\s+', ' ', 'g'), 100) as query " +
+      'from pg_stat_statements s join pg_database d on d.oid = s.dbid ' +
+      "where query not ilike '%pg_stat_statements%' " +
+      `order by total_exec_time desc limit ${rows}`;
+    const result = await this.executor.exec(
+      `sudo docker exec ${shellQuote(getAccessoryContainerName(name))} psql -U postgres -d postgres -c ${shellQuote(sql)}`,
+      { quiet: true },
+    );
+    if (result.exitCode !== 0) {
+      const detail = (result.stderr || result.stdout).trim();
+      if (/pg_stat_statements/.test(detail)) {
+        throw new Error(
+          `'${name}' is not tracking queries yet. Query tracking starts on the next deploy of a postgres() with tuning on.`,
+        );
+      }
+      throw new Error(detail || `Could not read the queries of '${name}'`);
+    }
+    return result.stdout.trimEnd();
   }
 
   async health(name: string): Promise<ResultType<void, AccessoryCommandError>> {

@@ -157,3 +157,71 @@ describe('postgres() tuning in a composition', () => {
     expect(mode).toBe('dedicated');
   });
 });
+
+describe('query tracking', () => {
+  it('creates pg_stat_statements when the databases are set up', async () => {
+    const { postgresInitSql } = await import('../../src/compose/postgres-init.js');
+    expect(postgresInitSql('secret', ['shop'])).toContain('CREATE EXTENSION IF NOT EXISTS pg_stat_statements;');
+  });
+
+  it('lists the statements with the most total time', async () => {
+    const { AccessoryService } = await import('../../src/services/accessory.service.js');
+    const { FakeRemoteExecutor } = await import('../testing/fake-executor.js');
+    const executor = new FakeRemoteExecutor();
+    executor.when((command) => command.includes('pg_stat_statements'), { stdout: ' calls | total_ms\n 12 | 340\n', stderr: '', exitCode: 0 });
+    const service = new AccessoryService(executor, { accessories: {} } as never);
+    expect(await service.queries('database', 5)).toContain('340');
+    const command = executor.getLastCommand()?.command ?? '';
+    expect(command).toContain('docker exec');
+    expect(command).toContain('shipnode-database');
+    expect(command).toContain('order by total_exec_time desc limit 5');
+  });
+
+  it('says how to turn tracking on when the server has not loaded it', async () => {
+    const { AccessoryService } = await import('../../src/services/accessory.service.js');
+    const { FakeRemoteExecutor } = await import('../testing/fake-executor.js');
+    const executor = new FakeRemoteExecutor();
+    executor.when((command) => command.includes('pg_stat_statements'), {
+      stdout: '',
+      stderr: 'ERROR:  pg_stat_statements must be loaded via "shared_preload_libraries"',
+      exitCode: 1,
+    });
+    const service = new AccessoryService(executor, { accessories: {} } as never);
+    await expect(service.queries('database')).rejects.toThrow(/next deploy/);
+  });
+});
+
+describe('write and maintenance settings (ADR 0034)', () => {
+  it('sizes the write-ahead log to the server, between 2 and 16 GB', () => {
+    expect(settingsOn('shared', 4096, 2)).toContain('max_wal_size=2048MB');
+    expect(settingsOn('shared', 4096, 2)).toContain('min_wal_size=512MB');
+    expect(settingsOn('dedicated', 32_768, 8)).toContain('max_wal_size=16384MB');
+    expect(settingsOn('dedicated', 262_144, 64)).toContain('max_wal_size=16384MB');
+  });
+
+  it('checkpoints by the clock and tracks queries', () => {
+    const settings = settingsOn('dedicated', 32_768, 8);
+    for (const wanted of [
+      'checkpoint_timeout=15min',
+      'wal_buffers=64MB',
+      'jit=off',
+      'autovacuum_vacuum_scale_factor=0.05',
+      'shared_preload_libraries=pg_stat_statements',
+      'track_io_timing=on',
+    ]) {
+      expect(settings).toContain(wanted);
+    }
+    expect(settingsOn('shared', 1024, 1)).toContain('wal_buffers=16MB');
+  });
+
+  it('uses lz4 only where the server version is known to accept it', () => {
+    expect(postgresTuning('shared', 17).serverArgs).toContain('wal_compression=lz4');
+    expect(postgresTuning('shared', 14).serverArgs).toContain('wal_compression=on');
+    expect(postgresTuning('shared').serverArgs).toContain('wal_compression=on');
+    const run = (image: string): string =>
+      buildAccessoryRunCommand('database', { image, postgresTuning: 'shared' } as never);
+    expect(run('postgres:17')).toContain('wal_compression=lz4');
+    expect(run('postgres:13.4')).toContain('wal_compression=on');
+    expect(run('ghcr.io/acme/pg:latest')).toContain('wal_compression=on');
+  });
+});

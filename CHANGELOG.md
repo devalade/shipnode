@@ -6,6 +6,7 @@ All notable changes to `@devalade/shipnode` will be documented here.
 
 ### Added
 - `postgres().tune('shared' | 'dedicated' | 'off')`. PostgreSQL is now started with settings sized to the memory and cores of its server, instead of its own defaults (ADR 0031). ShipNode picks `dedicated` when no app runs on the database's server and `shared` otherwise. The first deploy after upgrading restarts each database once.
+- `shipnode accessory queries <name>` lists the queries a `postgres()` spent the most time on. Query tracking (`pg_stat_statements`) is on for every tuned `postgres()` (ADR 0034).
 - `.instances('max')`: one copy of a backend or worker per CPU core, counted on each server at deploy (ADR 0033).
 - `shipnode deploy --verbose` shows the output of every remote command.
 - `bench/`: the app, configs and scripts behind the [benchmarks](https://shipnode.dev/docs/benchmarks/).
@@ -14,6 +15,7 @@ All notable changes to `@devalade/shipnode` will be documented here.
 - **A deploy no longer restarts the database.** The container of a `postgres()`, `redis()` or `accessory()` is replaced only when its image or settings changed. Before, every deploy restarted it and dropped every connection (ADR 0031).
 - `shipnode autoscale` reads the higher of the 1-minute and 5-minute load of each server. A fleet that gets busy grows after about a minute instead of about six; it still only shrinks once both are low (ADR 0032).
 - **`shipnode deploy` prints one line per step** with its duration, instead of the output of every remote command. The output of a command that fails is still shown. Use `--verbose`, or `SHIPNODE_VERBOSE=1`, for the old output (ADR 0033).
+- `postgres()` is started with more settings: a larger write-ahead log with checkpoints every 15 minutes, WAL compression, a faster background writer and autovacuum, `jit` off. On an 8-core, 32 GB server this measured 15% more writes and 8% more reads than PostgreSQL's defaults. The next deploy restarts each tuned database once (ADR 0034).
 - Caddy is reloaded only when a site file changed.
 - **`redis()` now has a password**, generated on the server on the next deploy. Connected apps get it in `REDIS_URL` and `<NAME>_URL`. An app that builds its Redis address by hand must read the URL instead, or set one with `.password()`.
 - **`remotePath` now defaults to `/var/www/<name in package.json>`** for `defineConfig([...])` configs, instead of `/var/www/app`. If you relied on the old default, add `remotePath: '/var/www/app'` to keep deploying to the same folder.

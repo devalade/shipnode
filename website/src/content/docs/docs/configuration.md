@@ -99,6 +99,7 @@ shipnode accessory logs redis --lines 200
 shipnode accessory restart redis
 shipnode accessory stop redis
 shipnode accessory health redis
+shipnode accessory queries database   # slowest queries of a postgres()
 ```
 
 Registry passwords are read from environment variables on the remote host. If `REGISTRY_TOKEN` is missing remotely, accessory deploy fails before `docker login` with a clear error.

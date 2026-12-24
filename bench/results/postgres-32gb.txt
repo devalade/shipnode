@@ -1,0 +1,18 @@
+# PostgreSQL 17 on a Hetzner CCX33 (8 dedicated vCPU, 32 GB, local NVMe), nothing else on the server. 2026-12-24.
+# pgbench scale 1500 (150 million rows, 22 GB), 64 clients. Each run: restart with the settings, 60 s warm-up,
+# 300 s read-write (TPC-B), 120 s read-only. Same data volume for every run. bench/scripts/pg-settings.sh
+#
+# DEFAULTS  PostgreSQL's own settings
+# V1        ShipNode's settings before ADR 0034 (memory, SSD costs, max_wal_size 2 GB)
+# V2        V1 + max_wal_size 16 GB, checkpoint_timeout 15min, wal_compression lz4, wal_buffers 64 MB, jit off,
+#           faster background writer and autovacuum
+# V3        V2 + pg_stat_statements and track_io_timing. This is what ShipNode starts now.
+round 1 DEFAULTS rw: 10969 tps, latency avg 5.815 ms, worst 30s window 10324 tps | ro: 75751 tps
+round 1 V1 rw: 12906 tps, latency avg 4.938 ms, worst 30s window 12035 tps | ro: 62040 tps
+round 1 V2 rw: 13486 tps, latency avg 4.724 ms, worst 30s window 13225 tps | ro: 81713 tps
+round 2 DEFAULTS rw: 11984 tps, latency avg 5.320 ms, worst 30s window 11202 tps | ro: 71401 tps
+round 2 V1 rw: 12839 tps, latency avg 4.963 ms, worst 30s window 12209 tps | ro: 61163 tps
+round 2 V2 rw: 13682 tps, latency avg 4.657 ms, worst 30s window 13267 tps | ro: 83016 tps
+round 3 V3 rw: 13153 tps, latency avg 4.845 ms, worst 30s window 12637 tps | ro: 78698 tps
+round 3 V2 rw: 13568 tps, latency avg 4.696 ms, worst 30s window 13151 tps | ro: 83262 tps
+round 3 V3 rw: 13297 tps, latency avg 4.792 ms, worst 30s window 12523 tps | ro: 79594 tps

@@ -1,0 +1,65 @@
+# 0034. `postgres()` is fast by default
+
+Date: 2026-12-24
+
+## Decision by the maintainer
+
+> "I want the db that we are creating to be performant has the planetscale guy'z database. We will auto automise those db for our user automatically when they pick postgres db database."
+
+So: a user who writes `postgres()` gets a database that is set up for speed, with nothing to configure. ADR 0031 started this (memory settings). This ADR adds what measurement showed was missing.
+
+## What ShipNode can and cannot copy
+
+A managed service like PlanetScale is fast for four reasons. Only some are settings.
+
+| Reason | In ShipNode |
+|---|---|
+| Local NVMe disks instead of network storage | Already true on the servers ShipNode targets (Hetzner and most VPS providers use local NVMe). Nothing to do |
+| Settings sized to the machine | ADR 0031, extended here |
+| A connection pooler (PgBouncer) in front | Not yet. See "Open" |
+| Replicas for reads and failover | Not yet. One `postgres()` is one server |
+| Query insights | `pg_stat_statements` and `shipnode accessory queries`, added here |
+
+## What changed
+
+A tuned `postgres()` (the default) is now also started with:
+
+- `max_wal_size` from 2 to 16 GB by server memory, `checkpoint_timeout=15min`: checkpoints happen by the clock, not forced by write volume.
+- `wal_compression=lz4` (PostgreSQL 15+, `on` otherwise), `wal_buffers` up to 64 MB.
+- A background writer and an autovacuum that start earlier and work faster.
+- `jit=off`.
+- `shared_preload_libraries=pg_stat_statements`, `track_io_timing=on`, and the extension created in the `postgres` database.
+
+New command: `shipnode accessory queries <name>` lists the statements the database spent the most time on.
+
+`synchronous_commit` and `fsync` stay on. Turning them off is the cheapest way to a bigger number and loses committed data in a crash.
+
+## Measured
+
+Hetzner CCX33 (8 dedicated vCPU, 32 GB, local NVMe), PostgreSQL 17, pgbench with 150 million rows (22 GB), 64 clients. Mean of the runs in `bench/results/postgres-32gb.txt`.
+
+| Settings | Read and write, tx/s | Read only, tx/s |
+|---|---|---|
+| PostgreSQL defaults | 11,477 | 73,576 |
+| ShipNode before this ADR | 12,873 | 61,602 |
+| New settings, without query tracking | 13,579 | 82,664 |
+| New settings as shipped | 13,225 | 79,146 |
+
+- Against the defaults: 15% more writes, 8% more reads.
+- The settings of ADR 0031 alone were 16% slower than the defaults on reads right after a write load, because checkpoints forced by a 2 GB `max_wal_size` were still running. This ADR fixes that.
+- Query tracking costs about 3% on writes and 4% on reads. It is kept on: knowing which query is slow is worth more to an app than 4%.
+
+On a 4 GB server with 1.5 GB of data, no setting made a measurable difference (ADR 0031).
+
+We did not run PlanetScale's own benchmark and make no claim of being as fast as PlanetScale.
+
+## Consequences
+
+- The first deploy after upgrading restarts each tuned `postgres()` once, because its settings changed.
+- Up to 16 GB of disk can be used by the write-ahead log on a large server.
+- After a crash PostgreSQL may need longer to start, because there is more log to replay.
+
+## Open
+
+- **PgBouncer.** A fleet of many servers, each with several app processes and a pool of connections, can pass PostgreSQL's limit of 100 connections. A pooler fixes that. It does not make a single query faster, and in its useful mode (transaction pooling) session features such as `LISTEN`, advisory locks and `SET` stop working. Whether `DATABASE_URL` should go through it by default is the maintainer's choice.
+- **Replicas and failover.**

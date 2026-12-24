@@ -669,7 +669,7 @@ Measured on 23 December 2026 on Hetzner CPX22 servers (2 shared vCPU, 4 GB) that
 
 **Deploying under load:** a new release went out while 500 requests per second read from the database. 34,998 of 35,000 were answered, and the database was not restarted.
 
-**PostgreSQL** on that same small server did 39,523 read transactions and 4,631 write transactions per second in pgbench (10 million rows).
+**PostgreSQL** on that same small server did 39,523 read transactions and 4,631 write transactions per second in pgbench (10 million rows). On a larger server (8 cores, 32 GB, 22 GB of data) ShipNode's settings gave 15% more writes and 8% more reads than PostgreSQL's defaults.
 
 The method, the limits of these numbers and every other result are on the [benchmarks page](https://shipnode.dev/docs/benchmarks/). The app, configs, scripts and raw output are in [`bench/`](bench/).
 
