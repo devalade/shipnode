@@ -179,6 +179,11 @@ export interface AccessoryConfig {
   init?: {
     command: string;
   };
+  /**
+   * Start PostgreSQL with settings sized to the server's memory and cores.
+   * `shared`: apps run on the same server. `dedicated`: nothing else does.
+   */
+  postgresTuning?: 'shared' | 'dedicated';
 }
 
 export interface HealthCheckConfig {
@@ -299,7 +304,7 @@ export interface ShipnodeApp {
   minReplicas?: number;
   /**
    * Limits for shipnode autoscale: the server count of this app's provider fleet
-   * moves between min and max to keep the 5-minute load per core near `load` percent.
+   * moves between min and max to keep the load per core near `load` percent.
    */
   autoscale?: { min: number; max: number; load: number; replaceAfter?: number };
   appRoot?: string;

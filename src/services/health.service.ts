@@ -168,7 +168,7 @@ export class HealthCheckService {
     resolvePm2Name?: (a: Pm2App) => string,
   ): Promise<void> {
     const mise = `export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"`;
-    const result = await this.executor.exec(`${mise} && mise exec -- pm2 jlist`);
+    const result = await this.executor.exec(`${mise} && mise exec -- pm2 jlist`, { quiet: true });
 
     let parsed: Pm2JlistEntry[];
     try {

@@ -4,7 +4,14 @@ All notable changes to `@devalade/shipnode` will be documented here.
 
 ## [Unreleased]
 
+### Added
+- `postgres().tune('shared' | 'dedicated' | 'off')`. PostgreSQL is now started with settings sized to the memory and cores of its server, instead of its own defaults (ADR 0031). ShipNode picks `dedicated` when no app runs on the database's server and `shared` otherwise. The first deploy after upgrading restarts each database once.
+- `bench/`: the app, configs and scripts behind the [benchmarks](https://shipnode.dev/docs/benchmarks/).
+
 ### Changed
+- **A deploy no longer restarts the database.** The container of a `postgres()`, `redis()` or `accessory()` is replaced only when its image or settings changed. Before, every deploy restarted it and dropped every connection (ADR 0031).
+- `shipnode autoscale` reads the higher of the 1-minute and 5-minute load of each server. A fleet that gets busy grows after about a minute instead of about six; it still only shrinks once both are low (ADR 0032).
+- Caddy is reloaded only when a site file changed.
 - **`redis()` now has a password**, generated on the server on the next deploy. Connected apps get it in `REDIS_URL` and `<NAME>_URL`. An app that builds its Redis address by hand must read the URL instead, or set one with `.password()`.
 - **`remotePath` now defaults to `/var/www/<name in package.json>`** for `defineConfig([...])` configs, instead of `/var/www/app`. If you relied on the old default, add `remotePath: '/var/www/app'` to keep deploying to the same folder.
 - Configs are now written with `defineConfig([...resources])`. `shipnode init` and `shipnode up` generate this form, and the README and docs teach only it. A database or Redis chosen during `init` now runs in Docker and is connected to the app with `.connect()`.
@@ -20,6 +27,9 @@ All notable changes to `@devalade/shipnode` will be documented here.
 - `shipnode migrate`. With the 3.x folder layout it would have moved live apps out of their folders.
 
 ### Fixed
+- The deploy output no longer prints the PM2 process list, which contained `DATABASE_URL` with its password. Passwords inside URLs are masked in all remote output.
+- A deploy to a server that was never set up for the project said "Deployment already in progress". It now says to run `shipnode setup`.
+- A deploy from a folder without `package.json` stops before the upload with a clear message, instead of failing on the server.
 - `shipnode scale` and `shipnode autoscale`, after their first run on real Hetzner servers (ADR 0025):
   - The first deploy to a new server no longer fails with "Host key verification failed". `scale` records each new server's host key in `.shipnode/known_hosts` and uploads trust that file next to your own. Commit it with `servers.json`.
   - Scaling up by more than one server at once (for example `replicas(2)` on an empty fleet) no longer fails at the first setup. Every server is created before any is set up.

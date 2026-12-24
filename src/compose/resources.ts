@@ -255,7 +255,7 @@ function copyProcess(options: ProcessOptions): ProcessOptions {
 export interface AutoscaleOptions {
   readonly min: number;
   readonly max: number;
-  /** The 5-minute load per core, in percent, the count tries to keep. */
+  /** The load per core, in percent, the count tries to keep. */
   readonly load: number;
   /** Replace a server that was dead this many passes in a row. Off without it. */
   readonly replaceAfter?: number;
@@ -566,7 +566,14 @@ export interface PostgresAccessoryDefinition extends AccessoryDefinitionBase {
   readonly database?: string;
   readonly databasePerApp?: boolean;
   readonly port?: number;
+  readonly tune?: PostgresTune;
 }
+
+/**
+ * How PostgreSQL is sized. Without a choice ShipNode decides: `dedicated` when
+ * no app runs on the database's server, `shared` otherwise.
+ */
+export type PostgresTune = 'shared' | 'dedicated' | 'off';
 
 export interface RedisAccessoryDefinition extends AccessoryDefinitionBase {
   readonly service: 'redis';
@@ -645,6 +652,16 @@ export class PostgresResource extends AccessoryBase<PostgresResource, PostgresAc
 
   databasePerApp(): PostgresResource {
     return this.withDefinition({ ...this.definition, databasePerApp: true, database: undefined });
+  }
+
+  /**
+   * PostgreSQL is started with settings sized to its server. `shared` plans
+   * for half the server's memory, `dedicated` for all of it, `off` keeps
+   * PostgreSQL's own defaults. Without this call ShipNode picks `dedicated`
+   * when no app runs on the same server, and `shared` otherwise.
+   */
+  tune(mode: PostgresTune): PostgresResource {
+    return this.withDefinition({ ...this.definition, tune: mode });
   }
 }
 

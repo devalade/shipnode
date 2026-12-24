@@ -1,9 +1,14 @@
+import { createHash } from 'node:crypto';
 import { Result, type Result as ResultType } from 'better-result';
 import type { AccessoryConfig, RegistryConfig, ShipnodeConfig } from '../shared/types.js';
 import type { RemoteExecutor } from '../domain/remote/executor.js';
 import { MissingAccessoryHealthCheckError, type AccessoryCommandError } from '../shared/result-errors.js';
 import { containsUnresolvedSecret } from '../shared/secrets.js';
 import { PROJECT_LABEL, isSafeProjectName } from '../shared/ownership.js';
+import { postgresTuning } from './postgres-tuning.js';
+
+/** Docker label that holds a hash of everything the container was started with. */
+export const SPEC_LABEL = 'shipnode.spec';
 
 function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\"'\"'")}'`;
@@ -77,17 +82,42 @@ export function buildAccessoryRunCommand(
   const projectLabel = project !== undefined && isSafeProjectName(project)
     ? `--label ${shellQuote(`${PROJECT_LABEL}=${project}`)} `
     : '';
+  const tuning = accessory.postgresTuning === undefined ? undefined : postgresTuning(accessory.postgresTuning);
+  const image = shellQuote(accessory.image);
+  const container = shellQuote(containerName);
+
+  // Everything the container is started with, except the spec label itself.
+  const run = (specLabel: string): string => [
+    `sudo docker run -d --restart ${shellQuote(accessory.restart ?? 'unless-stopped')} --name ${container} ${projectLabel}`,
+    specLabel,
+    args ? `${args} ` : '',
+    tuning === undefined ? '' : `${tuning.dockerArgs} `,
+    image,
+    command ? ` ${command}` : '',
+    tuning === undefined ? '' : ` ${tuning.serverArgs}`,
+  ].join('');
+  const hash = createHash('sha256').update(run('')).digest('hex').slice(0, 16);
+  // A tuned container also depends on the server's size, read when this runs.
+  const spec = tuning === undefined ? hash : `${hash}${tuning.specSuffix}`;
+
+  // The container is replaced only when its image or its settings changed.
+  // Otherwise a database would restart, and drop every connection, on each deploy.
+  const running = `$(sudo docker inspect -f '{{index .Config.Labels "${SPEC_LABEL}"}} {{.State.Running}} {{.Image}}' ${container} 2>/dev/null)`;
+  const wanted = `"$spec true $(sudo docker image inspect -f '{{.Id}}' ${image} 2>/dev/null)"`;
 
   return [
     login,
     ...volumeSetup,
     ...networkSetup,
-    `sudo docker pull ${shellQuote(accessory.image)} && `,
-    `sudo docker rm -f ${shellQuote(containerName)} >/dev/null 2>&1 || true; `,
-    `sudo docker run -d --restart ${shellQuote(accessory.restart ?? 'unless-stopped')} --name ${shellQuote(containerName)} ${projectLabel}`,
-    args ? `${args} ` : '',
-    shellQuote(accessory.image),
-    command ? ` ${command}` : '',
+    `sudo docker pull ${image} && { `,
+    tuning === undefined ? '' : tuning.preamble,
+    `spec="${spec}"; `,
+    `if [ "${running}" = ${wanted} ]; then `,
+    `echo ${shellQuote(`${containerName} is unchanged, left running`)}; `,
+    `else `,
+    `sudo docker rm -f ${container} >/dev/null 2>&1 || true; `,
+    run(`--label "${SPEC_LABEL}=$spec" `),
+    `; fi; }`,
   ].join('');
 }
 

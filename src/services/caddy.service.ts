@@ -171,6 +171,9 @@ export function generateFrontendCaddyfile(app: ShipnodeApp, servePath: string): 
 ${append}}`;
 }
 
+/** Exists on the server while a written site file is waiting for a reload. */
+export const CADDY_DIRTY_MARKER = '/etc/caddy/conf.d/.shipnode-reload-needed';
+
 export class CaddyService {
   constructor(
     private executor: RemoteExecutor,
@@ -204,11 +207,18 @@ export class CaddyService {
     if (wrote) await this.reload();
   }
 
+  /**
+   * Writes a site file only when its contents differ, and leaves a marker for
+   * `reload()`. A reload closes the idle connections of every client, so a
+   * deploy that changes nothing for Caddy must not cause one.
+   */
   private async writeSite(fileName: string, contents: string): Promise<void> {
     const escaped = contents.replace(/'/g, "'\"'\"'");
+    const file = `/etc/caddy/conf.d/${fileName}.caddy`;
     await this.executor.execOrThrow(
       `SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; ` +
-      `echo '${escaped}' | $SUDO tee /etc/caddy/conf.d/${fileName}.caddy > /dev/null`,
+      `if echo '${escaped}' | $SUDO cmp -s - ${file} 2>/dev/null; then true; else ` +
+      `echo '${escaped}' | $SUDO tee ${file} > /dev/null && $SUDO touch ${CADDY_DIRTY_MARKER}; fi`,
     );
   }
 
@@ -260,9 +270,12 @@ export class CaddyService {
     );
   }
 
+  /** Reloads Caddy when a site file changed since the last reload, or when it is not running. */
   async reload(): Promise<void> {
     await this.executor.execOrThrow(
-      `SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; $SUDO systemctl reload caddy`,
+      `SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; ` +
+      `if [ -e ${CADDY_DIRTY_MARKER} ] || ! pgrep -x caddy >/dev/null; then ` +
+      `$SUDO systemctl reload caddy && $SUDO rm -f ${CADDY_DIRTY_MARKER}; fi`,
     );
   }
 

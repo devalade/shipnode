@@ -65,6 +65,30 @@ beforeEach(() => {
 // ── stage ─────────────────────────────────────────────────────────
 
 describe('BackendStrategy.stage', () => {
+  it('stops before the upload when the folder has no package.json', async () => {
+    mockedPathExists.mockImplementation(async (path) => path === '/local/project');
+    const strategy = makeStrategy(makeConfig(), '/local/project');
+    const transport = new FakeFileTransport();
+
+    await expect(strategy.stage(makeCtx(new FakeRemoteExecutor(), { transport }))).rejects.toThrow(
+      /No package\.json in \/local\/project[\s\S]*Run shipnode from the folder that holds your package\.json/,
+    );
+    expect(transport.lastRequest()).toBeUndefined();
+  });
+
+  it('explains .source() when only the app folder has a package.json', async () => {
+    mockedPathExists.mockImplementation(
+      async (path) => path === '/local/project' || path === '/local/project/app/package.json',
+    );
+    const config = makeConfig();
+    config.apps[0]!.appRoot = 'app';
+    const strategy = makeStrategy(config, '/local/project');
+
+    await expect(strategy.stage(makeCtx(new FakeRemoteExecutor()))).rejects.toThrow(
+      /\.source\('app'\) is for an app inside a monorepo[\s\S]*move the config into app\//,
+    );
+  });
+
   it('only copies verified files from current on subsequent releases', async () => {
     const strategy = makeStrategy(makeConfig(), '/local/project');
     const initialTransport = new FakeFileTransport();

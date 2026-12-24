@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CADDY_DIRTY_MARKER,
   CaddyService,
   backendUpstreams,
   balancerUpstreams,
@@ -323,5 +324,30 @@ describe('several web instances behind Caddy', () => {
   it('watt keeps one upstream: its instances are threads on one port', () => {
     const watt: ShipnodeApp = { ...three, runtime: 'watt', watt: { main: 'dist/server.js' } };
     expect(backendUpstreams(watt, 3000)).toBe('    reverse_proxy localhost:3000');
+  });
+});
+
+describe('Caddy is reloaded only when a site changed', () => {
+  it('writes a site file through a comparison and marks it for reload', async () => {
+    const executor = new FakeRemoteExecutor();
+    const config = {
+      ssh: { host: '1.2.3.4', user: 'deploy', port: 22 },
+      servers: { default: { host: '1.2.3.4', user: 'deploy', port: 22 } },
+      remotePath: '/var/www/app',
+      nodeVersion: 'lts',
+      apps: [],
+    } as unknown as ShipnodeConfig;
+    const caddy = new CaddyService(executor, config);
+    await caddy.configureFrontend({ name: 'site', appType: 'frontend', domain: 'example.com' } as unknown as ShipnodeApp);
+    const write = executor.getLastCommand()?.command ?? '';
+    expect(write).toContain('cmp -s - /etc/caddy/conf.d/site.caddy');
+    expect(write).toContain(`touch ${CADDY_DIRTY_MARKER}`);
+    // The file is written in the branch taken when the comparison fails.
+    expect(write.indexOf('cmp -s')).toBeLessThan(write.indexOf('tee /etc/caddy/conf.d/site.caddy'));
+
+    await caddy.reload();
+    const reload = executor.getLastCommand()?.command ?? '';
+    expect(reload).toContain(`[ -e ${CADDY_DIRTY_MARKER} ]`);
+    expect(reload).toContain(`systemctl reload caddy && $SUDO rm -f ${CADDY_DIRTY_MARKER}`);
   });
 });

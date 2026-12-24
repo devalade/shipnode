@@ -106,7 +106,7 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
       {
         name: 'autoscale',
         signature: 'autoscale(options: { min: number; max: number; load: number; replaceAfter?: number }): BackendResource',
-        summary: 'Let shipnode autoscale move the provider fleet between min and max servers to keep the 5-minute load per core near load percent.',
+        summary: 'Let shipnode autoscale move the provider fleet between min and max servers to keep the load per core near load percent.',
       },
       {
         name: 'connect',
@@ -253,7 +253,7 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
       {
         name: 'autoscale',
         signature: 'autoscale(options: { min: number; max: number; load: number; replaceAfter?: number }): FrontendResource',
-        summary: 'Let shipnode autoscale move the provider fleet between min and max servers to keep the 5-minute load per core near load percent.',
+        summary: 'Let shipnode autoscale move the provider fleet between min and max servers to keep the load per core near load percent.',
       },
       {
         name: 'connect',
@@ -350,7 +350,7 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
       {
         name: 'autoscale',
         signature: 'autoscale(options: { min: number; max: number; load: number; replaceAfter?: number }): WorkerResource',
-        summary: 'Let shipnode autoscale move the provider fleet between min and max servers to keep the 5-minute load per core near load percent.',
+        summary: 'Let shipnode autoscale move the provider fleet between min and max servers to keep the load per core near load percent.',
       },
       {
         name: 'connect',
@@ -478,6 +478,11 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         name: 'databasePerApp',
         signature: 'databasePerApp(): PostgresResource',
         summary: 'Give each connected app its own role and database named after the app.',
+      },
+      {
+        name: 'tune',
+        signature: "tune(mode: 'shared' | 'dedicated' | 'off'): PostgresResource",
+        summary: 'Size PostgreSQL settings to the server. Default: dedicated when no app shares the server, shared otherwise.',
       },
     ],
   },

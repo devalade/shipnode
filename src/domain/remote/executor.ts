@@ -23,12 +23,17 @@ export interface ExecOptions {
    * stderr is merged into stdout, and line endings arrive as CRLF.
    */
   pty?: boolean;
+  /**
+   * The output is data for the caller to parse, not something to show. A
+   * process list or a config dump is long and can hold secrets.
+   */
+  quiet?: boolean;
 }
 
 export abstract class RemoteExecutor {
   abstract exec(command: string, options?: ExecOptions): Promise<ExecResult>;
 
-  async execOrThrow(command: string, options?: { timeout?: number }): Promise<void> {
+  async execOrThrow(command: string, options?: { timeout?: number; quiet?: boolean }): Promise<void> {
     const result = await this.exec(command, options);
     if (result.exitCode !== 0) {
       const detail = (result.stderr || result.stdout).trim();

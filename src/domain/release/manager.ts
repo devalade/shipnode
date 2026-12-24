@@ -99,11 +99,13 @@ export class DeployLock {
     const staleAfterSeconds = 3600;
 
     const result = await this.executor.exec(
-      `mkdir -p "${this.remotePath}/.shipnode" && ` +
       `acquire_lock() { ` +
       `  mkdir "${lockPath}" 2>/dev/null && date -u +%Y-%m-%dT%H:%M:%SZ > "${lockPath}/acquired" && echo "OK" && return 0; ` +
       `  return 1; ` +
       `}; ` +
+      // A folder that cannot be created is a server that was never set up for
+      // this project. It must not be reported as a deploy in progress.
+      `mkdir -p "${this.remotePath}/.shipnode" 2>/dev/null || { echo "NODIR"; exit 1; }; ` +
       `if acquire_lock; then true; ` +
       `elif [ -e "${lockPath}" ]; then ` +
       `  age=$(( $(date +%s) - $(stat -c %Y "${lockPath}" 2>/dev/null || echo 0) )); ` +
@@ -113,9 +115,17 @@ export class DeployLock {
       `    echo "LOCKED:$age"; exit 1; ` +
       `  fi; ` +
       `else ` +
-      `  echo "LOCKED:0"; exit 1; ` +
+      `  echo "NODIR"; exit 1; ` +
       `fi`,
     );
+
+    if (result.stdout.startsWith('NODIR')) {
+      throw new LockError(
+        `Cannot write to ${this.remotePath} on the server. ` +
+        `Run 'shipnode setup' first: it creates this folder for the deploy user. ` +
+        `If the project was renamed, the folder still has the old name.`,
+      );
+    }
 
     if (result.stdout.startsWith('LOCKED:')) {
       const age = result.stdout.split(':')[1];

@@ -167,6 +167,7 @@ Configs are written with `defineConfig([...resources], options)`. Every method r
 | `.database(name)` | postgres | Name of the role and database apps get (default: the resource name) |
 | `.databasePerApp()` | postgres | Give each connected app its own role and database |
 | `.backup(opts)` | postgres | S3 / R2 backups (snapshot or incremental restic) |
+| `.tune(mode)` | postgres | `'shared'`, `'dedicated'` or `'off'`. PostgreSQL settings sized to the server's memory and cores. Without it: `dedicated` when no app runs on the same server, `shared` otherwise |
 | `.image(ref)`, `.port(n)`, `.env(record)`, `.volumes(mounts)`, `.command(cmd)`, `.healthCheck(cmd)` | accessory | Docker settings |
 
 **Workspace** — the second argument of `defineConfig`

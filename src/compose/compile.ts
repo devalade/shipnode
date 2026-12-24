@@ -1004,6 +1004,7 @@ function compileAccessory(
   secrets: SecretsMode,
   apps: ReadonlyArray<AppResource>,
   passwords: Readonly<Record<string, string>> | undefined,
+  sharesServer: boolean,
 ): AccessoryConfig {
   const def = accessory.definition;
   switch (def.service) {
@@ -1042,6 +1043,10 @@ function compileAccessory(
         env: { POSTGRES_PASSWORD: resolved.password },
         healthCheck: { command: 'pg_isready -U postgres' },
       };
+      const tune = def.tune ?? (sharesServer ? 'shared' : 'dedicated');
+      if (tune !== 'off') {
+        config.postgresTuning = tune;
+      }
       if (!resolved.unresolved && resolved.password.length > 0) {
         const roles = resolved.database !== undefined
           ? [resolved.database]
@@ -1291,6 +1296,9 @@ export function compileComposition(
     const appIds: string[] = [];
     const reportedBalancers = new Set<string>();
     const crossServerConsumers = new Map<string, Set<string>>();
+    /** Servers that run at least one app; a database there shares its memory. */
+    const busyServers = new Set<string>();
+    let appServersKnown = true;
     for (const resource of graph.resources) {
       if (resource.kind !== 'app') {
         continue;
@@ -1298,6 +1306,17 @@ export function compileComposition(
       validateReplicas(resource, fleets, issues);
       const on = resolveAppOn(resource, serverResources, fleets, issues);
       const appServers = appServerNames(resource, serverResources, fleets);
+      if (appServers === undefined) {
+        // A fleet with no servers yet cannot hold the database's server either.
+        const target = resource.definition.on;
+        if (!(isResource(target) && target.kind === 'fleet')) {
+          appServersKnown = false;
+        }
+      } else {
+        for (const server of appServers) {
+          busyServers.add(server);
+        }
+      }
       const onFleet = resource.definition.on;
       const skipMinReplicas =
         appServers === undefined &&
@@ -1416,6 +1435,8 @@ export function compileComposition(
         secrets,
         appResources,
         passwords,
+        // Alone on its server only when every app's servers are known and none is this one.
+        on === undefined || !appServersKnown || busyServers.has(on),
       );
       if (resource.definition.service === 'postgres' && resource.definition.backup !== undefined) {
         if (backedUp !== undefined) {

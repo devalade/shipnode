@@ -110,7 +110,7 @@ Every method returns a new value and leaves the one it was called on unchanged, 
 | `backend(name)` | A Node.js app supervised by PM2, watt or orange | `.source`, `.on`, `.connect`, `.port`, `.domain`, `.healthCheck`, `.zeroDowntime`, `.blueGreenRetention`, `.start`, `.instances`, `.maxMemory`, `.process`, `.env`, `.prebuilt`, `.watt`, `.orange`, `.caddy`, `.plainHttp`, `.envFile`, `.sharedDirs`, `.sharedFiles`, `.keepReleases`, `.preDeploy`, `.postDeploy`, `.beforeFleet`, `.afterFleet` |
 | `frontend(name)` | Static files served by Caddy | `.source`, `.on`, `.connect`, `.domain`, `.buildDir`, `.env`, `.caddy`, `.plainHttp`, `.envFile`, `.sharedDirs`, `.sharedFiles`, `.keepReleases`, `.preDeploy`, `.postDeploy`, `.beforeFleet`, `.afterFleet` |
 | `worker(name)` | A long-running process without a port | `.source`, `.on`, `.connect`, `.start`, `.instances`, `.maxMemory`, `.placement`, `.env`, `.envFile`, `.sharedDirs`, `.sharedFiles`, `.keepReleases`, `.preDeploy`, `.postDeploy`, `.beforeFleet`, `.afterFleet` |
-| `postgres(name)` | PostgreSQL in Docker on one server | `.on`, `.version` (default 17), `.password` (generated on the server without it), `.port` (default 5432), `.backup` |
+| `postgres(name)` | PostgreSQL in Docker on one server | `.on`, `.version` (default 17), `.password` (generated on the server without it), `.port` (default 5432), `.backup`, `.tune` |
 | `redis(name)` | Redis in Docker on one server | `.on`, `.version` (default 7), `.password` (generated on the server without it), `.port` (default 6379) |
 | `accessory(name)` | Any other Docker image | `.on`, `.version`, `.image`, `.port`, `.env`, `.volumes`, `.command`, `.healthCheck` |
 
@@ -237,6 +237,35 @@ Options when you need them:
 | `.password(process.env.DB_PASSWORD)` | Use your own password. Apps then log in as the `postgres` superuser unless you also call `.database()`. Change the value and the next deploy rotates it |
 
 Switching an existing database from `.password()` to the short form changes the role and database apps use. Data in the old `postgres` database is not moved; dump and restore it first.
+
+## Database settings and restarts
+
+PostgreSQL ships with settings for a machine with almost no memory: 128 MB of shared buffers, whatever the server has. `postgres()` starts it with settings computed on the server it runs on.
+
+| Setting | A server shared with apps | A server for the database only |
+|---|---|---|
+| Memory PostgreSQL plans for | Half of the server | All of the server |
+| `shared_buffers` | 1/8 of the server's memory | 1/4 |
+| `effective_cache_size` | 3/8 | 3/4 |
+| `maintenance_work_mem` | 1/32, at most 2 GB | 1/16, at most 2 GB |
+| `work_mem` | From 4 MB to 64 MB, by memory | Same rule, twice the memory |
+| `random_page_cost`, `effective_io_concurrency` | 1.1 and 200, for SSD disks | Same |
+| `min_wal_size`, `max_wal_size` | 512 MB and 2 GB | Same |
+| Parallel workers | One per core, never fewer than PostgreSQL's defaults | Same |
+
+On a 4 GB server shared with an app this gives `shared_buffers=476MB`. No value is ever set below PostgreSQL's own default.
+
+ShipNode picks the column: the second one when no app runs on the database's server, the first one otherwise. To choose yourself:
+
+```ts
+postgres().tune('dedicated')  // plan for the whole server
+postgres().tune('shared')     // plan for half of it
+postgres().tune('off')        // PostgreSQL's own defaults
+```
+
+How much this helps depends on your data. On a 4 GB server with 1.5 GB of data we measured no real difference from the defaults; see the [benchmarks](/docs/benchmarks/). PostgreSQL's defaults are known to hold it back on servers with more memory and more data. We have not measured that case yet.
+
+**A deploy does not restart the database.** The container of a database, a cache or any `accessory()` is replaced only when its image or one of its settings changed. A deploy that changes only your app prints `shipnode-database is unchanged, left running`, and open connections stay open. Resizing the server changes the computed settings, so the next deploy restarts the database once with the new ones.
 
 ## Sharing a database across servers
 

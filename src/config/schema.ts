@@ -151,6 +151,7 @@ export const AccessoryConfigSchema = z.preprocess(
     init: z.object({
       command: z.string().min(1, 'Accessory init command is required'),
     }).optional(),
+    postgresTuning: z.enum(['shared', 'dedicated']).optional(),
   }),
 );
 

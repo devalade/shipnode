@@ -59,6 +59,8 @@ export class BackendStrategy implements DeploymentStrategy {
       return;
     }
 
+    await this.assertPackageJson();
+
     const excludes = [...RSYNC_DEFAULT_EXCLUDES];
     const ignoreFile = resolve(this.cwd, '.shipnodeignore');
     const hasIgnoreFile = await pathExists(ignoreFile);
@@ -75,6 +77,27 @@ export class BackendStrategy implements DeploymentStrategy {
       excludes,
       excludeFrom: hasIgnoreFile ? ignoreFile : undefined,
     });
+  }
+
+  /**
+   * The folder ShipNode runs in is uploaded and installed from its
+   * package.json. Without one the install fails on the server, after the
+   * upload, with an error from the package manager. Say it here instead.
+   */
+  private async assertPackageJson(): Promise<void> {
+    // A folder that does not exist fails in the upload, with its own message.
+    if (!(await pathExists(this.cwd)) || (await pathExists(resolve(this.cwd, 'package.json')))) return;
+    const lines = [`No package.json in ${this.cwd}. ShipNode uploads this folder and installs from its package.json.`];
+    const root = this.app.appRoot;
+    if (root !== undefined && (await pathExists(resolve(this.cwd, root, 'package.json')))) {
+      lines.push(
+        `.source('${root}') is for an app inside a monorepo, where the package.json and lockfile of the workspace are in this folder.`,
+        `For an app on its own, move the config into ${root}/, remove .source(), and run shipnode there.`,
+      );
+    } else {
+      lines.push('Run shipnode from the folder that holds your package.json.');
+    }
+    throw new DeployError(lines.join('\n'), 'stage');
   }
 
   private async stagePrebuilt(ctx: StrategyContext): Promise<void> {

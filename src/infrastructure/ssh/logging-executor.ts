@@ -1,20 +1,31 @@
 import chalk from 'chalk';
-import { RemoteExecutor } from '../../domain/remote/executor.js';
+import { RemoteExecutor, type ExecOptions } from '../../domain/remote/executor.js';
 import type { ExecResult } from '../../shared/types.js';
+
+/**
+ * Hides the password of any URL with credentials (`postgres://user:pass@host`).
+ * Deploy output ends up in terminals, CI logs and chat messages.
+ */
+export function maskSecrets(line: string): string {
+  return line.replace(/([a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]*):[^\s@'"]+@/gi, '$1:***@');
+}
 
 export class LoggingExecutor extends RemoteExecutor {
   constructor(private inner: RemoteExecutor) { super(); }
 
-  async exec(command: string, options?: { timeout?: number }): Promise<ExecResult> {
+  async exec(command: string, options?: ExecOptions): Promise<ExecResult> {
     const result = await this.inner.exec(command, options);
+    if (options?.quiet === true) {
+      return result;
+    }
     if (result.stdout) {
       for (const line of result.stdout.split('\n')) {
-        if (line.trim()) process.stdout.write(chalk.dim('  remote: ' + line) + '\n');
+        if (line.trim()) process.stdout.write(chalk.dim('  remote: ' + maskSecrets(line)) + '\n');
       }
     }
     if (result.stderr) {
       for (const line of result.stderr.split('\n')) {
-        if (line.trim()) process.stderr.write(chalk.yellow('  remote: ' + line) + '\n');
+        if (line.trim()) process.stderr.write(chalk.yellow('  remote: ' + maskSecrets(line)) + '\n');
       }
     }
     return result;
