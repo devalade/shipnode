@@ -126,6 +126,7 @@ function fake(
     firewall: (name) => record(`firewall:${name}`, undefined),
     deploy: (app, name) => record(`deploy:${app}:${name}`, undefined),
     rebalance: (app) => record(`rebalance:${app}`, undefined),
+    drain: (server) => record(`drain:${server.name}`, undefined),
     confirm: () => record('confirm', true),
     log: () => Effect.void,
   };

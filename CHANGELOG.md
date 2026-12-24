@@ -9,6 +9,7 @@ All notable changes to `@devalade/shipnode` will be documented here.
 - **PgBouncer next to every `postgres()`.** Connected apps get `DATABASE_POOL_URL` beside `DATABASE_URL`: same login, port 6432, transaction pooling. `DATABASE_URL` is unchanged. `.pool(false)` leaves the pooler out (ADR 0035).
 - `shipnode init` writes `postgres().version('18')`, so new projects start on PostgreSQL 18 and stay on it. The default of a bare `postgres()` is still 17, so existing databases do not move (ADR 0034).
 - `shipnode deploy` refuses to run as root into a project folder another user owns, and names the user to connect as. Before, it worked once and left root-owned release folders that broke the next deploy.
+- **Autoscale no longer drops requests.** Servers join and leave the balancer through fixed slots mapped in `/etc/hosts`, and a leaving server is drained first, so Caddy is not reloaded (ADR 0037).
 - **A deploy no longer drops requests.** Blue-green deploys and rollbacks move traffic by a marker file that Caddy reads on each request, instead of reloading Caddy. In our test every deploy used to lose 2 requests on closed connections; now none (ADR 0036). The first deploy after upgrading reloads Caddy one last time.
 - `shipnode accessory queries <name>` lists the queries a `postgres()` spent the most time on. Query tracking (`pg_stat_statements`) is on for every tuned `postgres()` (ADR 0034).
 - `.instances('max')`: one copy of a backend or worker per CPU core, counted on each server at deploy (ADR 0033).

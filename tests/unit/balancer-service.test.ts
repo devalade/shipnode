@@ -50,11 +50,14 @@ describe('applyBalancer', () => {
     expect(connect).toHaveBeenCalledWith(config.servers['web-a']);
 
     const commands = executor.getHistory().map((entry) => entry.command);
-    expect(commands).toHaveLength(3);
+    expect(commands).toHaveLength(5);
     expect(commands[0]).toContain('/etc/caddy/conf.d/api-balancer.caddy');
-    expect(commands[0]).toContain('reverse_proxy 127.0.0.1:8480 10.0.0.2:8480');
-    expect(commands[1]).toContain('sudo -u caddy caddy validate');
-    expect(commands[2]).toContain('systemctl reload caddy');
+    expect(commands[0]).toContain('reverse_proxy shipnode-api-1:8480 shipnode-api-2:8480 {');
+    // The slots are mapped to the replicas in /etc/hosts before Caddy loads the site.
+    expect(commands[1]).toContain("sed -n '/^# shipnode-balancer api begin$/");
+    expect(commands[2]).toContain("'127.0.0.1 shipnode-api-1' '10.0.0.2 shipnode-api-2'");
+    expect(commands[3]).toContain('sudo -u caddy caddy validate');
+    expect(commands[4]).toContain('systemctl reload caddy');
     expect(close).toHaveBeenCalledTimes(1);
   });
 

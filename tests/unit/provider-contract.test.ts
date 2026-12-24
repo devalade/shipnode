@@ -151,6 +151,7 @@ describe('scale through a provider that is not Hetzner', () => {
         firewall: (name) => note(`firewall:${name}`),
         deploy: (app, name) => note(`deploy:${app}:${name}`),
         rebalance: (app) => note(`rebalance:${app}`),
+        drain: (server) => note(`drain:${server.name}`),
         confirm: (message) => Effect.sync(() => { asked.push(message); return false; }),
         log: () => Effect.void,
       },

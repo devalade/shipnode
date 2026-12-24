@@ -52,6 +52,6 @@ Hetzner CPX22, 500 POST requests per second over HTTP/1.1 keep-alive for 60 s, o
 
 ## Still open
 
-A reload still loses a request or two when it happens under load. It happens on the first deploy after upgrading, when a server is added to or removed from a balancer (so in autoscale), and when the domain, the instance count or the Caddy snippets change. Three forced reloads of the balancer under 200 requests per second lost 2 requests and returned one 502 over HTTP/1.1, and failed requests over HTTP/2 as well.
+A reload still loses a request or two when it happens under load. It happens on the first deploy after upgrading, when a server is added to or removed from a balancer (fixed in ADR 0037), and when the domain, the instance count or the Caddy snippets change. Three forced reloads of the balancer under 200 requests per second lost 2 requests and returned one 502 over HTTP/1.1, and failed requests over HTTP/2 as well.
 
 The marker lives in `/etc/caddy/shipnode-live`. `prune` does not remove it; a stale one is overwritten by the app's next first deploy.

@@ -21,6 +21,8 @@ export async function applyBalancer(
   try {
     const caddy = new CaddyService(executor, config);
     await caddy.configureBalancer(app);
+    // Before the reload, so every slot name resolves when the site is loaded.
+    await caddy.assignBalancerSlots(app);
     // As the caddy user, not root: validating opens every log file the config
     // names, and a new site's log created by root (mode 600) cannot be opened
     // by the service, so the reload that follows fails with "permission denied".

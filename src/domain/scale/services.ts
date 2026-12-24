@@ -19,6 +19,8 @@ export class ScaleOps extends Context.Service<ScaleOps, {
    */
   readonly markReady: (server: ProvidedServer, fleet: ProviderFleet) => Effect.Effect<void, ScaleFailed>;
   readonly destroy: (server: ProvidedServer, fleet: ProviderFleet) => Effect.Effect<void, ScaleFailed>;
+  /** Take a server about to be deleted out of its balancers' rotation and wait for its requests. Never fails: a dead server has nothing to drain. */
+  readonly drain: (server: ProvidedServer, fleet: ProviderFleet) => Effect.Effect<void>;
   /** Whether the fleet's provider can store the dead-pass count. */
   readonly canCountSilence: (fleet: ProviderFleet) => Effect.Effect<boolean, ScaleFailed>;
   /** Store the dead-pass count of a server at the provider; 0 removes it. */

@@ -6,6 +6,8 @@ import { readProviderState, withFleet, writeProviderState, type ProviderServer }
 import { fetchHostKey } from '../../infrastructure/ssh/host-key.js';
 import { SshConnection } from '../../infrastructure/ssh/connection.js';
 import { applyBalancer } from '../../services/balancer.service.js';
+import { drainReplicaCommand } from '../../services/caddy.service.js';
+import { DRAIN_SECONDS } from '../deploy/retention.js';
 import { applyFirewall } from '../../services/firewall.service.js';
 import type { SshConfig } from '../../shared/types.js';
 import { confirm } from '../../cli/prompt.js';
@@ -181,6 +183,29 @@ export function liveScaleOps(input: LiveScaleInput): ScaleOps['Service'] {
             await opened.session.destroy(server);
           })),
       ),
+
+    drain: (server, fleet) =>
+      Effect.promise(async () => {
+        if (server.host === undefined) {
+          return;
+        }
+        const { identityFile, user } = fleet.provider.ssh;
+        try {
+          const { executor, close } = await connect({
+            host: server.host,
+            port: 22,
+            user,
+            ...(identityFile === undefined ? {} : { identityFile: expandHome(identityFile) }),
+          });
+          try {
+            await executor.exec(drainReplicaCommand(DRAIN_SECONDS), { quiet: true });
+          } finally {
+            close();
+          }
+        } catch {
+          // Unreachable: it serves nothing, so there is nothing to wait for.
+        }
+      }),
 
     saveState: (fleet, servers) =>
       attempt('save state', undefined, async () => {

@@ -66,7 +66,7 @@ A steady 400 requests per second to `/work` for 24 minutes, starting on two serv
 | 24:00 | The load stops |
 | 29:04 | The pass measures 37% load and deletes the third server |
 
-In those 24 minutes 575,919 requests were answered, all with status 200. Three more were lost on a connection that the balancer closed while it reloaded to add the third server. Adding or removing a server is the one step that still reloads the balancer.
+In those 24 minutes 575,919 requests were answered, all with status 200. Three more were lost on a connection that the balancer closed while it reloaded to add the third server. That was before servers could join and leave without a reload. In a later run, a server was added and removed under 100 POST requests per second: 53,999 and 19,999 requests answered, none lost.
 
 Before this release, `autoscale` read only the 5-minute load. The same run then decided after 4 minutes, and the third server took traffic after 6 min 27 s.
 

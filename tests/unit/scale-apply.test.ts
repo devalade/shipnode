@@ -89,6 +89,7 @@ function fakeOps(setup: Setup = {}): { ops: ScaleOps['Service']; calls: string[]
     firewall: (name) => step(`firewall:${name}`, undefined),
     deploy: (app, name) => step(`deploy:${app}:${name}`, undefined),
     rebalance: (app) => step(`rebalance:${app}`, undefined),
+    drain: (server) => step(`drain:${server.name}`, undefined),
     confirm: (message) => {
       asked.push(message);
       calls.push('confirm');
@@ -308,7 +309,7 @@ describe('applyScale: scale down', () => {
 
     expect(states).toEqual([NAMES([1, 2])]);
     const trimmed = calls.filter((call) => call !== 'placements');
-    expect(trimmed).toEqual(['saveState', 'rebalance:api', 'rebalance:worker', 'destroy:shop-web-3']);
+    expect(trimmed).toEqual(['saveState', 'drain:shop-web-3', 'rebalance:api', 'rebalance:worker', 'destroy:shop-web-3']);
     expect(report.removed).toEqual(NAMES([3]));
     expect(report.left).toEqual([]);
     expect(report.orphaned).toEqual([]);

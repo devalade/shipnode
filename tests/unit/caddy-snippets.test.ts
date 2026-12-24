@@ -271,7 +271,7 @@ describe('managed balancer Caddy output', () => {
 
     const command = executor.getLastCommand()?.command ?? '';
     expect(command).toContain('$SUDO tee /etc/caddy/conf.d/api-balancer.caddy');
-    expect(command).toContain('reverse_proxy 127.0.0.1:8480 10.0.0.2:8480');
+    expect(command).toContain('reverse_proxy shipnode-api-1:8480 shipnode-api-2:8480 {');
     expect(command).not.toContain('reload caddy');
     expect(command).not.toContain('# shipnode project:');
   });

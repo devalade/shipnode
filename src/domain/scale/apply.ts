@@ -214,6 +214,11 @@ export function applyScale(input: ApplyScaleInput): Effect.Effect<ScaleReport, S
     // A server that left the fleet must leave the balancer before it is deleted,
     // whether or not the user asked for deploys. New servers only join a
     // balancer once they are set up and deployed.
+    if (removing) {
+      for (const server of plan.remove) {
+        yield* ops.drain(server, fleet);
+      }
+    }
     if (options.deploy || removing) {
       for (const app of fleet.apps) {
         if (creating || removing || finishing || changedApps.has(app.name)) {

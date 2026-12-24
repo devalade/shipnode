@@ -145,8 +145,22 @@ export function generateFleetCaddyfile(
       ? `        reverse_proxy localhost:${options.upstream}`
       : backendProxy(app, options.upstream, '        ');
 
+  const drain = options.balanced === true && balancerChecksHealth(app)
+    ? `    @draining {
+        file {
+            root ${CADDY_LIVE_DIR}
+            try_files /draining
+        }
+        path ${app.healthCheck.path}
+    }
+    handle @draining {
+        respond 503
+    }
+`
+    : '';
+
   return `${address} {
-    handle {
+${drain}    handle {
 ${body}
     }
 
@@ -156,6 +170,117 @@ ${body}
         output file /var/log/caddy/${app.name}.log
     }
 ${append}}`;
+}
+
+/** The file whose presence makes a replica fail the balancer's health check, so it gets no new requests. */
+export const DRAINING_MARKER = `${CADDY_LIVE_DIR}/draining`;
+
+/** An address no connection can be opened to: the kernel refuses it at once. An empty slot points here. */
+export const EMPTY_SLOT_ADDRESS = '255.255.255.255';
+
+/** True when the balancer checks each replica's health itself, which slots need. */
+function balancerChecksHealth(app: ShipnodeApp): boolean {
+  return app.healthCheck.enabled === true && app.healthCheck.strict !== false;
+}
+
+/**
+ * How many upstream slots an app's balancer has, or undefined when it lists
+ * its replicas directly.
+ *
+ * A slot is a fixed host name in the balancer's site, mapped to a replica (or
+ * to nothing) in /etc/hosts. Adding or removing a server then changes the
+ * hosts file, not the site, so Caddy is not reloaded and no connection is
+ * closed (ADR-0037). An empty slot fails its health check and gets no traffic,
+ * which is why slots need the health check.
+ */
+export function balancerSlots(config: ShipnodeConfig, app: ShipnodeApp): number | undefined {
+  if (!balancerChecksHealth(app)) {
+    return undefined;
+  }
+  return Math.max(fleetReplicas(config, app).length, app.autoscale?.max ?? 0);
+}
+
+/** The host name of slot `index` (from 1) of an app's balancer. */
+export function slotHost(app: ShipnodeApp, index: number): string {
+  return `shipnode-${app.name}-${index}`;
+}
+
+/**
+ * Put `addresses` into `slots` slots. A replica already in a slot stays there,
+ * so its connections are left alone; a new one takes the lowest free slot.
+ * `current` is what the hosts file holds now: one address or null per slot.
+ */
+export function assignSlots(current: (string | null)[], addresses: string[], slots: number): (string | null)[] {
+  const wanted = new Set(addresses);
+  const next: (string | null)[] = [];
+  for (let index = 0; index < slots; index += 1) {
+    const held = current[index] ?? null;
+    next.push(held !== null && wanted.has(held) && !next.includes(held) ? held : null);
+  }
+  for (const address of addresses) {
+    if (!next.includes(address)) {
+      const free = next.indexOf(null);
+      if (free === -1) {
+        throw new Error(`The balancer has ${slots} slots but ${addresses.length} replicas`);
+      }
+      next[free] = address;
+    }
+  }
+  return next;
+}
+
+/** Seconds for the balancer's health check (every 2 s) to see a draining replica and stop choosing it. */
+const DRAIN_NOTICE_SECONDS = 6;
+
+/**
+ * Shell, run on a replica about to be deleted: fail the balancer's health
+ * check so it gets no new requests, then wait for the ones in flight.
+ */
+export function drainReplicaCommand(inFlightSeconds: number): string {
+  return (
+    `SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; ` +
+    `$SUDO mkdir -p ${CADDY_LIVE_DIR} && $SUDO touch ${DRAINING_MARKER} && sleep ${DRAIN_NOTICE_SECONDS + inFlightSeconds}`
+  );
+}
+
+const hostsBegin = (app: ShipnodeApp): string => `# shipnode-balancer ${app.name} begin`;
+const hostsEnd = (app: ShipnodeApp): string => `# shipnode-balancer ${app.name} end`;
+
+/** The slot addresses in the hosts block printed by `readSlotsCommand`. */
+export function parseSlots(app: ShipnodeApp, block: string, slots: number): (string | null)[] {
+  const found: (string | null)[] = Array.from({ length: slots }, () => null);
+  for (const line of block.split('\n')) {
+    const [address, name] = line.trim().split(/\s+/);
+    const index = name?.startsWith(`shipnode-${app.name}-`) === true ? Number(name.slice(`shipnode-${app.name}-`.length)) : Number.NaN;
+    if (address !== undefined && Number.isInteger(index) && index >= 1 && index <= slots && address !== EMPTY_SLOT_ADDRESS) {
+      found[index - 1] = address;
+    }
+  }
+  return found;
+}
+
+export function readSlotsCommand(app: ShipnodeApp): string {
+  return `sed -n '/^${hostsBegin(app)}$/,/^${hostsEnd(app)}$/p' /etc/hosts`;
+}
+
+/**
+ * Shell that rewrites the app's block in /etc/hosts. The file is written in
+ * place, so Caddy sees the change on its next lookup. Cloud images rebuild
+ * /etc/hosts from a template at boot, so the template gets the same block.
+ */
+export function writeSlotsCommand(app: ShipnodeApp, assigned: (string | null)[]): string {
+  const lines = [
+    hostsBegin(app),
+    ...assigned.map((address, index) => `${address ?? EMPTY_SLOT_ADDRESS} ${slotHost(app, index + 1)}`),
+    hostsEnd(app),
+  ];
+  const block = lines.map((line) => `'${line}'`).join(' ');
+  return (
+    `SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; ` +
+    `for f in /etc/hosts /etc/cloud/templates/hosts.debian.tmpl; do [ -f "$f" ] || continue; ` +
+    `tmp=$(mktemp) && sed '/^${hostsBegin(app)}$/,/^${hostsEnd(app)}$/d' "$f" > "$tmp" && ` +
+    `printf '%s\\n' ${block} >> "$tmp" && $SUDO sh -c "cat '$tmp' > '$f'"; rm -f "$tmp"; done`
+  );
 }
 
 /** Upstream addresses the managed balancer proxies to, in replica order. */
@@ -304,11 +429,31 @@ export class CaddyService {
     await this.writeSite(app.name, generateFrontendCaddyfile(app, servePath));
   }
 
+  /**
+   * Writes the balancer's site. With slots it names the slots, so it stays the
+   * same when servers come and go; `assignBalancerSlots` maps them to replicas.
+   */
   async configureBalancer(app: ShipnodeApp): Promise<void> {
+    const slots = balancerSlots(this.config, app);
+    const upstreams = slots === undefined
+      ? balancerUpstreams(this.config, app)
+      : Array.from({ length: slots }, (_, index) => `${slotHost(app, index + 1)}:${BALANCED_FLEET_PORT}`);
     await this.writeSite(
       `${app.name}-balancer`,
-      balancerProjectHeader(this.config.project) + generateBalancerCaddyfile(app, balancerUpstreams(this.config, app)),
+      balancerProjectHeader(this.config.project) + generateBalancerCaddyfile(app, upstreams),
     );
+  }
+
+  /** Maps the balancer's slots to the replicas the config has now. Nothing without slots. */
+  async assignBalancerSlots(app: ShipnodeApp): Promise<void> {
+    const slots = balancerSlots(this.config, app);
+    if (slots === undefined) {
+      return;
+    }
+    const addresses = balancerUpstreams(this.config, app).map((upstream) => upstream.slice(0, upstream.lastIndexOf(':')).replace(/^\[|\]$/g, ''));
+    const current = await this.executor.exec(readSlotsCommand(app), { quiet: true });
+    const assigned = assignSlots(parseSlots(app, current.stdout, slots), addresses, slots);
+    await this.executor.execOrThrow(writeSlotsCommand(app, assigned));
   }
 
   /**
