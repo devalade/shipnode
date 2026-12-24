@@ -75,7 +75,7 @@ describe('init — generated config', () => {
           "  backend('shop')",
           '    .port(3000)',
           "    .domain('api.example.com')",
-          '    .connect(postgres(), redis()),',
+          "    .connect(postgres().version('18'), redis()),",
           ']);',
           '',
         ].join('\n'),

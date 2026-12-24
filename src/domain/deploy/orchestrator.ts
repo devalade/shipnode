@@ -4,7 +4,7 @@ import type { ShipnodeConfig, ShipnodeApp, Pm2App, HookContext } from '../../sha
 import type { RemoteExecutor } from '../remote/executor.js';
 import type { FileTransport } from '../remote/transport.js';
 import { RsyncTransport } from '../../infrastructure/ssh/rsync.js';
-import { ReleaseManager, DeployLock } from '../release/manager.js';
+import { ReleaseManager, DeployLock, assertDeployUserOwnsPath } from '../release/manager.js';
 import { HealthCheckService } from '../../services/health.service.js';
 import { CaddyService } from '../../services/caddy.service.js';
 import { AccessoryService } from '../../services/accessory.service.js';
@@ -101,6 +101,7 @@ export class DeployOrchestrator {
 
     this.emit({ type: 'deploy:start', release });
 
+    await assertDeployUserOwnsPath(this.executor, this.config.remotePath);
     await this.lock.acquire();
 
     try {

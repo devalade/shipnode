@@ -69,3 +69,9 @@ We did not run PlanetScale's own benchmark and make no claim of being as fast as
 With PlanetScale's tools (sysbench `oltp_read_only`, sysbench-tpcc) on 4 vCPU and 16 GB with data larger than memory, these settings gave 6% (18.7) and 9% (19.0) more queries per second on the TPCC-like workload, and 2% (18.7) and 7% (19.0) fewer on pure reads, against PostgreSQL's defaults. Query tracking is part of the read cost. Raw output and limits: `bench/results/postgres-18-19.txt`.
 
 Open: whether the read cost on 19 comes from tracking alone or also from another setting has not been isolated.
+
+## Version for new projects (2026-12-24)
+
+Decided by the maintainer: "pin 18 for new projects".
+
+`shipnode init` writes `postgres().version('18')`. A bare `postgres()` keeps its default of 17: PostgreSQL 18 cannot open a data folder written by 17, so changing the default would break every existing database on its next deploy. 18 was chosen over 19 because 19.0 was one month old.

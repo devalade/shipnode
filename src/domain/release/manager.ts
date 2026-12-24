@@ -1,6 +1,26 @@
 import type { ReleaseRecord } from '../../shared/types.js';
 import type { RemoteExecutor } from '../../domain/remote/executor.js';
-import { LockError } from '../../shared/errors.js';
+import { DeployError, LockError } from '../../shared/errors.js';
+
+/**
+ * Refuse to deploy as root into a folder another user owns. Root can write
+ * there, so the deploy would work once and leave root-owned release folders
+ * that the owner's next deploy cannot touch.
+ */
+export async function assertDeployUserOwnsPath(executor: RemoteExecutor, remotePath: string): Promise<void> {
+  const result = await executor.exec(
+    `[ "$(id -u)" = 0 ] && [ -d "${remotePath}" ] && stat -c %U "${remotePath}" || true`,
+    { quiet: true },
+  );
+  const owner = result.stdout.trim().split('\n').at(-1) ?? '';
+  if (owner === '' || owner === 'root' || !/^[a-z_][a-z0-9_-]*$/i.test(owner)) {
+    return;
+  }
+  throw new DeployError(
+    `${remotePath} belongs to '${owner}', but this deploy is connecting as root. ` +
+      `Set the server's SSH user to '${owner}' and deploy again.`,
+  );
+}
 
 export class ReleaseManager {
   constructor(

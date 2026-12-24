@@ -254,7 +254,8 @@ export function generateConfig(opts: ConfigOptions): string {
 
   const connected: string[] = [];
   if (opts.dbType === 'postgres') {
-    connected.push('postgres()');
+    // Pinned so a later change of ShipNode's default never moves an existing database.
+    connected.push("postgres().version('18')");
   } else if (opts.dbType === 'mysql') {
     connected.push(
       "accessory('mysql').image('mysql:8').port(3306)" +
