@@ -16,7 +16,7 @@ A managed service like PlanetScale is fast for four reasons. Only some are setti
 |---|---|
 | Local NVMe disks instead of network storage | Already true on the servers ShipNode targets (Hetzner and most VPS providers use local NVMe). Nothing to do |
 | Settings sized to the machine | ADR 0031, extended here |
-| A connection pooler (PgBouncer) in front | Not yet. See "Open" |
+| A connection pooler (PgBouncer) in front | Yes, since ADR 0035 |
 | Replicas for reads and failover | Not yet. One `postgres()` is one server |
 | Query insights | `pg_stat_statements` and `shipnode accessory queries`, added here |
 
@@ -61,5 +61,11 @@ We did not run PlanetScale's own benchmark and make no claim of being as fast as
 
 ## Open
 
-- **PgBouncer.** A fleet of many servers, each with several app processes and a pool of connections, can pass PostgreSQL's limit of 100 connections. A pooler fixes that. It does not make a single query faster, and in its useful mode (transaction pooling) session features such as `LISTEN`, advisory locks and `SET` stop working. Whether `DATABASE_URL` should go through it by default is the maintainer's choice.
+- **PgBouncer.** Done in ADR 0035: a pooler next to every `postgres()`, reached through `DATABASE_POOL_URL`. `DATABASE_URL` stays direct.
 - **Replicas and failover.**
+
+## Measured on PostgreSQL 18.7 and 19.0 (2026-12-24)
+
+With PlanetScale's tools (sysbench `oltp_read_only`, sysbench-tpcc) on 4 vCPU and 16 GB with data larger than memory, these settings gave 6% (18.7) and 9% (19.0) more queries per second on the TPCC-like workload, and 2% (18.7) and 7% (19.0) fewer on pure reads, against PostgreSQL's defaults. Query tracking is part of the read cost. Raw output and limits: `bench/results/postgres-18-19.txt`.
+
+Open: whether the read cost on 19 comes from tracking alone or also from another setting has not been isolated.

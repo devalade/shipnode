@@ -37,7 +37,7 @@ With the commands ShipNode generates, against Docker (PostgreSQL 19.0, PgBouncer
 - 300 clients with prepared statements ran for 5 seconds through the pooler with 0 failed transactions; the database held 20 connections.
 - A second run left both containers running.
 
-Not yet verified on a remote server through `shipnode deploy`.
+Verified on 2026-12-24 through `shipnode setup` and `shipnode deploy` on a Hetzner server: the app received `DATABASE_POOL_URL`, a query through it worked, a wrong password was refused, and 300 clients ran 101,022 transactions with 0 failed over 20 database connections. The same 300 clients on `DATABASE_URL` were refused at PostgreSQL's limit of 100. Raw output: `bench/results/postgres-18-19.txt`.
 
 ## Consequences
 

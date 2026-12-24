@@ -1,0 +1,38 @@
+PostgreSQL 18.7 and 19.0, ShipNode's settings against PostgreSQL's defaults
+2026-12-24. Method follows PlanetScale's published benchmarks (sysbench oltp_read_only and Percona sysbench-tpcc).
+
+Database: Hetzner CCX23 (4 dedicated vCPU, 16 GB, local NVMe), official postgres:18 / postgres:19 image, nothing else on it.
+Load: Hetzner CPX32 in the same location, sysbench 1.0.20. One pair of servers per version.
+Data: oltp_read_only 16 tables x 13,000,000 rows (49 GB); tpcc 10 tables, scale 30 (31 GB). Both larger than memory.
+Each round: restart PostgreSQL in that mode, oltp_read_only 50 connections range_size 100 (180 s warm-up, 300 s run),
+then tpcc 32 connections 300 s. Order: defaults, shipnode, defaults, shipnode.
+"shipnode" = the arguments postgresTuning('dedicated', <major>) produces. Not run through PgBouncer.
+
+pg18 defaults | oltp_read_only 50 conn: 42299 qps, 2643 tps, avg 18.91 ms, p99 48.34 ms | tpcc 32 conn: 20876 qps, 732 tps, avg 43.69 ms, p99 147.61 ms
+pg18 shipnode | oltp_read_only 50 conn: 40628 qps, 2539 tps, avg 19.68 ms, p99 48.34 ms | tpcc 32 conn: 22960 qps, 805 tps, avg 39.69 ms, p99 139.85 ms
+pg18 defaults | oltp_read_only 50 conn: 41140 qps, 2571 tps, avg 19.44 ms, p99 48.34 ms | tpcc 32 conn: 22943 qps, 803 tps, avg 39.80 ms, p99 137.35 ms
+pg18 shipnode | oltp_read_only 50 conn: 41294 qps, 2580 tps, avg 19.37 ms, p99 47.47 ms | tpcc 32 conn: 23498 qps, 823 tps, avg 38.85 ms, p99 137.35 ms
+pg19 defaults | oltp_read_only 50 conn: 49733 qps, 3108 tps, avg 16.08 ms, p99 42.61 ms | tpcc 32 conn: 22624 qps, 793 tps, avg 40.33 ms, p99 134.90 ms
+pg19 shipnode | oltp_read_only 50 conn: 45565 qps, 2847 tps, avg 17.55 ms, p99 47.47 ms | tpcc 32 conn: 25859 qps, 905 tps, avg 35.34 ms, p99 127.81 ms
+pg19 defaults | oltp_read_only 50 conn: 49299 qps, 3081 tps, avg 16.22 ms, p99 43.39 ms | tpcc 32 conn: 25249 qps, 882 tps, avg 36.25 ms, p99 121.08 ms
+pg19 shipnode | oltp_read_only 50 conn: 46354 qps, 2897 tps, avg 17.25 ms, p99 46.63 ms | tpcc 32 conn: 26338 qps, 921 tps, avg 34.71 ms, p99 125.52 ms
+
+Means of the two rounds (queries per second):
+  pg18  oltp_read_only  defaults 41,720   shipnode 40,961   (-2%)
+  pg18  tpcc            defaults 21,910   shipnode 23,229   (+6%)
+  pg19  oltp_read_only  defaults 49,516   shipnode 45,960   (-7%)
+  pg19  tpcc            defaults 23,937   shipnode 26,099   (+9%)
+
+SELECT 1, 200 times on one connection, from the load server (pgbench, three runs, average latency):
+  pg18  0.280 / 0.221 / 0.267 ms
+  pg19  0.164 / 0.189 / 0.186 ms
+
+Limits: two rounds per mode; the first tpcc round of each version is the lowest (cold cache), which favours "shipnode".
+The two versions ran on different servers, so part of the 18-to-19 gap can be the hardware.
+PlanetScale's own runs use 4 vCPU / 32 GB and about 300 GB / 500 GB of data; these numbers are not comparable with theirs.
+
+PgBouncer through a real deploy (shipnode setup + deploy of bench/app, CPX32, postgres:17, PgBouncer 1.26.2):
+  query with the app's DATABASE_POOL_URL: bench|bench|17.12
+  wrong password: FATAL: SASL authentication failed
+  300 clients through the pooler, 10 s: 101,022 transactions, 0 failed, 20 server connections
+  300 clients direct: FATAL: remaining connection slots are reserved... (max_connections 100)

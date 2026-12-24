@@ -103,6 +103,25 @@ On a larger server they do. A Hetzner CCX33 (8 dedicated vCPU, 32 GB, local NVMe
 
 That is 15% more writes and 8% more reads. The settings are sized to the server ([how](/docs/composition/#database-settings-and-restarts)), and they include query tracking, which costs about 4% of that. `fsync` and `synchronous_commit` stay on. We have not compared with any managed database service.
 
+### PostgreSQL 18 and 19
+
+The same comparison on the two newest versions, with the tools PlanetScale uses for its published benchmarks: sysbench `oltp_read_only` (50 connections) and Percona's TPCC-like test (32 connections). A Hetzner CCX23 (4 dedicated vCPU, 16 GB, local NVMe) runs PostgreSQL alone, with 49 GB and 31 GB of data, both larger than memory. A second server sends the load. Mean of two 5 minute runs, in queries per second:
+
+| Version | Workload | ShipNode's settings | PostgreSQL defaults |
+|---|---|---|---|
+| 18.7 | Read only | 40,961 | 41,720 |
+| 18.7 | TPCC-like (reads and writes) | 23,229 | 21,910 |
+| 19.0 | Read only | 45,960 | 49,516 |
+| 19.0 | TPCC-like (reads and writes) | 26,099 | 23,937 |
+
+The settings give 6% to 9% more on the mixed workload and cost 2% to 7% on pure reads. Part of that cost is query tracking, measured at about 4% above. A `SELECT 1` from the other server took 0.2 to 0.3 ms.
+
+Each version ran on its own server, so do not read the gap between 18 and 19 as exact. These numbers are not comparable with PlanetScale's: their test uses 32 GB of memory and six to ten times more data.
+
+### Connection pooling
+
+On a server deployed with ShipNode, 300 clients through [`DATABASE_POOL_URL`](/docs/composition/#connection-pooling) ran 101,022 transactions in 10 seconds with none failed, over 20 database connections. The same 300 clients on `DATABASE_URL` were refused: PostgreSQL allows 100 connections.
+
 ## How long things take
 
 | Step | Time |
