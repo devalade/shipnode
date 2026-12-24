@@ -1,0 +1,98 @@
+---
+// Numbers from bench/results/ in the repository, measured 2026-12-23 on Hetzner CPX22 servers.
+// p99 latency in ms for each minute of the autoscale run (bench/results/autoscale.timeline.jsonl).
+const p99 = [72.12,136.46,64.37,70.03,25.59,25.96,31.1,30.27,28.6,28.73,27.47,28.04,30.47,26.72,28,28.65,31.6,27.05,40.52,27.04,26.96,31.92,29.29,28.23];
+const top = 150;
+const minutes = p99.length;
+// Each value covers one minute; plot it at the middle of that minute.
+const x = (minute: number) => (minute / minutes) * 100;
+const y = (ms: number) => 100 - (ms / top) * 100;
+const line = p99.map((ms, index) => `${index === 0 ? "M" : "L"}${x(index + 0.5).toFixed(2)} ${y(ms).toFixed(2)}`).join(" ");
+const ticks = [0, 50, 100, 150];
+const joined = 4.05; // the third server took traffic 4 min 03 s after the load began
+
+const stats = [
+  { value: "1,000,000", label: "requests answered by one 2 vCPU server in 151 seconds, with no errors" },
+  { value: "4,169 / s", label: "requests that each read from PostgreSQL on that same server" },
+  { value: "4 min", label: "from the start of a load spike to a new server taking traffic" },
+  { value: "34,998 of 35,000", label: "requests answered while a new release was being deployed" },
+];
+---
+<section id="benchmarks">
+  <h2>Measured on real servers</h2>
+  <div class="stats">
+    {stats.map(({ value, label }) => (
+      <article>
+        <strong>{value}</strong>
+        <p>{label}</p>
+      </article>
+    ))}
+  </div>
+  <article class="run">
+    <div class="about">
+      <h3>A fleet that follows the load</h3>
+      <p>400 requests per second hit two servers. <code>shipnode autoscale</code> saw the load after one minute, created a third server, set it up, deployed the app and added it to the balancer. 575,919 requests were answered in 24 minutes, none with an error status.</p>
+      <a class="forward" href="/docs/benchmarks/">See every number and run them yourself</a>
+    </div>
+    <figure>
+      <figcaption>Slowest 1% of requests (p99), minute by minute</figcaption>
+      <div class="chart">
+        <div class="plot">
+          {ticks.map((ms) => <span class="tick" style={`bottom:${(ms / top) * 100}%`}>{ms === 0 ? "0" : `${ms} ms`}</span>)}
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="p99 latency was between 64 and 136 milliseconds on two servers and between 26 and 41 milliseconds once the third server joined, 4 minutes after the load began.">
+            {ticks.map((ms) => <line class="grid" x1="0" x2="100" y1={y(ms)} y2={y(ms)} />)}
+            <line class="mark" x1={x(joined)} x2={x(joined)} y1="0" y2="100" />
+            <path class="series" d={line} />
+          </svg>
+          <span class="note" style={`left:${x(joined)}%`}>Third server joins</span>
+          <span class="end" style={`bottom:${(p99[minutes - 1] / top) * 100}%`}>{Math.round(p99[minutes - 1])} ms</span>
+          {p99.map((ms, index) => (
+            <span class="hit" style={`left:${x(index)}%;width:${100 / minutes}%`} tabindex="0">
+              <span class="tip"><b>{Math.round(ms)} ms</b> minute {index + 1}, {index + 0.5 < joined ? "2 servers" : "3 servers"}</span>
+            </span>
+          ))}
+        </div>
+        <div class="axis"><span>0 min</span><span>12 min</span><span>24 min</span></div>
+      </div>
+    </figure>
+  </article>
+</section>
+<style>
+  .stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1px; background:var(--line); border:1px solid var(--line); border-bottom:none; }
+  .stats article { border:none; padding:28px 24px; }
+  .stats strong { display:block; font-size:clamp(24px,2.4vw,34px); font-weight:500; letter-spacing:-.05em; line-height:1.1; white-space:nowrap; }
+  .stats p { margin-top:10px; font-size:15px; }
+  .run { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.4fr); gap:40px; align-items:start; }
+  .run p { margin-top:8px; }
+  .run code { font:14px var(--font-mono); color:#242424; }
+  .run .about a { font-size:15px; }
+  figure { margin:0; min-width:0; }
+  figcaption { font:13px var(--font-mono); color:#626262; margin-bottom:20px; }
+  .chart { position:relative; padding-left:52px; }
+  .plot { position:relative; height:220px; }
+  .plot svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+  .grid { stroke:#e6e6e6; stroke-width:1; vector-effect:non-scaling-stroke; }
+  .mark { stroke:#626262; stroke-width:1.5; stroke-dasharray:6 4; vector-effect:non-scaling-stroke; }
+  .series { fill:none; stroke:var(--orange); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; vector-effect:non-scaling-stroke; }
+  .tick { position:absolute; left:-52px; width:44px; text-align:right; transform:translateY(50%); font:12px var(--font-mono); color:#626262; }
+  .note,.end { position:absolute; font:12px var(--font-mono); color:#242424; background:var(--paper); white-space:nowrap; }
+  .note { top:0; margin-left:8px; padding:0 4px; }
+  .end { right:0; transform:translateY(-6px); padding:0 2px; }
+  .hit { position:absolute; top:0; bottom:0; outline:none; }
+  .tip { display:none; position:absolute; bottom:100%; left:50%; transform:translateX(-50%); margin-bottom:6px; padding:6px 10px; background:#202020; color:#fff; font:12px var(--font-mono); white-space:nowrap; z-index:2; pointer-events:none; }
+  .tip b { display:block; margin:0; color:#fff; font-size:13px; }
+  .hit:hover,.hit:focus { background:#0000000a; }
+  .hit:hover .tip,.hit:focus .tip { display:block; }
+  .hit:nth-last-child(-n+7) .tip { left:auto; right:0; transform:none; }
+  .hit:nth-child(-n+9) .tip { left:0; transform:none; }
+  .axis { display:flex; justify-content:space-between; margin-top:8px; font:12px var(--font-mono); color:#626262; }
+  @media(max-width:1000px){
+    .stats { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .run { grid-template-columns:1fr; gap:28px; }
+  }
+  @media(max-width:520px){
+    .stats { grid-template-columns:1fr; }
+    .stats article { padding:20px 16px; }
+    .plot { height:180px; }
+  }
+</style>

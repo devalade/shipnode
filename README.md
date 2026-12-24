@@ -369,6 +369,7 @@ const api = backend('api').connect(search); // gets SEARCH_HOST and SEARCH_PORT
 | `.database(name)` | postgres | Name of the role and database apps get (default: the resource name) |
 | `.databasePerApp()` | postgres | Give each connected app its own role and database |
 | `.backup(opts)` | postgres | S3 / R2 backups (snapshot or incremental restic) |
+| `.tune(mode)` | postgres | `'shared'`, `'dedicated'` or `'off'`. PostgreSQL settings sized to the server's memory and cores. Without it: `dedicated` when no app runs on the same server, `shared` otherwise |
 | `.image(ref)`, `.port(n)`, `.env(record)`, `.volumes(mounts)`, `.command(cmd)`, `.healthCheck(cmd)` | accessory | Docker settings |
 
 **Workspace** — the second argument of `defineConfig`
@@ -642,6 +643,34 @@ Every app still uses a Capistrano-style release structure:
 ```
 
 On the first migration, the new release starts on green while the existing uncoloured process keeps serving on blue. After health succeeds and Caddy reloads, Shipnode removes that legacy process. If health fails, Caddy and the legacy process remain untouched.
+
+## Benchmarks
+
+Measured on 23 December 2026 on Hetzner CPX22 servers (2 shared vCPU, 4 GB) that ShipNode set up and deployed to. HTTPS through Caddy, a plain `node:http` app on Node.js 24 with one process per core, load from a server in the same data centre.
+
+**One server** running the app, PostgreSQL and Caddy:
+
+| Requests | Route | Time | Per second | p99 | Errors |
+|---|---|---|---|---|---|
+| 1,000 | small JSON answer | 0.23 s | 4,288 | 134 ms | 0 |
+| 100,000 | small JSON answer | 16 s | 6,210 | 68 ms | 0 |
+| 1,000,000 | small JSON answer | 151 s | 6,620 | 64 ms | 0 |
+| 100,000 | one PostgreSQL read each | 24 s | 4,169 | 56 ms | 0 |
+
+**Autoscale**, `autoscale({ min: 2, max: 3, load: 60 })`, 400 requests per second on a route that costs 8 ms of CPU, for 24 minutes:
+
+| Time after the load began | What happened |
+|---|---|
+| 0:00 | Two servers. p99 between 64 and 136 ms |
+| 1:00 | The autoscale pass sees 88% load and creates a third server |
+| 4:03 | The third server is set up, deployed and in the balancer |
+| after that | p99 between 26 and 41 ms. 575,919 requests answered, none with an error status |
+
+**Deploying under load:** a new release went out while 500 requests per second read from the database. 34,998 of 35,000 were answered, and the database was not restarted.
+
+**PostgreSQL** on that same small server did 39,523 read transactions and 4,631 write transactions per second in pgbench (10 million rows).
+
+The method, the limits of these numbers and every other result are on the [benchmarks page](https://shipnode.dev/docs/benchmarks/). The app, configs, scripts and raw output are in [`bench/`](bench/).
 
 ## Requirements
 

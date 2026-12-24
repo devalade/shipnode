@@ -119,6 +119,7 @@ export default defineConfig({
           items: [
             { label: 'CI/CD', slug: 'docs/ci-cd' },
             { label: 'Load balancer', slug: 'docs/load-balancer' },
+            { label: 'Benchmarks', slug: 'docs/benchmarks' },
             { label: 'Backups', slug: 'docs/backups' },
             { label: 'Cloudflare Tunnel', slug: 'docs/cloudflare' },
             { label: 'Server hardening', slug: 'docs/hardening' },

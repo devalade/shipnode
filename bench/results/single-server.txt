@@ -1,0 +1,16 @@
+# One server: Hetzner CPX22 (2 vCPU, 4 GB), Ubuntu 24.04, Nuremberg. 2026-12-23.
+# App: bench/app on Node 24, 2 instances under PM2, PostgreSQL 17 in Docker on the same server, HTTPS through Caddy.
+# Load: oha 1.17 on a CPX32 in the same location, over the public network. bench/scripts/load.sh
+/      n=1000    c=50   {"requests":1000,"status":{"200":1000},"errors":{},"seconds":0.23,"per_second":4288,"p50_ms":5.25,"p95_ms":98.54,"p99_ms":133.98,"max_ms":134}
+/      n=10000   c=100  {"requests":10000,"status":{"200":10000},"errors":{},"seconds":1.53,"per_second":6519,"p50_ms":12.69,"p95_ms":28.02,"p99_ms":115.7,"max_ms":199}
+/      n=100000  c=200  {"requests":100000,"status":{"200":100000},"errors":{},"seconds":16.1,"per_second":6210,"p50_ms":29.96,"p95_ms":55.27,"p99_ms":67.9,"max_ms":301}
+/      n=1000000 c=200  {"requests":1000000,"status":{"200":1000000},"errors":{},"seconds":151.03,"per_second":6620,"p50_ms":28.62,"p95_ms":52.3,"p99_ms":64.43,"max_ms":268}
+/db    n=100000  c=100  {"requests":100000,"status":{"200":100000},"errors":{},"seconds":23.98,"per_second":4169,"p50_ms":22.61,"p95_ms":43.42,"p99_ms":55.78,"max_ms":289}
+/work  n=20000   c=32   {"requests":20000,"status":{"200":20000},"errors":{},"seconds":81.03,"per_second":246,"p50_ms":110.64,"p95_ms":216.39,"p99_ms":266.87,"max_ms":339}
+
+# `shipnode deploy` of a new release while 500 requests/s hit /db for 70 s:
+{"requests":34998,"status":{"200":34998},"errors":{"aborted due to deadline":4,"connection closed before message completed":2},"seconds":70,"per_second":500,"p50_ms":1.48,"p95_ms":2.21,"p99_ms":5.26,"max_ms":267}
+# "aborted due to deadline" are requests still in flight when the 70 s ended, not failures.
+# The database container was not restarted (same StartedAt before and after).
+
+# Timings: shipnode setup on the fresh server 58 s; shipnode deploy 41 s.

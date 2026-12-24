@@ -1,0 +1,10 @@
+# Fleet of Hetzner CPX22 (2 vCPU, 4 GB) behind ShipNode's Caddy balancer. 2026-12-23. bench/app/fleet.config.ts
+# shipnode scale --no-deploy (create 2 servers): 23.7 s. shipnode scale (set up, firewall, deploy, balancer): 209.4 s.
+/      n=100000 c=200  two servers  {"requests":100000,"status":{"200":100000},"errors":{},"seconds":19.33,"per_second":5172,"p50_ms":35.21,"p95_ms":70.24,"p99_ms":84.66,"max_ms":305}
+/work  n=20000  c=64   two servers  {"requests":20000,"status":{"200":20000},"errors":{},"seconds":42.19,"per_second":474,"p50_ms":122.94,"p95_ms":227.33,"p99_ms":281.11,"max_ms":432}
+
+# shipnode deploy (rolling, 78 s) while 200 requests/s hit /work for 100 s:
+{"requests":19996,"status":{"200":19996},"errors":{"aborted due to deadline":5,"connection closed before message completed":2,"operation was canceled":1},"seconds":100,"per_second":200,"p50_ms":9.33,"p95_ms":16.86,"p99_ms":21.5,"max_ms":92}
+
+# Autoscale runs: autoscale.timeline.jsonl + autoscale.passes.log (shipped code: higher of 1- and 5-minute load),
+# autoscale-5min-load.* (the run before that change).

@@ -1,0 +1,23 @@
+# pgbench inside the database container, scale 100 (10 million rows, 1.5 GB), 16 clients, 60 s runs after a 30 s warm-up.
+# Same server as single-server.txt (2 vCPU, 4 GB, apps on the same server). bench/scripts/pgbench.sh
+
+== ShipNode tuned (shared) ==
+effective_cache_size=1430MB maintenance_work_mem=119MB max_parallel_workers_per_gather=2 max_wal_size=2GB random_page_cost=1.1 shared_buffers=476MB work_mem=4MB 
+load+index scale 100: 9s, 10000000 rows, 1503 MB
+read-write run 1: 4402 tps
+read-write run 2: 4631 tps
+read-write run 3: 4706 tps
+read-only run 1: 37289 tps
+read-only run 2: 39530 tps
+read-only run 3: 39523 tps
+Time: 500.493 ms
+== PostgreSQL defaults ==
+effective_cache_size=4GB maintenance_work_mem=64MB max_parallel_workers_per_gather=2 max_wal_size=1GB random_page_cost=4 shared_buffers=128MB work_mem=4MB 
+load+index scale 100: 9s, 10000000 rows, 1503 MB
+read-write run 1: 4298 tps
+read-write run 2: 4718 tps
+read-write run 3: 4539 tps
+read-only run 1: 37738 tps
+read-only run 2: 39299 tps
+read-only run 3: 39124 tps
+Time: 368.275 ms

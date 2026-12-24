@@ -1,6 +1,7 @@
 ---
 import Layout from "../layouts/Layout.astro";
 import InstallCommand from "../components/InstallCommand.astro";
+import Benchmarks from "../components/Benchmarks.astro";
 import DeploySteps from "../components/DeploySteps.astro";
 import Fleet from "../components/Fleet.astro";
 import Frameworks from "../components/Frameworks.astro";
@@ -20,6 +21,7 @@ const github = "https://github.com/devalade/shipnode";
       <nav aria-label="Main">
         <a href="#runtimes">Runtimes</a>
         <a href="#fleet">Fleet demo</a>
+        <a href="#benchmarks">Benchmarks</a>
         <a href="#get-started">Get started</a>
         <a href="/docs/">Docs</a>
         <a href={github} aria-label="ShipNode on GitHub" title="GitHub">
@@ -42,6 +44,7 @@ const github = "https://github.com/devalade/shipnode";
       </section>
       <Frameworks />
       <Fleet />
+      <Benchmarks />
       <Runtimes />
       <Starter />
       <DeploySteps />
