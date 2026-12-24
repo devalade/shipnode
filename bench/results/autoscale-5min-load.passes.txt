@@ -1,0 +1,100 @@
+=== pass at 23:25:19
+fleet web: 2 server(s), load 2.3% (target 60%), wants 2: load 2.3% needs 2 server(s)
+=== took 4s, servers: 2
+=== pass at 23:26:19
+fleet web: 2 server(s), load 23% (target 60%), wants 2: load 23% needs 2 server(s)
+=== took 4s, servers: 2
+=== pass at 23:27:19
+fleet web: 2 server(s), load 40.8% (target 60%), wants 2: load 40.8% needs 2 server(s)
+=== took 3s, servers: 2
+=== pass at 23:28:19
+fleet web: 2 server(s), load 57.5% (target 60%), wants 2: within 10% of target
+=== took 4s, servers: 2
+=== pass at 23:29:19
+fleet web: 2 server(s), load 69.5% (target 60%), wants 3: load 69.5% is above the 60% target
+  Created bench-web-3
+  Ready bench-web-3
+  Deployed api on bench-web-3
+=== took 147s, servers: 3
+=== pass at 23:31:46
+fleet web: 3 server(s), load 62.5% (target 60%), wants 3: within 10% of target
+=== took 3s, servers: 3
+=== pass at 23:32:46
+fleet web: 3 server(s), load 66.7% (target 60%), wants 3: load 66.7% needs 3 server(s)
+=== took 3s, servers: 3
+=== pass at 23:33:47
+fleet web: 3 server(s), load 68.8% (target 60%), wants 3: load 68.8% needs 3 server(s)
+=== took 4s, servers: 3
+=== pass at 23:34:46
+fleet web: 3 server(s), load 71.2% (target 60%), wants 3: load 71.2% needs 3 server(s)
+=== took 4s, servers: 3
+=== pass at 23:35:46
+fleet web: 3 server(s), load 73.3% (target 60%), wants 3: load 73.3% needs 3 server(s)
+=== took 3s, servers: 3
+=== pass at 23:36:46
+fleet web: 3 server(s), load 73% (target 60%), wants 3: load 73% needs 3 server(s)
+=== took 4s, servers: 3
+=== pass at 23:37:46
+fleet web: 3 server(s), load 77.3% (target 60%), wants 3: load 77.3% needs 3 server(s)
+=== took 4s, servers: 3
+=== pass at 23:38:46
+fleet web: 3 server(s), load 76.2% (target 60%), wants 3: load 76.2% needs 3 server(s)
+=== took 3s, servers: 3
+=== pass at 23:39:46
+fleet web: 3 server(s), load 74.8% (target 60%), wants 3: load 74.8% needs 3 server(s)
+=== took 4s, servers: 3
+=== pass at 23:40:46
+fleet web: 3 server(s), load 73.7% (target 60%), wants 3: load 73.7% needs 3 server(s)
+=== took 3s, servers: 3
+=== pass at 23:41:46
+fleet web: 3 server(s), load 78.5% (target 60%), wants 3: load 78.5% needs 3 server(s)
+=== took 4s, servers: 3
+=== pass at 23:42:46
+fleet web: 3 server(s), load 83.8% (target 60%), wants 3: load 83.8% needs 3 server(s)
+=== took 4s, servers: 3
+=== pass at 23:43:46
+fleet web: 3 server(s), load 83.3% (target 60%), wants 3: load 83.3% needs 3 server(s)
+=== took 4s, servers: 3
+=== pass at 23:44:46
+fleet web: 3 server(s), load 80.8% (target 60%), wants 3: load 80.8% needs 3 server(s)
+=== took 3s, servers: 3
+=== pass at 23:45:46
+fleet web: 3 server(s), load 81% (target 60%), wants 3: load 81% needs 3 server(s)
+=== took 4s, servers: 3
+=== pass at 23:46:46
+fleet web: 3 server(s), load 80% (target 60%), wants 3: load 80% needs 3 server(s)
+=== took 3s, servers: 3
+=== pass at 23:47:46
+fleet web: 3 server(s), load 80.7% (target 60%), wants 3: load 80.7% needs 3 server(s)
+=== took 4s, servers: 3
+=== pass at 23:48:46
+fleet web: 3 server(s), load 82.3% (target 60%), wants 3: load 82.3% needs 3 server(s)
+=== took 3s, servers: 3
+=== pass at 23:49:46
+fleet web: 3 server(s), load 74.7% (target 60%), wants 3: load 74.7% needs 3 server(s)
+=== took 4s, servers: 3
+=== pass at 23:50:46
+fleet web: 3 server(s), load 61% (target 60%), wants 3: within 10% of target
+=== took 4s, servers: 3
+=== pass at 23:51:46
+fleet web: 3 server(s), load 50% (target 60%), wants 3: load 50% needs 3 server(s)
+=== took 3s, servers: 3
+=== pass at 23:52:46
+fleet web: 3 server(s), load 40.8% (target 60%), wants 3: load 40.8% needs 3 server(s)
+=== took 4s, servers: 3
+=== pass at 23:53:46
+fleet web: 3 server(s), load 33.3% (target 60%), wants 2: load 33.3% is below the 60% target
+  Deleted bench-web-3
+=== took 8s, servers: 2
+=== pass at 23:54:46
+fleet web: 2 server(s), load 28.5% (target 60%), wants 2: load 28.5% needs 2 server(s)
+=== took 3s, servers: 2
+=== pass at 23:55:46
+fleet web: 2 server(s), load 23% (target 60%), wants 2: load 23% needs 2 server(s)
+=== took 4s, servers: 2
+=== pass at 23:56:46
+fleet web: 2 server(s), load 19% (target 60%), wants 2: load 19% needs 2 server(s)
+=== took 3s, servers: 2
+=== pass at 23:57:46
+fleet web: 2 server(s), load 15.3% (target 60%), wants 2: load 15.3% needs 2 server(s)
+=== took 4s, servers: 2
