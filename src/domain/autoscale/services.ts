@@ -1,7 +1,7 @@
 import { Context, type Effect } from 'effect';
 
 export interface ServerMeasure {
-  /** The 5-minute load per core, in percent. */
+  /** The load per core, in percent. */
   load: number;
   /** Event loop use in percent per Watt app asked for; undefined when it could not be read. */
   eventLoop: Record<string, number | undefined>;

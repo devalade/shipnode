@@ -17,33 +17,43 @@ import { runAutoscale } from '../../src/domain/autoscale/run.js';
 import { AutoscaleOps } from '../../src/domain/autoscale/services.js';
 
 describe('parseLoad', () => {
-  it('is the 5-minute load divided by the cores, in percent', () => {
-    expect(parseLoad('1.40 2')).toBe(70);
-    expect(parseLoad('1.40 2\n')).toBe(70);
-    expect(parseLoad('  0.00   4  ')).toBe(0);
-    expect(parseLoad('3 2')).toBe(150);
+  it('is the higher of the 1-minute and 5-minute load, divided by the cores, in percent', () => {
+    expect(parseLoad('1.40 1.40 2')).toBe(70);
+    expect(parseLoad('1.40 1.40 2\n')).toBe(70);
+    expect(parseLoad('  0.00  0.00   4  ')).toBe(0);
+    expect(parseLoad('3 3 2')).toBe(150);
   });
 
-  it('is undefined for anything but two numbers', () => {
+  it('sees a fleet that just got busy: the 1-minute load is ahead', () => {
+    expect(parseLoad('1.80 0.40 2')).toBe(90);
+  });
+
+  it('keeps seeing a fleet that was busy: the 5-minute load is behind', () => {
+    expect(parseLoad('0.10 1.60 2')).toBe(80);
+  });
+
+  it('is undefined for anything but three numbers', () => {
     expect(parseLoad('')).toBeUndefined();
     expect(parseLoad('garbage')).toBeUndefined();
     expect(parseLoad('1.40')).toBeUndefined();
-    expect(parseLoad('1.40 2 3')).toBeUndefined();
-    expect(parseLoad('a b')).toBeUndefined();
-    expect(parseLoad('-1 2')).toBeUndefined();
-    expect(parseLoad('1.4 -2')).toBeUndefined();
-    expect(parseLoad('1.4 2.5')).toBeUndefined();
-    expect(parseLoad('NaN 2')).toBeUndefined();
-    expect(parseLoad('Infinity 2')).toBeUndefined();
+    expect(parseLoad('1.40 2')).toBeUndefined();
+    expect(parseLoad('1.40 1.40 2 3')).toBeUndefined();
+    expect(parseLoad('a b c')).toBeUndefined();
+    expect(parseLoad('-1 1 2')).toBeUndefined();
+    expect(parseLoad('1 -1 2')).toBeUndefined();
+    expect(parseLoad('1.4 1.4 -2')).toBeUndefined();
+    expect(parseLoad('1.4 1.4 2.5')).toBeUndefined();
+    expect(parseLoad('NaN 1 2')).toBeUndefined();
+    expect(parseLoad('Infinity 1 2')).toBeUndefined();
     expect(parseLoad('bash: /proc/loadavg: No such file 2')).toBeUndefined();
   });
 
   it('is undefined for zero cores', () => {
-    expect(parseLoad('1.40 0')).toBeUndefined();
+    expect(parseLoad('1.40 1.40 0')).toBeUndefined();
   });
 
-  it('reads /proc/loadavg field 2 and nproc', () => {
-    expect(LOAD_COMMAND).toBe('echo "$(cut -d\' \' -f2 /proc/loadavg) $(nproc)"');
+  it('reads /proc/loadavg fields 1 and 2, and nproc', () => {
+    expect(LOAD_COMMAND).toBe('echo "$(cut -d\' \' -f1,2 /proc/loadavg) $(nproc)"');
   });
 });
 

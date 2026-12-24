@@ -1,28 +1,39 @@
-/** The 5-minute load average and the number of CPU cores of a server, on one line: `1.40 2`. */
-export const LOAD_COMMAND = "echo \"$(cut -d' ' -f2 /proc/loadavg) $(nproc)\"";
+/**
+ * The 1-minute and 5-minute load averages and the number of CPU cores of a
+ * server, on one line: `1.80 1.40 2`.
+ */
+export const LOAD_COMMAND = "echo \"$(cut -d' ' -f1,2 /proc/loadavg) $(nproc)\"";
 
 const DECIMAL = /^\d+(?:\.\d+)?$/;
 const WHOLE = /^\d+$/;
 
 /**
- * The load per core, in percent, from `LOAD_COMMAND`'s output. Undefined unless
- * the output is exactly two numbers: a load that is not negative, then 1 or more cores.
+ * The load per core, in percent, from `LOAD_COMMAND`'s output: the higher of
+ * the 1-minute and the 5-minute average.
+ *
+ * The higher of the two makes growing fast and shrinking slow. A fleet that
+ * gets busy shows it in the 1-minute average after about a minute; the
+ * 5-minute average needs six or seven. A fleet that goes quiet is only seen
+ * as quiet once both have come down, so one calm minute removes nothing.
+ *
+ * Undefined unless the output is exactly three numbers: two loads that are
+ * not negative, then 1 or more cores.
  */
 export function parseLoad(output: string): number | undefined {
   const parts = output.trim().split(/\s+/);
-  const [load, cores, extra] = parts;
-  if (load === undefined || cores === undefined || extra !== undefined) {
+  const [one, five, cores, extra] = parts;
+  if (one === undefined || five === undefined || cores === undefined || extra !== undefined) {
     return undefined;
   }
-  if (!DECIMAL.test(load) || !WHOLE.test(cores)) {
+  if (!DECIMAL.test(one) || !DECIMAL.test(five) || !WHOLE.test(cores)) {
     return undefined;
   }
-  const load5 = Number(load);
+  const load = Math.max(Number(one), Number(five));
   const count = Number(cores);
-  if (!Number.isFinite(load5) || !Number.isFinite(count) || count < 1) {
+  if (!Number.isFinite(load) || !Number.isFinite(count) || count < 1) {
     return undefined;
   }
-  return (load5 * 100) / count;
+  return (load * 100) / count;
 }
 
 export const EVENT_LOOP_WINDOW_SECONDS = 30;
