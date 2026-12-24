@@ -42,10 +42,51 @@ export function backendUpstreams(app: ShipnodeApp, basePort: number, indent = ' 
   ].join('\n');
 }
 
-export function generateBackendCaddyfile(app: ShipnodeApp, port: number): string {
+/** Where the marker files that name each app's live colour are kept. */
+export const CADDY_LIVE_DIR = '/etc/caddy/shipnode-live';
+
+/** The two port bases of a blue-green backend. */
+export interface ColourPorts {
+  blue: number;
+  green: number;
+}
+
+/** The file whose presence sends an app's traffic to green. Absent means blue. */
+export function liveMarker(app: ShipnodeApp): string {
+  return `${CADDY_LIVE_DIR}/${app.name}.green`;
+}
+
+/**
+ * The proxy block of a backend, for one port base or for both colours.
+ *
+ * With both colours, the site names each one and picks per request by whether
+ * the marker file exists. A deploy then moves traffic by creating or removing
+ * that file: Caddy is not reloaded, so no client connection is closed and no
+ * request is lost in the switch (ADR-0036).
+ */
+export function backendProxy(app: ShipnodeApp, upstream: number | ColourPorts, indent = '    '): string {
+  if (typeof upstream === 'number') {
+    return backendUpstreams(app, upstream, indent);
+  }
+  const inner = `${indent}    `;
+  return [
+    `${indent}@green file {`,
+    `${inner}root ${CADDY_LIVE_DIR}`,
+    `${inner}try_files /${app.name}.green`,
+    `${indent}}`,
+    `${indent}handle @green {`,
+    backendUpstreams(app, upstream.green, inner),
+    `${indent}}`,
+    `${indent}handle {`,
+    backendUpstreams(app, upstream.blue, inner),
+    `${indent}}`,
+  ].join('\n');
+}
+
+export function generateBackendCaddyfile(app: ShipnodeApp, port: number | ColourPorts): string {
   const append = renderCaddyAppend(app);
   return `${siteAddress(app)} {
-${backendUpstreams(app, port)}
+${backendProxy(app, port)}
 
     encode gzip
 
@@ -80,7 +121,7 @@ export function generateFleetCaddyfile(
     /** Port the load balancer connects to. */
     listen: number;
     /** Where traffic goes locally — the blue-green colour's port for a backend. */
-    upstream?: number;
+    upstream?: number | ColourPorts;
     /** Static root, for a frontend replica. */
     servePath?: string;
     /** Balanced replicas bind only the app's domain, so the balancer owns port 80. */
@@ -102,7 +143,7 @@ export function generateFleetCaddyfile(
         try_files {path} /index.html`
     : options.upstream === undefined
       ? `        reverse_proxy localhost:${options.upstream}`
-      : backendUpstreams(app, options.upstream, '        ');
+      : backendProxy(app, options.upstream, '        ');
 
   return `${address} {
     handle {
@@ -227,7 +268,7 @@ export class CaddyService {
    * upstream at the target colour's port; otherwise the web app's configured
    * port is used. Callers reload Caddy separately (`reload()`) to apply.
    */
-  async configureBackend(app: ShipnodeApp, portOverride?: number): Promise<void> {
+  async configureBackend(app: ShipnodeApp, portOverride?: number | ColourPorts): Promise<void> {
     if (!app.pm2) return;
 
     const webApp = getWebApp({ ...this.config, apps: [app] } as ShipnodeConfig);
@@ -268,6 +309,41 @@ export class CaddyService {
       `${app.name}-balancer`,
       balancerProjectHeader(this.config.project) + generateBalancerCaddyfile(app, balancerUpstreams(this.config, app)),
     );
+  }
+
+  /**
+   * Sends a blue-green backend's traffic to `color`, without a reload: the site
+   * written by `configureBackend(app, { blue, green })` reads this marker on
+   * every request.
+   */
+  async setLiveColour(app: ShipnodeApp, color: 'blue' | 'green'): Promise<void> {
+    const marker = liveMarker(app);
+    const change = color === 'green' ? `$SUDO touch ${marker}` : `$SUDO rm -f ${marker}`;
+    await this.executor.execOrThrow(
+      `SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; $SUDO mkdir -p ${CADDY_LIVE_DIR} && ${change}`,
+    );
+  }
+
+  /**
+   * Moves a blue-green backend's traffic from `from` to `to`.
+   *
+   * The site file is the same on every deploy, so after the first one nothing
+   * is reloaded. When the file does change (first deploy, or the first after
+   * upgrading from a single-upstream site), the marker is set to the colour
+   * serving now before the reload, so the reload itself moves nothing.
+   */
+  async switchColour(
+    app: ShipnodeApp,
+    ports: ColourPorts,
+    from: 'blue' | 'green' | null,
+    to: 'blue' | 'green',
+  ): Promise<void> {
+    await this.configureBackend(app, ports);
+    await this.setLiveColour(app, from ?? to);
+    await this.reload();
+    if (from !== null && from !== to) {
+      await this.setLiveColour(app, to);
+    }
   }
 
   /** Reloads Caddy when a site file changed since the last reload, or when it is not running. */

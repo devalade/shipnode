@@ -27,16 +27,17 @@ export const DRAIN_SECONDS = 10;
 export const drainCommand = `sleep ${DRAIN_SECONDS}`;
 
 /**
- * Delete one PM2 process by exact name. `pm2 delete <name>` also matches a
- * namespace, so `pm2 delete hub` would take `hub-green` with it; resolving the
- * pm_id from the exact process name avoids that. `mise` is the PATH export.
+ * Delete the PM2 processes with one exact name: every copy when the app runs
+ * several instances. `pm2 delete <name>` also matches a namespace, so
+ * `pm2 delete hub` would take `hub-green` with it; resolving the pm_ids from
+ * the exact process name avoids that. `mise` is the PATH export.
  */
 export function pm2DeleteExactCommand(mise: string, name: string): string {
   return (
     `${mise} && ` +
-    `{ id=$(mise exec -- pm2 jlist 2>/dev/null | jq -r --arg n "${name}" ` +
-    `'.[] | select(.name == $n) | .pm_id' | head -n1) && ` +
-    `{ [ -n "$id" ] && mise exec -- pm2 delete "$id" || true; }; } && ` +
+    `{ ids=$(mise exec -- pm2 jlist 2>/dev/null | jq -r --arg n "${name}" ` +
+    `'.[] | select(.name == $n) | .pm_id' | tr '\\n' ' ') && ` +
+    `{ [ -n "$ids" ] && mise exec -- pm2 delete $ids || true; }; } && ` +
     `mise exec -- pm2 save`
   );
 }

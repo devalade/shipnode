@@ -1,0 +1,20 @@
+PostgreSQL 19.0, sysbench oltp_read_only (50 connections, 49 GB), one group of ShipNode's settings removed at a time.
+2026-12-24. Hetzner CCX23 (4 dedicated vCPU, 16 GB) + CPX32 load server. 150 s warm-up, 240 s run. cpu = database server during the run.
+
+defaults | 35208 qps, avg 22.72 ms, p99 66.84 ms | cpu: us 50 sy 50 wa 0 bi 56020
+shipnode | 33756 qps, avg 23.69 ms, p99 66.84 ms | cpu: us 51 sy 49 wa 0 bi 97660
+no-tracking | 34848 qps, avg 22.95 ms, p99 68.05 ms | cpu: us 49 sy 51 wa 0 bi 99894
+no-io-timing | 34759 qps, avg 23.01 ms, p99 64.47 ms | cpu: us 50 sy 50 wa 0 bi 97910
+no-statements | 34976 qps, avg 22.87 ms, p99 66.84 ms | cpu: us 50 sy 50 wa 0 bi 96996
+small-buffers | 34758 qps, avg 23.01 ms, p99 61.08 ms | cpu: us 50 sy 49 wa 0 bi 52160
+only-buffers | 35468 qps, avg 22.55 ms, p99 65.65 ms | cpu: us 51 sy 49 wa 0 bi 90188
+only-tracking | 34864 qps, avg 22.94 ms, p99 64.47 ms | cpu: us 50 sy 49 wa 0 bi 48045
+jit-default | 35249 qps, avg 22.69 ms, p99 63.32 ms | cpu: us 50 sy 49 wa 0 bi 85172
+no-planner | 35249 qps, avg 22.69 ms, p99 64.47 ms | cpu: us 50 sy 50 wa 0 bi 86439
+no-bgwriter | 35019 qps, avg 22.84 ms, p99 66.84 ms | cpu: us 50 sy 50 wa 0 bi 84349
+
+Repeats:
+shipnode | 35190 qps, avg 22.73 ms, p99 66.84 ms | cpu: us 50 sy 50 wa 0 bi 81510
+defaults | 35629 qps, avg 22.45 ms, p99 62.19 ms | cpu: us 50 sy 50 wa 0 bi 45225
+shipnode | 35036 qps, avg 22.83 ms, p99 69.29 ms | cpu: us 50 sy 50 wa 0 bi 75847
+defaults | 35849 qps, avg 22.31 ms, p99 65.65 ms | cpu: us 49 sy 51 wa 0 bi 43923

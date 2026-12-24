@@ -81,7 +81,7 @@ describe('blue-green deploy (orchestrator)', () => {
     const caddyIdx = cmds.findIndex((c) => c.includes('reverse_proxy localhost:13000') && c.includes('tee'));
     const reloadIdx = cmds.findIndex((c) => c.includes('systemctl reload caddy'));
     const stateIdx = cmds.findIndex((c) => c.includes('deploy-state.json') && c.includes('base64 -d'));
-    const cleanupIdx = cmds.findIndex((c) => c.includes('--arg n "app"') && c.includes('pm2 delete "$id"'));
+    const cleanupIdx = cmds.findIndex((c) => c.includes('--arg n "app"') && c.includes('pm2 delete $ids'));
     const curlIdx = cmds.findIndex((c) => c.includes('curl') && c.includes('/health'));
     expect(caddyIdx).toBeGreaterThan(curlIdx);
     expect(reloadIdx).toBeGreaterThan(caddyIdx);
@@ -121,7 +121,7 @@ describe('blue-green deploy (orchestrator)', () => {
     const commands = executor.getHistory().map((entry) => entry.command);
     const caddyIdx = commands.findIndex((command) => command.includes('systemctl reload caddy'));
     const stateIdx = commands.findIndex((command) => command.includes('deploy-state.json') && command.includes('base64 -d'));
-    const cleanupIdx = commands.findIndex((command) => command.includes('--arg n "app-blue"') && command.includes('pm2 delete "$id"'));
+    const cleanupIdx = commands.findIndex((command) => command.includes('--arg n "app-blue"') && command.includes('pm2 delete $ids'));
     expect(cleanupIdx).toBeGreaterThan(stateIdx);
     expect(stateIdx).toBeGreaterThan(caddyIdx);
   });
@@ -177,7 +177,7 @@ describe('blue-green deploy (orchestrator)', () => {
     const cmds = executor.getHistory().map((h) => h.command);
     expect(cmds.some((c) => c.includes('systemctl reload caddy'))).toBe(false);
     expect(cmds.some((c) => c.includes('deploy-state.json') && c.includes('base64 -d'))).toBe(false);
-    expect(cmds.some((c) => c.includes('--arg n "app"') && c.includes('pm2 delete "$id"'))).toBe(false);
+    expect(cmds.some((c) => c.includes('--arg n "app"') && c.includes('pm2 delete $ids'))).toBe(false);
     // current reverted to the previous release
     expect(cmds.some((c) => c.includes('ln -sfn') && c.includes('2026-01-01T00-00-00-000Z'))).toBe(true);
     // failed release recorded
@@ -198,7 +198,7 @@ describe('blue-green deploy (orchestrator)', () => {
         exitCode: 0,
       })
       .when((cmd) => cmd.includes('date') && cmd.includes('curl'), { stdout: '200 12', stderr: '', exitCode: 0 })
-      .when((cmd) => cmd.includes('--arg n "app"') && cmd.includes('pm2 delete "$id"'), { stdout: '', stderr: 'pm2 save failed', exitCode: 1 });
+      .when((cmd) => cmd.includes('--arg n "app"') && cmd.includes('pm2 delete $ids'), { stdout: '', stderr: 'pm2 save failed', exitCode: 1 });
     const orchestrator = await buildOrchestrator(executor, bgConfig());
 
     await expect(orchestrator.deploy({ cwd: '/test', skipBuild: false })).rejects.toThrow('pm2 save failed');

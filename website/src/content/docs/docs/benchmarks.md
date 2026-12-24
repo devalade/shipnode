@@ -66,7 +66,7 @@ A steady 400 requests per second to `/work` for 24 minutes, starting on two serv
 | 24:00 | The load stops |
 | 29:04 | The pass measures 37% load and deletes the third server |
 
-In those 24 minutes 575,919 requests were answered, all with status 200. Three more were lost on a connection that the balancer closed while it reloaded to add the third server.
+In those 24 minutes 575,919 requests were answered, all with status 200. Three more were lost on a connection that the balancer closed while it reloaded to add the third server. Adding or removing a server is the one step that still reloads the balancer.
 
 Before this release, `autoscale` read only the 5-minute load. The same run then decided after 4 minutes, and the third server took traffic after 6 min 27 s.
 
@@ -78,10 +78,11 @@ The limit of 3 servers came from our Hetzner account, not from ShipNode.
 
 | Setup | Load during the deploy | Answered | Lost |
 |---|---|---|---|
-| One server, app and PostgreSQL | 500 per second to `/db` for 70 s | 34,998 | 2 |
-| Two servers behind the balancer | 200 per second to `/work` for 100 s | 19,996 | 2 |
+| One server, app and PostgreSQL | 500 POST per second to `/db` for 60 s | 30,000 | 0 |
+| The same, during `shipnode rollback` | 500 POST per second for 45 s | 22,500 | 0 |
+| Two servers behind the balancer | 200 POST per second to `/work` for 110 s | 21,999 | 0 |
 
-The lost requests were sent on a connection that Caddy closed while it reloaded to switch releases. Browsers send such a request again by themselves; the load tool does not. The database was not restarted by the deploy.
+A deploy moves traffic to the new release without reloading Caddy, so no connection is closed and no request is dropped. The load ran over HTTP/1.1 keep-alive. The deploys were run several times with the same result, the rollback once. The few requests still in flight when a test ended are not counted. Before this change every deploy lost 2 requests in the same test. The database was not restarted by the deploy.
 
 ## PostgreSQL
 

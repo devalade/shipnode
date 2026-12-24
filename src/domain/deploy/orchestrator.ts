@@ -219,8 +219,12 @@ export class DeployOrchestrator {
       // and Caddy untouched (zero user impact).
       if (target) {
         this.emit({ type: 'traffic', app: app.name, release: timestamp, color: target.color });
-        await this.caddy.configureBackend(app, target.port);
-        await this.caddy.reload();
+        await this.caddy.switchColour(
+          app,
+          { blue: target.bluePort, green: target.greenPort },
+          target.previousColor,
+          target.color,
+        );
         trafficSwitched = true;
         await writeDeployState(
           this.executor,

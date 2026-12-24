@@ -758,7 +758,7 @@ describe('BackendStrategy.startApp — blue-green', () => {
     expect(cleanup).not.toMatch(/pm2 delete "myapp"/);
     expect(cleanup).toContain('--arg n "myapp"');
     expect(cleanup).toContain('select(.name == $n)');
-    expect(cleanup).toContain('pm2 delete "$id"');
+    expect(cleanup).toContain('pm2 delete $ids');
     expect(cleanup).toContain('pm2 save');
   });
 
@@ -776,7 +776,7 @@ describe('BackendStrategy.startApp — blue-green', () => {
     const cleanup = executor.getLastCommand()?.command;
     expect(cleanup).toContain('--arg n "myapp-blue"');
     expect(cleanup).toContain('select(.name == $n)');
-    expect(cleanup).toContain('pm2 delete "$id"');
+    expect(cleanup).toContain('pm2 delete $ids');
     expect(cleanup).toContain('pm2 save');
   });
 
@@ -791,7 +791,7 @@ describe('BackendStrategy.startApp — blue-green', () => {
     // Caddy has stopped sending requests to the old colour; give in-flight ones time to finish.
     expect(cleanup).toMatch(/^sleep 10 && /);
     expect(cleanup).toContain('--arg n "myapp-blue"');
-    expect(cleanup).toContain('pm2 delete "$id"');
+    expect(cleanup).toContain('pm2 delete $ids');
   });
 
   it('leaves the previous colour running when retention is rollback', async () => {

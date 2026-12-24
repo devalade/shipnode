@@ -68,7 +68,7 @@ We did not run PlanetScale's own benchmark and make no claim of being as fast as
 
 With PlanetScale's tools (sysbench `oltp_read_only`, sysbench-tpcc) on 4 vCPU and 16 GB with data larger than memory, these settings gave 6% (18.7) and 9% (19.0) more queries per second on the TPCC-like workload, and 2% (18.7) and 7% (19.0) fewer on pure reads, against PostgreSQL's defaults. Query tracking is part of the read cost. Raw output and limits: `bench/results/postgres-18-19.txt`.
 
-Open: whether the read cost on 19 comes from tracking alone or also from another setting has not been isolated.
+Followed up the same day on a second CCX23, read-only test only, one setting group removed at a time. Three pairs of runs: defaults 35,208 / 35,629 / 35,849, ShipNode's settings 33,756 / 35,190 / 35,036, so 2.5% apart on average, with runs of the same settings up to 4% apart. No single setting explains it: removing any one group (query tracking, I/O timing, shared memory, JIT off, planner costs, background writer) brought the result to within about 1% of the defaults. Tracking is the largest single piece, about 1%. The 7% of the first run was mostly differences between runs and servers. Raw output: `bench/results/postgres-19-read-settings.txt`.
 
 ## Version for new projects (2026-12-24)
 

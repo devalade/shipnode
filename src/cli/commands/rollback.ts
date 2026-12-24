@@ -1,4 +1,4 @@
-import { resolveInstances } from '../../domain/pm2/instances.js';
+import { resolveInstances, webInstances } from '../../domain/pm2/instances.js';
 import { runRemoteCommandForConfig } from '../runner.js';
 import { ReleaseManager } from '../../domain/release/manager.js';
 import { HealthCheckService } from '../../services/health.service.js';
@@ -67,7 +67,9 @@ export async function cmdRollback(
   }
 
   await runRemoteCommandForConfig(appConfig, async ({ config, executor }) => {
-    await rollbackReplica(executor, config, app, stepsBack, options.yes ? alreadyConfirmed : confirm);
+    // `config` has instances('max') counted on this server; the app picked above does not.
+    const resolved = config.apps.find((candidate) => candidate.name === app.name) ?? app;
+    await rollbackReplica(executor, config, resolved, stepsBack, options.yes ? alreadyConfirmed : confirm);
   });
 }
 
@@ -323,8 +325,7 @@ async function rollbackBlueGreen(
   }
 
   const caddy = new CaddyService(executor, config);
-  await caddy.configureBackend(app, previousPort);
-  await caddy.reload();
+  await caddy.switchColour(app, { blue: state.bluePort, green: state.greenPort }, state.activeColor, previous);
   await writeDeployState(executor, appPath, { ...state, activeColor: previous });
 
   // The colour that was serving is no longer needed: keep one copy in memory.
@@ -352,7 +353,9 @@ async function isColourOnline(
   const jlist = await executor.exec(`${MISE} && mise exec -- pm2 jlist`);
   try {
     const entries = JSON.parse(jlist.stdout.trim()) as Array<{ name: string; pm2_env?: { status?: string } }>;
-    return entries.some((e) => e.name === name && e.pm2_env?.status === 'online');
+    // Every copy must be up: Caddy is about to send traffic to all of its ports.
+    const copies = entries.filter((e) => e.name === name);
+    return copies.length >= webInstances(app) && copies.every((e) => e.pm2_env?.status === 'online');
   } catch {
     return false;
   }
