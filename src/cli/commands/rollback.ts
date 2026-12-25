@@ -350,7 +350,8 @@ async function rollbackBlueGreen(
   }
 
   const caddy = new CaddyService(executor, config);
-  await caddy.switchColour(app, { blue: state.bluePort, green: state.greenPort }, state.activeColor, previous);
+  await caddy.switchColour(app, { blue: state.bluePort, green: state.greenPort }, state.activeColor, previous,
+    bootFrom === undefined ? undefined : webInstances(app));
   await writeDeployState(executor, appPath, { ...state, activeColor: previous });
 
   // The colour that was serving is no longer needed: keep one copy in memory.

@@ -29,7 +29,11 @@ export function siteAddress(app: ShipnodeApp): string {
  * while. `basePort` is the first port, or the live colour's first port.
  */
 export function backendUpstreams(app: ShipnodeApp, basePort: number, indent = '    '): string {
-  const ports = instancePorts(basePort, webInstances(app));
+  return upstreamsFor(basePort, webInstances(app), indent);
+}
+
+function upstreamsFor(basePort: number, instances: number, indent: string): string {
+  const ports = instancePorts(basePort, instances);
   if (ports.length === 1) {
     return `${indent}reverse_proxy localhost:${basePort}`;
   }
@@ -54,6 +58,50 @@ export interface ColourPorts {
 /** The file whose presence sends an app's traffic to green. Absent means blue. */
 export function liveMarker(app: ShipnodeApp): string {
   return `${CADDY_LIVE_DIR}/${app.name}.green`;
+}
+
+/**
+ * A blue-green site is written for every instance count up to this one, so a
+ * change of count below it leaves the site as it is (ADR-0039).
+ */
+export const INSTANCE_SLOTS = 8;
+
+/** How many instance counts an app's blue-green site covers. */
+export function instanceSlots(app: ShipnodeApp): number {
+  return Math.max(INSTANCE_SLOTS, webInstances(app));
+}
+
+/**
+ * The file that says a colour runs `instances` copies. No such file means one
+ * copy, on the colour's first port.
+ */
+export function instancesMarker(app: ShipnodeApp, colour: 'blue' | 'green', instances: number): string {
+  return `${CADDY_LIVE_DIR}/${app.name}.${colour}.${instances}`;
+}
+
+/**
+ * The proxy of one colour, for whatever number of copies it runs.
+ *
+ * The site holds one block per count and picks by marker file on each request,
+ * like the colour itself. A deploy that changes the count then writes a marker
+ * for the colour it is about to switch to, and Caddy is not reloaded.
+ */
+function colourUpstreams(app: ShipnodeApp, colour: 'blue' | 'green', basePort: number, indent: string): string {
+  const inner = `${indent}    `;
+  const lines: string[] = [];
+  for (let count = 2; count <= instanceSlots(app); count += 1) {
+    lines.push(
+      `${indent}@${colour}-${count} file {`,
+      `${inner}root ${CADDY_LIVE_DIR}`,
+      `${inner}try_files /${app.name}.${colour}.${count}`,
+      `${indent}}`,
+      `${indent}handle @${colour}-${count} {`,
+      upstreamsFor(basePort, count, inner),
+      `${indent}}`,
+    );
+  }
+  lines.push(`${indent}handle {`, upstreamsFor(basePort, 1, inner), `${indent}}`);
+  return lines.join('\n');
 }
 
 /** Exists while Caddy is about to reload: every site then closes each HTTP/1.1 connection after its response. */
@@ -147,10 +195,10 @@ export function backendProxy(app: ShipnodeApp, upstream: number | ColourPorts, i
     `${inner}try_files /${app.name}.green`,
     `${indent}}`,
     `${indent}handle @green {`,
-    backendUpstreams(app, upstream.green, inner),
+    colourUpstreams(app, 'green', upstream.green, inner),
     `${indent}}`,
     `${indent}handle {`,
-    backendUpstreams(app, upstream.blue, inner),
+    colourUpstreams(app, 'blue', upstream.blue, inner),
     `${indent}}`,
   ].join('\n');
 }
@@ -541,6 +589,15 @@ export class CaddyService {
     );
   }
 
+  /** Records how many copies a colour runs, for the site to read. Done while the colour gets no traffic. */
+  async setColourInstances(app: ShipnodeApp, color: 'blue' | 'green', instances: number): Promise<void> {
+    const set = instances > 1 ? ` && $SUDO touch ${instancesMarker(app, color, instances)}` : '';
+    await this.executor.execOrThrow(
+      `SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; $SUDO mkdir -p ${CADDY_LIVE_DIR} && ` +
+      `$SUDO rm -f ${CADDY_LIVE_DIR}/${app.name}.${color}.[0-9]*${set}`,
+    );
+  }
+
   /**
    * Moves a blue-green backend's traffic from `from` to `to`.
    *
@@ -554,8 +611,13 @@ export class CaddyService {
     ports: ColourPorts,
     from: 'blue' | 'green' | null,
     to: 'blue' | 'green',
+    /** How many copies `to` runs now. Leave out when it kept running as it was. */
+    instances?: number,
   ): Promise<void> {
     await this.configureBackend(app, ports);
+    if (instances !== undefined) {
+      await this.setColourInstances(app, to, instances);
+    }
     await this.setLiveColour(app, from ?? to);
     await this.reload();
     if (from !== null && from !== to) {

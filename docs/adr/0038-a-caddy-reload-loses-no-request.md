@@ -51,3 +51,4 @@ Rollback with the previous release frozen (`kill -STOP`): refused after 25 secon
 - ShipNode adds and removes one `iptables` rule (comment `shipnode-reload`) during a reload. It sits above `ufw`'s rules and is gone within 8 seconds at most.
 - A client whose keep-alive connection sat idle for the whole 2 seconds and sends at the exact instant of the swap can still lose that request. Not seen in the tests.
 - `oha` over HTTP/2 reports failed requests on every reload, with or without this change. curl does not; `oha` does not follow Caddy's notice to reconnect.
+- Later: a change of instance count no longer reloads Caddy at all (ADR 0039).

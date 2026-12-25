@@ -26,16 +26,23 @@ const ports = { blue: 3000, green: 13000 };
 
 describe('blue-green site', () => {
   it('names both colours and picks one by the marker file', () => {
-    expect(generateBackendCaddyfile(app, ports)).toContain(`    header @reloading Connection close
+    const site = generateBackendCaddyfile(app, ports);
+    expect(site).toContain(`    header @reloading Connection close
     @green file {
         root /etc/caddy/shipnode-live
         try_files /api.green
     }
     handle @green {
-        reverse_proxy localhost:13000
+        @green-2 file {`);
+    expect(site).toContain(`        handle {
+            reverse_proxy localhost:13000
+        }
     }
     handle {
-        reverse_proxy localhost:3000
+        @blue-2 file {`);
+    expect(site).toContain(`        handle {
+            reverse_proxy localhost:3000
+        }
     }
 
     encode gzip`);
@@ -46,17 +53,39 @@ describe('blue-green site', () => {
     expect(generateBackendCaddyfile(app, ports)).not.toBe(generateBackendCaddyfile(app, 3000));
   });
 
-  it('lists every instance port of each colour', () => {
-    const three = { ...app, pm2: { apps: [{ name: 'api', port: 3000, instances: 3 }] } };
-    const site = generateBackendCaddyfile(three, ports);
-    expect(site).toContain('reverse_proxy localhost:13000 localhost:13001 localhost:13002 {');
-    expect(site).toContain('reverse_proxy localhost:3000 localhost:3001 localhost:3002 {');
+  it('holds a block for every instance count, picked by a marker file per colour', () => {
+    const site = generateBackendCaddyfile(app, ports);
+    expect(site).toContain(`        @green-3 file {
+            root /etc/caddy/shipnode-live
+            try_files /api.green.3
+        }
+        handle @green-3 {
+            reverse_proxy localhost:13000 localhost:13001 localhost:13002 {
+                lb_policy least_conn
+                lb_try_duration 5s
+                fail_duration 10s
+            }
+        }`);
+    expect(site).toContain('try_files /api.blue.8');
+    expect(site).not.toContain('try_files /api.blue.9');
+  });
+
+  it('does not depend on the instance count, so changing it never reloads Caddy', () => {
+    const withInstances = (instances: number) =>
+      generateBackendCaddyfile({ ...app, pm2: { apps: [{ name: 'api', port: 3000, instances }] } }, ports);
+    expect(withInstances(1)).toBe(withInstances(2));
+    expect(withInstances(2)).toBe(withInstances(8));
+  });
+
+  it('grows past eight blocks only for an app that runs more copies', () => {
+    const twelve = { ...app, pm2: { apps: [{ name: 'api', port: 3000, instances: 12 }] } };
+    expect(generateBackendCaddyfile(twelve, ports)).toContain('try_files /api.green.12');
   });
 
   it('does the same on a fleet replica', () => {
     const site = generateFleetCaddyfile(app, { listen: 80, upstream: ports });
     expect(site).toContain('try_files /api.green');
-    expect(site).toContain('            reverse_proxy localhost:13000');
+    expect(site).toContain('                reverse_proxy localhost:13000\n');
   });
 });
 
@@ -87,6 +116,23 @@ describe('CaddyService.switchColour', () => {
     const commands = await commandsOf(null, 'green');
     expect(commands).toHaveLength(3);
     expect(commands[1]).toContain(`$SUDO touch ${marker}`);
+  });
+
+  it('records the instance count of the new colour before traffic reaches it', async () => {
+    const executor = new FakeRemoteExecutor();
+    await new CaddyService(executor, config).switchColour(app, ports, 'blue', 'green', 3);
+    const commands = executor.getHistory().map((entry) => entry.command);
+    expect(commands).toHaveLength(5);
+    expect(commands[1]).toContain('$SUDO rm -f /etc/caddy/shipnode-live/api.green.[0-9]* && $SUDO touch /etc/caddy/shipnode-live/api.green.3');
+    expect(commands[4]).toContain(`$SUDO touch ${marker}`);
+  });
+
+  it('removes the count marker for a colour that runs one copy', async () => {
+    const executor = new FakeRemoteExecutor();
+    await new CaddyService(executor, config).setColourInstances(app, 'blue', 1);
+    const command = executor.getHistory()[0]?.command ?? '';
+    expect(command).toContain('$SUDO rm -f /etc/caddy/shipnode-live/api.blue.[0-9]*');
+    expect(command).not.toContain('touch');
   });
 
   it('reloads only when the site file changed', async () => {

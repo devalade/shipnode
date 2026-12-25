@@ -11,6 +11,7 @@ import { AccessoryService } from '../../services/accessory.service.js';
 import { DeployError } from '../../shared/errors.js';
 import { isSafeProjectName, writeProjectMarkerCommand } from '../../shared/ownership.js';
 import { getPm2Name } from '../pm2/apps.js';
+import { webInstances } from '../pm2/instances.js';
 import {
   readDeployState,
   writeDeployState,
@@ -224,6 +225,7 @@ export class DeployOrchestrator {
           { blue: target.bluePort, green: target.greenPort },
           target.previousColor,
           target.color,
+          webInstances(app),
         );
         trafficSwitched = true;
         await writeDeployState(
