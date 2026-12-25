@@ -26,7 +26,7 @@ const ports = { blue: 3000, green: 13000 };
 
 describe('blue-green site', () => {
   it('names both colours and picks one by the marker file', () => {
-    expect(generateBackendCaddyfile(app, ports)).toContain(`api.example.com {
+    expect(generateBackendCaddyfile(app, ports)).toContain(`    header @reloading Connection close
     @green file {
         root /etc/caddy/shipnode-live
         try_files /api.green

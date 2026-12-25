@@ -18,6 +18,7 @@ import { loadUsersYml, saveUsersYml, syncUsers, upsertUser } from './user.js';
 import { isWatt } from '../../domain/runtime/watt.js';
 import { Pm2StartupError } from '../../shared/result-errors.js';
 import { defaultIdentityFile } from '../../infrastructure/ssh/connection.js';
+import { reloadCaddyCommand } from '../../services/caddy.service.js';
 
 const DEPLOY_USER = 'deploy';
 
@@ -150,7 +151,7 @@ const CADDY_INCLUDE_COMMAND =
   '$SUDO mkdir -p /etc/caddy/conf.d /var/log/caddy && ' +
   'grep -q "import /etc/caddy/conf.d" /etc/caddy/Caddyfile 2>/dev/null || ' +
   'echo "import /etc/caddy/conf.d/*.caddy" | $SUDO tee -a /etc/caddy/Caddyfile > /dev/null && ' +
-  '$SUDO systemctl reload caddy 2>/dev/null || true';
+  `{ ${reloadCaddyCommand()}; } 2>/dev/null || true`;
 
 export function buildTasks(
   executor: RemoteExecutor,

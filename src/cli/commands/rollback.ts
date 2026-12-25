@@ -233,13 +233,16 @@ async function rollbackReplica(
   ui.success(`Rolled back to ${target.timestamp}`);
 }
 
+/** How long a colour that is already running gets to answer one health probe before a rollback. */
+const RUNNING_COLOUR_TIMEOUT_SECONDS = 5;
+
 const MISE = 'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"';
 
 /**
  * Blue-green rollback: send traffic back to the previous colour.
  *
- * With retention `rollback` that colour is still running, so this is an instant
- * flip. With `warm` (the default) it was stopped after the last flip, so it is
+ * With retention `rollback` that colour is still running, so this is a flip
+ * as soon as it has answered its health check. With `warm` (the default) it was stopped after the last flip, so it is
  * booted again from the release it ran — `current` is pointed back at that
  * release first, because the colour's launcher files resolve through `current` —
  * health-checked, and only then does traffic move. The colour that was serving
@@ -322,6 +325,28 @@ async function rollbackBlueGreen(
     await bootColourFromRelease({
       executor, config, app, appPath, namespace, webApp, color: previous, port: previousPort, release: bootFrom,
     });
+  }
+  if (bootFrom === undefined && app.healthCheck.enabled) {
+    // PM2 saying "online" only means the process exists. Ask it over HTTP
+    // before real requests are sent to it. It has been up for a while, so no
+    // startup wait and a short timeout: a rollback should not hang on it.
+    ui.info(`Checking that ${previous} still answers...`);
+    try {
+      await new HealthCheckService(executor, config).perform(
+        { ...app, healthCheck: { ...app.healthCheck, startupDelay: 0, timeout: Math.min(app.healthCheck.timeout, RUNNING_COLOUR_TIMEOUT_SECONDS) } },
+        {
+          httpPort: previousPort,
+          pm2Apps: [webApp],
+          resolvePm2Name: (a: Pm2App) => coloredWebName(namespace, a.name, previous),
+        },
+      );
+    } catch (error) {
+      throw new Error(
+        `"${previousName}" is running but did not pass its health check, so traffic stays on ${state.activeColor}. ` +
+        `Redeploy the release you want instead. (${error instanceof Error ? error.message.split('\n')[0] : String(error)})`,
+        { cause: error },
+      );
+    }
   }
 
   const caddy = new CaddyService(executor, config);

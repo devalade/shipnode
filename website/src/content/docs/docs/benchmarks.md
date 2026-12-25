@@ -81,8 +81,11 @@ The limit of 3 servers came from our Hetzner account, not from ShipNode.
 | One server, app and PostgreSQL | 500 POST per second to `/db` for 60 s | 30,000 | 0 |
 | The same, during `shipnode rollback` | 500 POST per second for 45 s | 22,500 | 0 |
 | Two servers behind the balancer | 200 POST per second to `/work` for 110 s | 21,999 | 0 |
+| One server, deploy that changes the instance count | 500 POST per second for 75 s | 37,500 | 0 |
 
 A deploy moves traffic to the new release without reloading Caddy, so no connection is closed and no request is dropped. The load ran over HTTP/1.1 keep-alive. The deploys were run several times with the same result, the rollback once. The few requests still in flight when a test ended are not counted. Before this change every deploy lost 2 requests in the same test. The database was not restarted by the deploy.
+
+A change of instance count, domain or Caddy snippets does reload Caddy. ShipNode then drains connections first and holds new ones back for about half a second with a firewall rule; they connect about one second later instead of failing. In 18 such reloads under the same load no request was lost, and the slowest took 1.2 seconds. A plain reload lost about 3 requests each time. The first deploy after upgrading ShipNode reloads the old way once and lost 5 and 2 requests in two runs.
 
 ## PostgreSQL
 

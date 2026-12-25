@@ -13,6 +13,7 @@ import {
   type PrunePlan,
 } from './plan.js';
 import { Remote } from './services.js';
+import { reloadCaddyCommand } from '../../services/caddy.service.js';
 
 export type ApplyKind = PruneKind | 'caddy';
 
@@ -210,7 +211,7 @@ export function applyPrune(input: {
         const reload = yield* runCollected(
           remote,
           'reload Caddy',
-          `SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; $SUDO systemctl reload caddy`,
+          `SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; ${reloadCaddyCommand()}`,
         );
         if (reload.detail !== undefined) {
           results.push({ kind: 'caddy', name: 'caddy', status: 'failed', message: `systemctl reload caddy: ${reload.detail}` });

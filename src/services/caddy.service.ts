@@ -56,6 +56,78 @@ export function liveMarker(app: ShipnodeApp): string {
   return `${CADDY_LIVE_DIR}/${app.name}.green`;
 }
 
+/** Exists while Caddy is about to reload: every site then closes each HTTP/1.1 connection after its response. */
+export const RELOADING_MARKER = `${CADDY_LIVE_DIR}/reloading`;
+
+/** How long connections get to move off before the reload. */
+export const RELOAD_DRAIN_SECONDS = 2;
+
+/**
+ * Lines every site starts with, so a reload loses no request (ADR-0038).
+ *
+ * A reload closes idle keep-alive connections, and a request sent at that
+ * instant is lost. While the marker exists each HTTP/1.1 response says
+ * `Connection: close`, so clients reconnect between requests and none is idle
+ * on the old config when it stops. HTTP/2 is left alone: it is told to move by
+ * the server itself (GOAWAY).
+ */
+export function reloadDrain(indent = '    '): string {
+  const inner = `${indent}    `;
+  return [
+    `${indent}@reloading {`,
+    `${inner}file {`,
+    `${inner}    root ${CADDY_LIVE_DIR}`,
+    `${inner}    try_files /reloading`,
+    `${inner}}`,
+    `${inner}protocol http/1.1`,
+    `${indent}}`,
+    `${indent}header @reloading Connection close`,
+    '',
+  ].join('\n');
+}
+
+/** The firewall rule that holds new connections back is lifted after this long, whatever happens to the session. */
+const RELOAD_HOLD_LIMIT_SECONDS = 8;
+
+/**
+ * Reloads Caddy without losing a request (ADR-0038). Expects `$SUDO` to be set.
+ *
+ * 1. Drain: the marker makes every site close HTTP/1.1 connections after each
+ *    response, for `RELOAD_DRAIN_SECONDS`.
+ * 2. Hold: a firewall rule drops new connection attempts (SYN) to Caddy's
+ *    public ports. A connection opened while Caddy swaps configs is cut by the
+ *    old one; a dropped SYN is sent again by the client about a second later
+ *    and reaches the new config instead.
+ * 3. Reload, then lift the hold and remove the marker.
+ *
+ * Draining without the hold loses as many requests as a plain reload, so
+ * without `iptables` the reload is done plainly. A detached timer lifts the
+ * hold too, in case this session dies between steps 2 and 3.
+ */
+export function reloadCaddyCommand(): string {
+  const rule = '-p tcp --syn -m multiport --dports $ports -m comment --comment shipnode-reload -j DROP';
+  const lift =
+    `while $SUDO iptables -D INPUT ${rule} 2>/dev/null; do :; done; ` +
+    `while $SUDO ip6tables -D INPUT ${rule} 2>/dev/null; do :; done`;
+  const ports =
+    `$SUDO ss -Hltnp 2>/dev/null | grep '"caddy"' | awk '{print $4}' | ` +
+    `grep -v -e '^127[.]' -e '^\\[::1\\]' | sed 's/.*://' | sort -u | paste -sd, -`;
+  return (
+    `held=""; ports=$(${ports}); ` +
+    `if pgrep -x caddy >/dev/null && command -v iptables >/dev/null && [ -n "$ports" ]; then ` +
+    `$SUDO mkdir -p ${CADDY_LIVE_DIR} && $SUDO touch ${RELOADING_MARKER} && sleep ${RELOAD_DRAIN_SECONDS}; ` +
+    `$SUDO setsid sh -c "sleep ${RELOAD_HOLD_LIMIT_SECONDS}; ` +
+    `while iptables -D INPUT ${rule} 2>/dev/null; do :; done; ` +
+    `while ip6tables -D INPUT ${rule} 2>/dev/null; do :; done" >/dev/null 2>&1 & ` +
+    `held=1; $SUDO iptables -I INPUT 1 ${rule}; $SUDO ip6tables -I INPUT 1 ${rule} 2>/dev/null; ` +
+    `sleep 0.3; fi; ` +
+    `$SUDO systemctl reload caddy; reloaded=$?; ` +
+    `if [ -n "$held" ]; then ${lift}; fi; ` +
+    `$SUDO rm -f ${RELOADING_MARKER}; ` +
+    `[ "$reloaded" -eq 0 ]`
+  );
+}
+
 /**
  * The proxy block of a backend, for one port base or for both colours.
  *
@@ -86,7 +158,7 @@ export function backendProxy(app: ShipnodeApp, upstream: number | ColourPorts, i
 export function generateBackendCaddyfile(app: ShipnodeApp, port: number | ColourPorts): string {
   const append = renderCaddyAppend(app);
   return `${siteAddress(app)} {
-${backendProxy(app, port)}
+${reloadDrain()}${backendProxy(app, port)}
 
     encode gzip
 
@@ -160,7 +232,7 @@ export function generateFleetCaddyfile(
     : '';
 
   return `${address} {
-${drain}    handle {
+${reloadDrain()}${drain}    handle {
 ${body}
     }
 
@@ -307,7 +379,7 @@ export function generateBalancerCaddyfile(app: ShipnodeApp, upstreams: string[])
 `
     : '';
   return `${siteAddress(app)} {
-    reverse_proxy ${upstreams.join(' ')} {
+${reloadDrain()}    reverse_proxy ${upstreams.join(' ')} {
         lb_policy least_conn
         lb_try_duration 5s
         fail_duration 10s
@@ -324,7 +396,7 @@ ${append}}`;
 export function generateFrontendCaddyfile(app: ShipnodeApp, servePath: string): string {
   const append = renderCaddyAppend(app);
   return `${siteAddress(app)} {
-    root * ${servePath}
+${reloadDrain()}    root * ${servePath}
     file_server
 
     try_files {path} /index.html
@@ -491,12 +563,15 @@ export class CaddyService {
     }
   }
 
-  /** Reloads Caddy when a site file changed since the last reload, or when it is not running. */
+  /**
+   * Reloads Caddy when a site file changed since the last reload, or when it is
+   * not running. Connections are drained first, so the reload loses no request.
+   */
   async reload(): Promise<void> {
     await this.executor.execOrThrow(
       `SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; ` +
       `if [ -e ${CADDY_DIRTY_MARKER} ] || ! pgrep -x caddy >/dev/null; then ` +
-      `$SUDO systemctl reload caddy && $SUDO rm -f ${CADDY_DIRTY_MARKER}; fi`,
+      `{ ${reloadCaddyCommand()}; } && $SUDO rm -f ${CADDY_DIRTY_MARKER}; fi`,
     );
   }
 

@@ -29,7 +29,7 @@ const { ui } = await import('../../src/cli/ui.js');
 
 type Retention = 'warm' | 'rollback' | 'none';
 
-function singleServer(overrides: { retention?: Retention; runtime?: 'watt' } = {}): ShipnodeConfig {
+function singleServer(overrides: { retention?: Retention; runtime?: 'watt'; health?: boolean } = {}): ShipnodeConfig {
   return {
     ssh: { host: '10.0.0.11', user: 'deploy', port: 22 },
     servers: { main: { host: '10.0.0.11', user: 'deploy', port: 22 } },
@@ -44,7 +44,7 @@ function singleServer(overrides: { retention?: Retention; runtime?: 'watt' } = {
       ...(overrides.runtime ? { runtime: overrides.runtime, watt: { main: 'dist/server.js' } } : {}),
       domain: 'api.example.com',
       pm2: { apps: [{ name: 'api', port: 3000 }] },
-      healthCheck: { enabled: false, path: '/health', timeout: 30, retries: 3, startupDelay: 0 },
+      healthCheck: { enabled: overrides.health === true, strict: true, path: '/health', timeout: 30, retries: 1, startupDelay: 0 },
       envFile: '.env',
       keepReleases: 5,
     }],
@@ -131,6 +131,36 @@ describe('warm blue-green rollback (PM2)', () => {
     expect(indexOf('pm2 start')).toBe(-1);
     expect(indexOf('sleep 10')).toBe(-1);
     expect(history().some((c) => c.includes('deploy-state.json') && c.includes('base64 -d'))).toBe(true);
+  });
+
+  /** Both colours running, and the previous one (green, port 13000) answering its health check with `status`. */
+  const bothRunning = (status: number) => new FakeRemoteExecutor()
+    .when((c) => c.startsWith('cat ') && c.includes('deploy-state.json'), { stdout: JSON.stringify(STATE), stderr: '', exitCode: 0 })
+    .when((c) => c.includes('pm2 jlist'), { stdout: pm2Online('api-blue', 'api-green'), stderr: '', exitCode: 0 })
+    .when((c) => c.includes('curl') && c.includes('localhost:13000/health'), { stdout: `${status} 4`, stderr: '', exitCode: 0 });
+
+  it('asks a running previous colour for its health before sending traffic to it', async () => {
+    vi.mocked(loadConfig).mockResolvedValue(singleServer({ retention: 'rollback', health: true }));
+    executor = bothRunning(200);
+
+    expect(await rollback()).toBeUndefined();
+
+    const check = indexOf('localhost:13000/health');
+    expect(check).toBeGreaterThanOrEqual(0);
+    // A colour that is already up gets a short timeout, not the 30 s of a fresh start.
+    expect(history()[check]).toContain('--max-time 5 ');
+    expect(check).toBeLessThan(indexOf('shipnode-live/api.green'));
+  });
+
+  it('leaves traffic where it is when the running previous colour fails its health check', async () => {
+    vi.mocked(loadConfig).mockResolvedValue(singleServer({ retention: 'rollback', health: true }));
+    executor = bothRunning(500);
+
+    const message = await rollback();
+
+    expect(message).toContain('did not pass its health check, so traffic stays on blue');
+    expect(indexOf('shipnode-live/api.green')).toBe(-1);
+    expect(history().some((c) => c.includes('deploy-state.json') && c.includes('base64 -d'))).toBe(false);
   });
 
   it('puts everything back when the colour cannot start', async () => {

@@ -4,6 +4,7 @@ import type { PrunePlan } from '../../src/domain/prune/plan.js';
 import { runPrune } from '../../src/domain/prune/run.js';
 import type { ShipnodeConfig } from '../../src/shared/types.js';
 import { FakeRemoteExecutor } from '../testing/fake-executor.js';
+import { reloadCaddyCommand } from '../../src/services/caddy.service.js';
 
 const MISE = 'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"';
 
@@ -67,7 +68,7 @@ describe('applyPrune', () => {
       removeSiteCommand('/etc/caddy/conf.d/api-balancer.caddy'),
       "sudo docker rm -f 'shipnode-redis'",
       'SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; $SUDO caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile',
-      'SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; $SUDO systemctl reload caddy',
+      `SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; ${reloadCaddyCommand()}`,
     ]);
     expect(executor.getHistory().some((entry) => entry.command.includes('old') || entry.command.includes('unit'))).toBe(false);
     expect(results).toEqual([

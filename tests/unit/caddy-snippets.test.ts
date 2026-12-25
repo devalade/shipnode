@@ -7,6 +7,9 @@ import {
   generateBackendCaddyfile,
   generateBalancerCaddyfile,
   generateFleetCaddyfile,
+  generateFrontendCaddyfile,
+  RELOADING_MARKER,
+  reloadCaddyCommand,
 } from '../../src/services/caddy.service.js';
 import { FakeRemoteExecutor } from '../testing/fake-executor.js';
 import type { ShipnodeApp, ShipnodeConfig } from '../../src/shared/types.js';
@@ -38,6 +41,14 @@ describe('CaddyService snippets', () => {
 
     expect(executor.getLastCommand()?.command).toContain('$SUDO tee /etc/caddy/conf.d/api.caddy');
     expect(executor.getLastCommand()?.command).toContain(`api.example.com {
+    @reloading {
+        file {
+            root /etc/caddy/shipnode-live
+            try_files /reloading
+        }
+        protocol http/1.1
+    }
+    header @reloading Connection close
     reverse_proxy localhost:3000
 
     encode gzip
@@ -348,6 +359,45 @@ describe('Caddy is reloaded only when a site changed', () => {
     await caddy.reload();
     const reload = executor.getLastCommand()?.command ?? '';
     expect(reload).toContain(`[ -e ${CADDY_DIRTY_MARKER} ]`);
-    expect(reload).toContain(`systemctl reload caddy && $SUDO rm -f ${CADDY_DIRTY_MARKER}`);
+    expect(reload).toContain(`[ "$reloaded" -eq 0 ]; } && $SUDO rm -f ${CADDY_DIRTY_MARKER}`);
+  });
+
+  it('drains, holds new connections back, reloads, then lifts the hold', async () => {
+    const command = reloadCaddyCommand();
+    const order = [
+      `touch ${RELOADING_MARKER}`,
+      'sleep 2',
+      '$SUDO iptables -I INPUT 1 -p tcp --syn',
+      'systemctl reload caddy; reloaded=$?;',
+      'while $SUDO iptables -D INPUT -p tcp --syn',
+      `rm -f ${RELOADING_MARKER}`,
+    ].map((step) => command.indexOf(step));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    // Only Caddy's public ports are held, never its admin port on localhost.
+    expect(command).toContain(`grep -v -e '^127[.]' -e '^\\[::1\\]'`);
+    // Without iptables the reload is plain: draining alone does not help.
+    expect(command).toContain('command -v iptables >/dev/null && [ -n "$ports" ]; then');
+  });
+
+  it('lifts the hold from a detached timer too, started before the hold', async () => {
+    const command = reloadCaddyCommand();
+    const timer = command.indexOf('$SUDO setsid sh -c "sleep 8; while iptables -D INPUT');
+    expect(timer).toBeGreaterThanOrEqual(0);
+    expect(timer).toBeLessThan(command.indexOf('$SUDO iptables -I INPUT 1'));
+  });
+
+  it('gives every kind of site the lines that drain it', () => {
+    const backend = { ...baseApp };
+    const frontend = { name: 'site', appType: 'frontend', domain: 'example.com' } as unknown as ShipnodeApp;
+    const sites = [
+      generateBackendCaddyfile(backend, 3000),
+      generateFleetCaddyfile(backend, { listen: 8480, upstream: 3000 }),
+      generateBalancerCaddyfile(backend, ['10.0.0.1:8480']),
+      generateFrontendCaddyfile(frontend, '/var/www/app/site/current'),
+    ];
+    for (const site of sites) {
+      expect(site).toContain('header @reloading Connection close');
+    }
   });
 });
