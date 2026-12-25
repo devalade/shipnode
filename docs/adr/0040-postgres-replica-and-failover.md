@@ -62,6 +62,19 @@ Hetzner CPX22, PostgreSQL 18, three servers (app, db1, db2) and a fourth sending
 - After a failover a write through `DATABASE_POOL_URL` reached the new primary.
 - A full deploy of the three servers took 97 seconds.
 
+## Write limit with a replica
+
+Same four servers (Hetzner CPX22, 2 shared vCPU, 4 GB), replica following, `INSERT` requests through HTTPS, Caddy and the app as fast as it answered, 30 seconds:
+
+| Connections | Writes per second | p99 | App CPU | Primary CPU | Replica at most behind |
+|---|---|---|---|---|---|
+| 25 | 5,449 | 10 ms | | | |
+| 50 | 5,907 to 6,146 | 19 ms | 98% | 61% | 3.6 KB |
+| 100 | 5,874 to 6,214 | 41 ms | 98% | 59% | 3.8 KB |
+| 200 | 5,044 | 80 ms | | | |
+
+The app server is the limit. Straight into the primary with `pgbench` (32 clients, one `INSERT` per transaction, 30 s, run on the database server): 20,526 and 19,541 per second with the replica following (at most 10 KB and 97 KB behind), 23,039 with it stopped. One run each. Row counts matched on both nodes after every run.
+
 ## Consequences
 
 - **A failover can lose the last moment of writes.** Replication is asynchronous. None was lost in three runs at 200 writes per second, but that is a small sample, not a guarantee. Synchronous replication is the next step; with one replica it stops writes whenever the replica is down, which needs its own decision.
