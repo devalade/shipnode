@@ -19,10 +19,33 @@ export function secretFetchCommand(name: string): string {
   return `sudo sh -c 'umask 077; d=/etc/shipnode/secrets; f="$d/${name}"; mkdir -p "$d"; [ -s "$f" ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d " \\n" > "$f"; cat "$f"'`;
 }
 
+/** Read a secret without creating it. Prints nothing when it does not exist. */
+export function secretReadCommand(name: string): string {
+  if (!SECRET_NAME_PATTERN.test(name)) {
+    throw new Error(`Invalid secret name '${name}'.`);
+  }
+  return `sudo sh -c 'f="/etc/shipnode/secrets/${name}"; [ -s "$f" ] && cat "$f" || true'`;
+}
+
+/** Store a secret another server generated. */
+export function secretWriteCommand(name: string, value: string): string {
+  if (!SECRET_NAME_PATTERN.test(name) || !SECRET_VALUE_PATTERN.test(value)) {
+    throw new Error(`Invalid secret '${name}'.`);
+  }
+  return `sudo sh -c 'umask 077; d=/etc/shipnode/secrets; mkdir -p "$d"; printf %s ${value} > "$d/${name}"'`;
+}
+
+export interface PendingSecret {
+  accessory: string;
+  server: string;
+  /** The other server of a replicated database: it holds a copy of the same secret. */
+  peer?: string;
+}
+
 export function pendingGeneratedSecrets(
   config: ShipnodeConfig,
-): Array<{ accessory: string; server: string }> {
-  const pending: Array<{ accessory: string; server: string }> = [];
+): PendingSecret[] {
+  const pending: PendingSecret[] = [];
   const serverNames = Object.keys(config.servers);
   for (const [name, accessory] of Object.entries(config.accessories ?? {})) {
     const password = accessory.env?.['POSTGRES_PASSWORD'];
@@ -39,6 +62,14 @@ export function pendingGeneratedSecrets(
         `Accessory '${name}' has a generated secret but does not say which server holds it.`,
       );
     }
+    if (accessory.cluster !== undefined) {
+      // Both nodes share the first node's secret; it is read once, for both.
+      if (accessory.cluster.first) {
+        const peer = config.accessories?.[accessory.cluster.peer]?.on;
+        pending.push(peer === undefined ? { accessory: name, server } : { accessory: name, server, peer });
+      }
+      continue;
+    }
     pending.push({ accessory: name, server });
   }
   return pending;
@@ -46,11 +77,16 @@ export function pendingGeneratedSecrets(
 
 export async function resolveGeneratedSecrets(
   config: ShipnodeConfig,
-  connect: (ssh: SshConfig) => Promise<{ executor: RemoteExecutor; close: () => void }>,
+  connect: (ssh: SshConfig, options?: { quick?: boolean }) => Promise<{ executor: RemoteExecutor; close: () => void }>,
 ): Promise<Record<string, string>> {
   const pending = pendingGeneratedSecrets(config);
   const byServer = new Map<string, string[]>();
+  const passwords: Record<string, string> = {};
   for (const entry of pending) {
+    if (entry.peer !== undefined) {
+      passwords[entry.accessory] = await resolveSharedSecret(config, entry.accessory, [entry.server, entry.peer], connect);
+      continue;
+    }
     const existing = byServer.get(entry.server);
     if (existing === undefined) {
       byServer.set(entry.server, [entry.accessory]);
@@ -59,7 +95,6 @@ export async function resolveGeneratedSecrets(
     }
   }
 
-  const passwords: Record<string, string> = {};
   for (const [server, names] of byServer) {
     const sshConfig = config.servers[server];
     if (sshConfig === undefined) {
@@ -93,11 +128,71 @@ export async function resolveGeneratedSecrets(
   return passwords;
 }
 
+/**
+ * The secret of a replicated database lives on both of its servers, so losing
+ * one server does not lose the password. It is created only when both servers
+ * answer and neither has it: otherwise a server that is down might hold it.
+ */
+async function resolveSharedSecret(
+  config: ShipnodeConfig,
+  name: string,
+  servers: readonly string[],
+  connect: (ssh: SshConfig, options?: { quick?: boolean }) => Promise<{ executor: RemoteExecutor; close: () => void }>,
+): Promise<string> {
+  ui.step(`Reading generated secrets from ${servers.join(' and ')}`);
+  const held = new Map<string, string>();
+  const open: Array<{ server: string; executor: RemoteExecutor; close: () => void }> = [];
+  try {
+    for (const server of servers) {
+      const sshConfig = config.servers[server];
+      if (sshConfig === undefined) {
+        throw new Error(`Server '${server}' has no SSH configuration for its generated secrets.`);
+      }
+      try {
+        // One of the two may be down: do not wait long for it.
+        const connection = await connect(sshConfig, { quick: true });
+        open.push({ server, ...connection });
+        const result = await connection.executor.exec(secretReadCommand(name));
+        held.set(server, result.exitCode === 0 ? result.stdout.trim() : '');
+      } catch {
+        // Down or unreachable: the other server may still hold the secret.
+      }
+    }
+    let value = [...held.values()].find((candidate) => SECRET_VALUE_PATTERN.test(candidate));
+    if (value === undefined) {
+      const [first] = open;
+      if (open.length < servers.length || first === undefined) {
+        const missing = servers.filter((server) => !held.has(server));
+        throw new Error(
+          `Could not read the generated secret for '${name}': ${missing.join(', ')} cannot be reached and the other server does not hold it.`,
+        );
+      }
+      const created = await first.executor.exec(secretFetchCommand(name));
+      value = created.stdout.trim();
+      if (created.exitCode !== 0 || !SECRET_VALUE_PATTERN.test(value)) {
+        throw new Error(`Could not create the generated secret for '${name}' on server '${first.server}'.`);
+      }
+      held.set(first.server, value);
+    }
+    for (const connection of open) {
+      if (held.get(connection.server) !== value) {
+        await connection.executor.exec(secretWriteCommand(name, value));
+      }
+    }
+    return value;
+  } finally {
+    for (const connection of open) {
+      connection.close();
+    }
+  }
+}
+
 async function sshConnect(
   ssh: SshConfig,
+  options?: { quick?: boolean },
 ): Promise<{ executor: RemoteExecutor; close: () => void }> {
   const connection = new SshConnection();
-  await connection.connect(ssh);
+  await connection.connect(ssh, options);
   return { executor: connection, close: () => connection.disconnect() };
 }
 

@@ -185,6 +185,23 @@ export interface AccessoryConfig {
    * `shared`: apps run on the same server. `dedicated`: nothing else does.
    */
   postgresTuning?: 'shared' | 'dedicated';
+  /** Set on both nodes of a `postgres()` with a replica. Deploy starts them together (ADR-0040). */
+  cluster?: PostgresClusterNode;
+}
+
+/** One of the two nodes of a `postgres()` with a replica. */
+export interface PostgresClusterNode {
+  /** The name of the `postgres()` resource both nodes belong to. */
+  cluster: string;
+  /** The accessory name of the other node. */
+  peer: string;
+  /** True for the node that is created when neither holds data yet. */
+  first: boolean;
+  /** The address apps and the other node reach this node at. */
+  address: string;
+  peerAddress: string;
+  /** The published port, the same on both nodes. */
+  port: number;
 }
 
 export interface HealthCheckConfig {

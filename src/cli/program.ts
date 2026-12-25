@@ -388,6 +388,26 @@ backup.command('restore [snapshot]')
 
 // ── Accessories ──────────────────────────────────────────────────
 
+const db = program.command('db').description('A database with a replica: status and failover');
+
+db.command('status [name]')
+  .description('Show which node is the primary and whether the replica keeps up')
+  .option('--config <path>', 'Path to config file')
+  .action(async (name: string | undefined, opts) => (await import('./commands/db.js')).cmdDbStatus(process.cwd(), { ...opts, name }));
+
+db.command('promote [name]')
+  .description('Failover: shut out the primary and make the replica the primary')
+  .option('--config <path>', 'Path to config file')
+  .option('--force', 'Promote even when the old primary cannot be reached to be shut out')
+  .option('--yes', 'Do not ask for confirmation')
+  .action(async (name: string | undefined, opts) => (await import('./commands/db.js')).cmdDbPromote(process.cwd(), { ...opts, name }));
+
+db.command('rejoin [name]')
+  .description('Delete the data of the node that is not the primary and make it the replica again')
+  .option('--config <path>', 'Path to config file')
+  .option('--yes', 'Do not ask for confirmation')
+  .action(async (name: string | undefined, opts) => (await import('./commands/db.js')).cmdDbRejoin(process.cwd(), { ...opts, name }));
+
 const accessory = program.command('accessory').description('Manage Docker accessories');
 
 accessory.command('status [name]')

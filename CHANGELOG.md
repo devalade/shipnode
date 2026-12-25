@@ -5,6 +5,7 @@ All notable changes to `@devalade/shipnode` will be documented here.
 ## [Unreleased]
 
 ### Added
+- **`postgres().replica(server)` and `shipnode db status | promote | rejoin`.** A second copy of the database on another server, kept current by streaming replication. `db promote` shuts out the old primary, makes the replica the primary and points the apps at it; apps use a name that follows the primary, so nothing in them changes. Measured at 200 writes per second: the app failed for 4 to 11 seconds and no acknowledged write was lost. Replication is asynchronous and failover is a command, not automatic (ADR 0040).
 - `postgres().tune('shared' | 'dedicated' | 'off')`. PostgreSQL is now started with settings sized to the memory and cores of its server, instead of its own defaults (ADR 0031). ShipNode picks `dedicated` when no app runs on the database's server and `shared` otherwise. The first deploy after upgrading restarts each database once.
 - **PgBouncer next to every `postgres()`.** Connected apps get `DATABASE_POOL_URL` beside `DATABASE_URL`: same login, port 6432, transaction pooling. `DATABASE_URL` is unchanged. `.pool(false)` leaves the pooler out (ADR 0035).
 - `shipnode init` writes `postgres().version('18')`, so new projects start on PostgreSQL 18 and stay on it. The default of a bare `postgres()` is still 17, so existing databases do not move (ADR 0034).
@@ -20,6 +21,9 @@ All notable changes to `@devalade/shipnode` will be documented here.
 - `bench/`: the app, configs and scripts behind the [benchmarks](https://shipnode.dev/docs/benchmarks/).
 
 ### Changed
+- The firewall rule that limits a published database port no longer drops a container's own outgoing connections to the same port on another server.
+- `shipnode setup` creates the project folder on a server that runs only a database. Before, deploy could not take its lock there.
+- As a non-root user, the firewall step no longer waits forever while installing `iptables-persistent`.
 - **A deploy no longer restarts the database.** The container of a `postgres()`, `redis()` or `accessory()` is replaced only when its image or settings changed. Before, every deploy restarted it and dropped every connection (ADR 0031).
 - `shipnode autoscale` reads the higher of the 1-minute and 5-minute load of each server. A fleet that gets busy grows after about a minute instead of about six; it still only shrinks once both are low (ADR 0032).
 - **`shipnode deploy` prints one line per step** with its duration, instead of the output of every remote command. The output of a command that fails is still shown. Use `--verbose`, or `SHIPNODE_VERBOSE=1`, for the old output (ADR 0033).

@@ -70,6 +70,9 @@ export function resolveSshAuthentication(
 
 const CONNECT_ATTEMPTS = 3;
 
+/** Servers a quick connect got no answer from, in this run. */
+const silentHosts = new Set<string>();
+
 // Failures before login that a lossy link causes; nothing has run on the server yet.
 const TRANSIENT_CONNECT_ERROR =
   /Timed out while waiting for handshake|Connection lost before handshake|ECONNRESET|closed before ready/;
@@ -88,12 +91,23 @@ export class SshConnection extends RemoteExecutor {
     this.client = new Client();
   }
 
-  async connect(config: SshConfig): Promise<void> {
+  /**
+   * `quick` gives up on a server that does not answer after 5 seconds instead
+   * of 45, and does not wait for it a second time in the same run. For a
+   * failover, where one server is expected to be down and every second of
+   * waiting is a second the app cannot write.
+   */
+  async connect(config: SshConfig, options: { quick?: boolean } = {}): Promise<void> {
+    const attempts = options.quick === true ? 1 : CONNECT_ATTEMPTS;
+    const address = `${config.host}:${config.port}`;
+    if (options.quick === true && silentHosts.has(address)) {
+      throw new SshError(`${config.host} did not answer a moment ago`);
+    }
     const sshConfig: ConnectConfig = {
       host: config.host,
       port: config.port,
       username: config.user,
-      readyTimeout: 15000,
+      readyTimeout: options.quick === true ? 5000 : 15000,
       // Long-lived sessions (`deploy --watch`, `monitor`) sit idle between
       // commands; without keepalives a NAT or firewall timeout silently drops
       // the connection and the next exec fails with "Not connected".
@@ -123,7 +137,10 @@ export class SshConnection extends RemoteExecutor {
         return;
       } catch (error: unknown) {
         const transient = error instanceof Error && TRANSIENT_CONNECT_ERROR.test(error.message);
-        if (!transient || attempt >= CONNECT_ATTEMPTS) {
+        if (!transient || attempt >= attempts) {
+          if (options.quick === true) {
+            silentHosts.add(address);
+          }
           throw error;
         }
       }

@@ -17,6 +17,7 @@ import { guardDecision, probeReplicas } from '../../domain/deploy/min-replicas.j
 import { newReleaseId } from '../../domain/deploy/orchestrator.js';
 import { SshConnection } from '../../infrastructure/ssh/connection.js';
 import { AccessoryService } from '../../services/accessory.service.js';
+import { clustersOf, ensureCluster, runCluster, serversOver } from '../../domain/postgres/cluster.js';
 import { applyBalancer } from '../../services/balancer.service.js';
 import { fleetFirewallRules } from '../../domain/networking.js';
 import { dockerUserRules, ufwAllowIfActiveCommand } from '../../infrastructure/provisioning/security.js';
@@ -110,6 +111,33 @@ export async function cmdDeploy(cwd: string, options: { dryRun?: boolean; skipBu
   // Naming a fleet app leaves the fan-out with nothing to do — rolling it is
   // the whole job, and visiting other servers would deploy things not asked for.
   const fanOut = soloApps.length > 0 || !options.app;
+
+  // A database with a replica spans two servers, and its second node needs the
+  // first one running. Both are brought up here, before any server's own turn.
+  const clusters = clustersOf(workspaceConfig);
+  if (clusters.length > 0) {
+    const servers = serversOver(
+      async (serverName) => {
+        const ssh = new SshConnection();
+        await ssh.connect(configForServer(workspaceConfig, serverName).ssh, { quick: true });
+        return { executor: ssh, close: () => ssh.disconnect() };
+      },
+      { say: (message) => ui.info(message), warn: (message) => ui.warn(message) },
+    );
+    try {
+      for (const cluster of clusters) {
+        ui.step(`Database ${chalk.bold(cluster.name)} on ${cluster.nodes.map((node) => node.server).join(' and ')}`);
+        const primary = await runCluster(ensureCluster(workspaceConfig, cluster), servers.service);
+        ui.success(`${cluster.name}: primary on ${primary.server}`);
+      }
+    } catch (error) {
+      ui.error(error instanceof Error ? error.message : String(error));
+      process.exit(1);
+      return;
+    } finally {
+      servers.close();
+    }
+  }
 
   // Accessories and single-server apps go server by server, as they always
   // have. Fleet apps cannot: they appear on several servers at once and must be

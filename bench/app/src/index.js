@@ -2,6 +2,7 @@
 //   /      a small JSON answer             (how fast is the path to the app?)
 //   /work  a few ms of CPU                 (what a busy route costs)
 //   /db    one indexed read from Postgres  (app and database together)
+//   /write one insert into Postgres        (used by the failover test)
 const http = require('node:http');
 const os = require('node:os');
 const crypto = require('node:crypto');
@@ -14,10 +15,12 @@ const WORK_ROUNDS = Number(process.env.WORK_ROUNDS || 2000);
 let pool;
 if (process.env.DATABASE_URL) {
   const { Pool } = require('pg');
-  pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10 });
+  // Without these a query sent to a server that lost power waits for minutes.
+  pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10, connectionTimeoutMillis: 2000, query_timeout: 3000, keepAlive: true });
   pool.on('error', (error) => console.error('postgres:', error.message));
 }
 
+let writable;
 let seeded;
 function seed() {
   seeded ??= (async () => {
@@ -75,6 +78,16 @@ const server = http.createServer(async (req, res) => {
       const id = 1 + Math.floor(Math.random() * ROWS);
       const { rows } = await pool.query('SELECT id, name, price FROM items WHERE id = $1', [id]);
       return send(res, 200, { ok: true, host: HOST, item: rows[0] });
+    }
+    if (path === '/write') {
+      if (!pool) {
+        return send(res, 503, { ok: false, error: 'no DATABASE_URL' });
+      }
+      writable ??= pool.query('CREATE TABLE IF NOT EXISTS writes (id bigserial PRIMARY KEY, at timestamptz NOT NULL DEFAULT now())')
+        .catch((error) => { writable = undefined; throw error; });
+      await writable;
+      const { rows } = await pool.query('INSERT INTO writes DEFAULT VALUES RETURNING id');
+      return send(res, 200, { ok: true, host: HOST, id: Number(rows[0].id) });
     }
     return send(res, 404, { ok: false });
   } catch (error) {

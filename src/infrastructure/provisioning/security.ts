@@ -170,12 +170,17 @@ export function dockerUserRules(rules: FirewallRule[]): string[] {
       .map((rule) => rule.from!);
     if (sources.length === 0) continue;
 
-    const match = `-p tcp -m conntrack --ctorigdstport ${port} --ctdir ORIGINAL`;
+    // `--ctstate DNAT` limits the rules to connections that came in through
+    // the published port. Without it a container on this server could not
+    // open a connection to the same port elsewhere: a replica reaching its
+    // primary on 5432 was dropped here.
+    const match = `-p tcp -m conntrack --ctstate DNAT --ctorigdstport ${port} --ctdir ORIGINAL`;
+    const withoutState = `-p tcp -m conntrack --ctorigdstport ${port} --ctdir ORIGINAL`;
 
     // Re-running harden must not stack duplicates, so delete each rule we are
     // about to add first. `|| true` because a missing rule is the normal case.
-    // The `--dport` form is what earlier versions added; remove it on upgrade.
-    for (const old of [`-p tcp --dport ${port}`, match]) {
+    // The `--dport` form and the one without `--ctstate` are what earlier versions added; remove them on upgrade.
+    for (const old of [`-p tcp --dport ${port}`, withoutState, match]) {
       for (const source of sources) {
         commands.push(`$SUDO iptables -D DOCKER-USER ${old} -s ${source} -j RETURN 2>/dev/null || true`);
       }
@@ -198,7 +203,7 @@ export function dockerUserRules(rules: FirewallRule[]): string[] {
   // applying is worse than one that was never configured.
   commands.push(
     'command -v netfilter-persistent >/dev/null 2>&1 || ' +
-    '{ DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y -qq iptables-persistent >/dev/null 2>&1 || true; }',
+    '{ $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iptables-persistent >/dev/null 2>&1 || true; }',
     '$SUDO netfilter-persistent save >/dev/null 2>&1 || ' +
     'echo "shipnode: could not persist iptables rules; they will be lost on reboot" >&2',
   );

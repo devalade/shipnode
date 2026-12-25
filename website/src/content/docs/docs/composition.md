@@ -302,6 +302,16 @@ The pooler runs in transaction mode: a database connection is yours for one tran
 
 `postgres().pool(false)` leaves the pooler out.
 
+## A replica and failover
+
+```ts
+const db = postgres().on(db1).replica(db2);
+```
+
+A second copy of the database runs on `db2` and follows the first. Apps connect through a name that ShipNode points at the primary, so `DATABASE_URL` stays the same when the primary changes.
+
+If the first server is lost, run [`shipnode db promote`](/docs/commands/db/). The replica becomes the primary and apps reconnect to it. Failover is a command you run, not automatic, and replication is asynchronous: the last moment of writes can be lost.
+
 ## Sharing a database across servers
 
 An app on one server can use a database on another:

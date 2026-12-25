@@ -339,8 +339,8 @@ describe('dockerUserRules', () => {
     // RETURN, cutting the accessory off from the replicas that need it.
     const [script] = dockerUserRules([accessory('10.0.0.11'), accessory('10.0.0.12')]);
 
-    const drop = script.indexOf('-I DOCKER-USER 1 -p tcp -m conntrack --ctorigdstport 5432 --ctdir ORIGINAL -j DROP');
-    const first = script.indexOf('-I DOCKER-USER 1 -p tcp -m conntrack --ctorigdstport 5432 --ctdir ORIGINAL -s 10.0.0.11 -j RETURN');
+    const drop = script.indexOf('-I DOCKER-USER 1 -p tcp -m conntrack --ctstate DNAT --ctorigdstport 5432 --ctdir ORIGINAL -j DROP');
+    const first = script.indexOf('-I DOCKER-USER 1 -p tcp -m conntrack --ctstate DNAT --ctorigdstport 5432 --ctdir ORIGINAL -s 10.0.0.11 -j RETURN');
     expect(drop).toBeGreaterThan(-1);
     expect(first).toBeGreaterThan(drop);
   });
@@ -354,13 +354,15 @@ describe('dockerUserRules', () => {
   it('deletes before inserting, so re-running harden does not stack duplicates', () => {
     const [script] = dockerUserRules([accessory('10.0.0.11')]);
 
-    const del = script.indexOf('-D DOCKER-USER -p tcp -m conntrack --ctorigdstport 5432 --ctdir ORIGINAL -s 10.0.0.11 -j RETURN');
-    const ins = script.indexOf('-I DOCKER-USER 1 -p tcp -m conntrack --ctorigdstport 5432 --ctdir ORIGINAL -s 10.0.0.11 -j RETURN');
+    const del = script.indexOf('-D DOCKER-USER -p tcp -m conntrack --ctstate DNAT --ctorigdstport 5432 --ctdir ORIGINAL -s 10.0.0.11 -j RETURN');
+    const ins = script.indexOf('-I DOCKER-USER 1 -p tcp -m conntrack --ctstate DNAT --ctorigdstport 5432 --ctdir ORIGINAL -s 10.0.0.11 -j RETURN');
     expect(del).toBeGreaterThan(-1);
     expect(ins).toBeGreaterThan(del);
     // Rules from earlier versions matched --dport and must not survive an upgrade.
     expect(script).toContain('-D DOCKER-USER -p tcp --dport 5432 -s 10.0.0.11 -j RETURN');
     expect(script).toContain('-D DOCKER-USER -p tcp --dport 5432 -j DROP');
+    // So must the rule without --ctstate: it also dropped a container's own outgoing connections.
+    expect(script).toContain('-D DOCKER-USER -p tcp -m conntrack --ctorigdstport 5432 --ctdir ORIGINAL -j DROP');
     expect(script).not.toContain('-I DOCKER-USER 1 -p tcp --dport');
   });
 

@@ -7,7 +7,7 @@ export const COMMAND_GROUPS: readonly { title: string; commands: readonly string
   { title: 'Run', commands: ['status', 'logs', 'monitor', 'run', 'restart', 'stop', 'rollback', 'unlock'] },
   { title: 'Environment and secrets', commands: ['env', 'secret', 'registry'] },
   { title: 'Servers', commands: ['scale', 'autoscale', 'prune', 'harden', 'user'] },
-  { title: 'Databases and backups', commands: ['accessory', 'backup'] },
+  { title: 'Databases and backups', commands: ['accessory', 'backup', 'db'] },
   { title: 'Integrations', commands: ['ci', 'cloudflare'] },
   { title: 'Configuration and tooling', commands: ['config', 'schema', 'eject', 'upgrade', 'help'] },
 ];

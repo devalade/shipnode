@@ -1,3 +1,4 @@
+import { primaryHostName, replicaAccessoryName } from '../domain/postgres/replication.js';
 import { poolerAccessory, poolerName, poolerNetwork, poolerPort, type PoolerUser } from './pgbouncer.js';
 import { instancePorts, reservedInstances } from '../domain/pm2/instances.js';
 import { isIP } from 'node:net';
@@ -579,11 +580,14 @@ function connectEnv(
     }
     if (target.kind === 'accessory') {
       const accessoryServer = accessoryServerName(target, servers);
-      const host = connectHost(
-        accessoryServer === undefined ? undefined : [accessoryServer],
-        appServers,
-        serversByName,
-      );
+      // A database with a replica is reached by a name that follows the primary.
+      const host = target.definition.service === 'postgres' && target.definition.replica !== undefined
+        ? primaryHostName(target.name)
+        : connectHost(
+            accessoryServer === undefined ? undefined : [accessoryServer],
+            appServers,
+            serversByName,
+          );
       if (host === undefined) {
         continue;
       }
@@ -1370,6 +1374,13 @@ export function compileComposition(
             // So the firewall opens the pooler's port to this app's servers too.
             dependsOn.push(poolerName(target.name));
           }
+          if (target.definition.service === 'postgres' && target.definition.replica !== undefined) {
+            // After a failover the app talks to the other node: open that one too.
+            dependsOn.push(replicaAccessoryName(target.name));
+            if (target.definition.pool !== false) {
+              dependsOn.push(poolerName(replicaAccessoryName(target.name)));
+            }
+          }
           const targetServer = accessoryServerName(target, serverResources);
           const localOnly =
             targetServer !== undefined &&
@@ -1444,10 +1455,11 @@ export function compileComposition(
         }
       }
       const consumers = crossServerConsumers.get(resource.name);
+      const replicaServer = resource.definition.service === 'postgres' ? resource.definition.replica : undefined;
       const bindAddress = bindAddressFor(
         on,
         servers,
-        consumers !== undefined,
+        consumers !== undefined || replicaServer !== undefined,
       );
       if (consumers !== undefined) {
         const accessoryServer = on === undefined ? undefined : serversByName.get(on);
@@ -1505,6 +1517,69 @@ export function compileComposition(
           users: poolerUsers(resource, appResources, passwords),
           on,
         });
+      }
+      if (resource.definition.service === 'postgres' && replicaServer !== undefined) {
+        const primary = accessories[resource.name];
+        const replicaOn = serversByName.has(replicaServer.name) ? replicaServer.name : undefined;
+        const address = effectiveAddress(on === undefined ? undefined : serversByName.get(on));
+        const peerAddress = effectiveAddress(replicaOn === undefined ? undefined : serversByName.get(replicaOn));
+        const databasePort = resource.definition.port ?? 5432;
+        if (replicaOn === undefined || replicaOn === on) {
+          issues.push({
+            resource: resource.id,
+            message: replicaOn === undefined ? 'its replica is on a server that is not in the config' : 'its replica is on the same server',
+            hint: 'call .replica(server) with another server from the config',
+          });
+        } else if (resource.definition.backup !== undefined) {
+          issues.push({
+            resource: resource.id,
+            message: 'cannot use .backup() together with .replica() yet',
+            hint: 'remove one of them',
+          });
+        } else if (primary !== undefined && address !== undefined && peerAddress !== undefined) {
+          const replicaName = replicaAccessoryName(resource.name);
+          const replicaBind = bindAddressFor(replicaOn, servers, true);
+          for (const taken of [databasePort, ...(resource.definition.pool === false ? [] : [poolerPort(databasePort)])]) {
+            const existing = occupied.get(`${replicaOn}:${taken}`);
+            if (existing !== undefined) {
+              issues.push({
+                resource: resource.id,
+                message: `its replica uses port ${taken} on server:${replicaOn}, already taken by ${existing.id}`,
+                hint: 'give one of them another .port(n), or put the replica on another server',
+              });
+            } else {
+              occupied.set(`${replicaOn}:${taken}`, resource);
+            }
+          }
+          primary.cluster = { cluster: resource.name, peer: replicaName, first: true, address, peerAddress, port: databasePort };
+          const replica: AccessoryConfig = {
+            ...primary,
+            on: replicaOn,
+            port: `${replicaBind}:${databasePort}:5432`,
+            directories: (primary.directories ?? []).map((mount) => mount.replace(`shipnode-${resource.name}-data:`, `shipnode-${replicaName}-data:`)),
+            cluster: { cluster: resource.name, peer: resource.name, first: false, address: peerAddress, peerAddress: address, port: databasePort },
+          };
+          if (primary.init !== undefined) {
+            replica.init = { command: primary.init.command.replaceAll(`'shipnode-${resource.name}'`, `'shipnode-${replicaName}'`) };
+          }
+          const tune = resource.definition.tune ?? (!appServersKnown || busyServers.has(replicaOn) ? 'shared' : 'dedicated');
+          if (tune === 'off') {
+            delete replica.postgresTuning;
+          } else {
+            replica.postgresTuning = tune;
+          }
+          if (resource.definition.pool !== false) {
+            replica.networks = [poolerNetwork(replicaName)];
+            accessories[poolerName(replicaName)] = poolerAccessory({
+              database: replicaName,
+              bindAddress: replicaBind,
+              databasePort,
+              users: poolerUsers(resource, appResources, passwords),
+              on: replicaOn,
+            });
+          }
+          accessories[replicaName] = replica;
+        }
       }
       if (resource.definition.service === 'postgres' && resource.definition.backup !== undefined) {
         if (backedUp !== undefined) {

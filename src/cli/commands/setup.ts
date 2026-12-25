@@ -340,6 +340,17 @@ export function buildTasks(
           }] : []),
         ], { concurrent: false }),
       }] : []),
+      // A server that only runs a database still takes part in a deploy, and
+      // the deploy lock lives in this folder.
+      ...(!hasApps ? [{
+        title: `Create ${config.remotePath}`,
+        task: () => executor.execOrThrow(
+          'SUDO=""; [ "$EUID" -ne 0 ] && SUDO="sudo"; ' +
+          `OWNER=${shellQuote(effectiveUser)}; GROUP=$(id -gn "$OWNER"); ` +
+          `$SUDO install -d -m 0755 -o "$OWNER" -g "$GROUP" ` +
+          `${shellQuote(config.remotePath)} ${shellQuote(`${config.remotePath}/.shipnode`)}`,
+        ),
+      }] : []),
       ...(balancerOnly ? [{
         title: 'Configure Caddy include',
         task: () => executor.execOrThrow(CADDY_INCLUDE_COMMAND),

@@ -158,6 +158,10 @@ export class AccessoryService {
       if (hasUnresolvedSecret) {
         throw new Error(`Accessory '${name}' has an unresolved generated secret. Run shipnode deploy.`);
       }
+      // The nodes of a replicated database are started together, before this (ADR-0040).
+      if (accessory.cluster !== undefined) {
+        continue;
+      }
       await this.executor.execOrThrow(
         buildAccessoryRunCommand(name, accessory, this.config.registry, this.config.project),
       );

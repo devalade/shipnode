@@ -152,6 +152,14 @@ export const AccessoryConfigSchema = z.preprocess(
       command: z.string().min(1, 'Accessory init command is required'),
     }).optional(),
     postgresTuning: z.enum(['shared', 'dedicated']).optional(),
+    cluster: z.object({
+      cluster: z.string().min(1),
+      peer: z.string().min(1),
+      first: z.boolean(),
+      address: z.string().min(1),
+      peerAddress: z.string().min(1),
+      port: z.number().int().positive(),
+    }).optional(),
   }),
 );
 

@@ -144,7 +144,12 @@ function referencesOf(resource: Resource): ReadonlyArray<unknown> {
       return references;
     }
     case 'accessory':
-      return resource.definition.on === undefined ? [] : [resource.definition.on];
+      return [
+        ...(resource.definition.on === undefined ? [] : [resource.definition.on]),
+        ...(resource.definition.service === 'postgres' && resource.definition.replica !== undefined
+          ? [resource.definition.replica]
+          : []),
+      ];
   }
 }
 

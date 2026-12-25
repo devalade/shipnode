@@ -489,6 +489,11 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
         signature: 'pool(enabled: boolean): PostgresResource',
         summary: 'PgBouncer next to the database; connected apps get DATABASE_POOL_URL. On by default, pool(false) leaves it out.',
       },
+      {
+        name: 'replica',
+        signature: 'replica(server: ServerResource): PostgresResource',
+        summary: 'A second copy of the database on another server, kept current by streaming. shipnode db promote makes it the primary; apps follow without a change.',
+      },
     ],
   },
   {
