@@ -42,6 +42,27 @@ Deletes the data of the node that is not the primary and copies the primary onto
 
 ## What to expect
 
-Measured at 200 writes per second: a failover made the app fail for 4 to 11 seconds and lost no acknowledged write. Replication is asynchronous, so the last moment of writes can be lost when the primary dies. Failover is not automatic.
+We ran three failovers on this setup:
+
+| Part | What we used |
+|---|---|
+| Servers | 4 Hetzner CPX22 in Nuremberg: 2 shared vCPU, 4 GB, Ubuntu 24.04. One for the app, two for the database, one sending the load |
+| Network | Public addresses, no private network |
+| Database | PostgreSQL 18 in Docker, ShipNode's default settings, asynchronous streaming replication |
+| App | Node.js with `pg`, 2 instances, connect timeout 2 s, query timeout 3 s |
+| Load | 200 requests per second for 60 seconds, each one a single `INSERT` through HTTPS, Caddy and the app |
+| Check | Every id the app confirmed was looked up on the new primary afterwards |
+
+| Failover under that load | App failed for | Requests failed | Confirmed writes lost |
+|---|---|---|---|
+| `db promote`, primary healthy | 4.4 s | 880 of 11,900 | 0 |
+| Primary's power cut, `db promote --force` started 5 s later | 10.5 s | 2,104 of 11,880 | 0 |
+| The same again | 4.4 s | 898 of 11,870 | 0 |
+
+How to read it:
+
+- **200 writes per second is the load we chose, not a limit.** We have not measured the most writes a database with a replica can take.
+- **Three runs is a small sample.** Replication is asynchronous, so the last moment of writes can be lost when the primary dies. A higher write rate or a slower network makes that more likely.
+- **The outage is counted from the failure to the end of the command.** In the power-cut runs the command was started 5 seconds after the power-off request. Failover is not automatic, so in real life add the time someone takes to notice.
 
 Give your app a connection timeout and a query timeout. Without them, a request sent to a server that lost power waits for minutes.
