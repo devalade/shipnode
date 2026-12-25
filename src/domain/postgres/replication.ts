@@ -18,9 +18,9 @@ export function primaryHostName(cluster: string): string {
   return `shipnode-${cluster}-primary`;
 }
 
-/** The accessory name of a cluster's second node. */
-export function replicaAccessoryName(cluster: string): string {
-  return `${cluster}-replica`;
+/** The accessory name of a cluster's replica: `<name>-replica`, then `<name>-replica-2`. */
+export function replicaAccessoryName(cluster: string, index = 0): string {
+  return index === 0 ? `${cluster}-replica` : `${cluster}-replica-${index + 1}`;
 }
 
 /** Where a node records that it must not be started: it lost its role in a failover. */
@@ -42,8 +42,11 @@ const container = (accessory: string): string => `shipnode-${accessory}`;
 export type NodeState =
   /** Running and accepting writes. `timeline` grows by one at every promotion. */
   | { readonly kind: 'primary'; readonly timeline: number }
-  /** Running and following a primary. */
-  | { readonly kind: 'standby'; readonly streaming: boolean; readonly lagBytes: number | undefined }
+  /**
+   * Running and following a primary. `received` is how much of the primary's
+   * log it holds, in bytes: the replica with the most is the one to promote.
+   */
+  | { readonly kind: 'standby'; readonly streaming: boolean; readonly lagBytes: number | undefined; readonly received: number }
   /** Has data, but its container is not running. */
   | { readonly kind: 'stopped'; readonly fenced: boolean }
   /** No data yet. */
@@ -54,8 +57,8 @@ export type NodeState =
 /**
  * One line the CLI parses into a `NodeState`. Runs on the node's server.
  *
- * `primary <timeline>`, `standby <t|f> <lag bytes>`, `stopped <fenced|free>`
- * or `empty`.
+ * `primary <timeline>`, `standby <t|f> <received bytes> <lag bytes>`,
+ * `stopped <fenced|free>` or `empty`.
  */
 export function probeCommand(accessory: string, dataMount: string): string {
   const name = shellQuote(container(accessory));
@@ -63,8 +66,12 @@ export function probeCommand(accessory: string, dataMount: string): string {
   const sql =
     'select case when pg_is_in_recovery() ' +
     "then 'standby ' || coalesce((select 't' from pg_stat_wal_receiver where status = 'streaming'), 'f') || ' ' || " +
+    "pg_wal_lsn_diff(greatest(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn()), '0/0')::bigint || ' ' || " +
     'coalesce(pg_wal_lsn_diff(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn())::bigint::text, \'\') ' +
-    "else 'primary ' || (select timeline_id from pg_control_checkpoint()) end";
+    // The timeline in use now, from the name of the current log file. The control
+    // file's value is only updated by the first checkpoint after a promotion,
+    // which can be minutes later: until then a new primary looked as old as the old one.
+    "else 'primary ' || ('x' || substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8))::bit(32)::int end";
   // A node that was started a moment ago may not answer yet: ask for up to 20 seconds.
   return (
     `if [ "$(sudo docker inspect -f '{{.State.Running}}' ${name} 2>/dev/null)" = true ]; then ` +
@@ -78,14 +85,20 @@ export function probeCommand(accessory: string, dataMount: string): string {
 }
 
 export function parseProbe(output: string): NodeState {
-  const [kind, first, second] = output.trim().split(/\s+/);
+  const [kind, first, second, third] = output.trim().split(/\s+/);
   if (kind === 'primary') {
     const timeline = Number.parseInt(first ?? '', 10);
     return { kind: 'primary', timeline: Number.isInteger(timeline) ? timeline : 0 };
   }
   if (kind === 'standby') {
-    const lag = Number.parseInt(second ?? '', 10);
-    return { kind: 'standby', streaming: first === 't', lagBytes: Number.isInteger(lag) ? lag : undefined };
+    const received = Number.parseInt(second ?? '', 10);
+    const lag = Number.parseInt(third ?? '', 10);
+    return {
+      kind: 'standby',
+      streaming: first === 't',
+      received: Number.isInteger(received) ? received : 0,
+      lagBytes: Number.isInteger(lag) ? lag : undefined,
+    };
   }
   if (kind === 'stopped') {
     return { kind: 'stopped', fenced: first === 'fenced' };
@@ -118,108 +131,110 @@ export interface ClusterPlan {
 }
 
 /**
- * Decide what to do with both nodes from what they are now.
+ * Decide what to do with the nodes from what they are now. The first node in
+ * the list is the one created when none holds data.
  *
  * The rules, in order:
- * - Two primaries: one of them is an old primary that came back after a
- *   failover. The one promoted later (higher timeline) is the real one; the
- *   other is left alone and reported. Same timeline: refuse.
- * - One primary: an empty peer is seeded from it. A stopped peer that was
- *   fenced stays stopped.
- * - No primary and no data anywhere: the first node is created.
+ * - Several primaries: all but one are old primaries that came back after a
+ *   failover. The one promoted last (highest timeline) is the real one; the
+ *   others are left alone and reported. Same timeline: refuse.
+ * - One primary: an empty node is seeded from it. A stopped node stays stopped.
+ * - No primary and no data anywhere: the first node is created, the others
+ *   seeded from it.
  * - No primary but data somewhere: nothing is created or promoted here. A new
  *   empty database next to an existing one would be served to the apps.
  */
 export function planCluster(
-  first: { readonly accessory: string; readonly state: NodeState },
-  second: { readonly accessory: string; readonly state: NodeState },
+  nodes: ReadonlyArray<{ readonly accessory: string; readonly state: NodeState }>,
 ): ClusterPlan {
-  const nodes = [first, second];
-  const primaries = nodes.filter((node) => node.state.kind === 'primary');
   const warnings: string[] = [];
   const actions: Record<string, NodeAction> = {};
+  for (const node of nodes) {
+    actions[node.accessory] = 'leave';
+  }
+  const timelineOf = (state: NodeState): number => (state.kind === 'primary' ? state.timeline : -1);
+  const primaries = nodes.filter((node) => node.state.kind === 'primary');
+  const summary = nodes.map((node) => `${node.accessory} is ${describe(node.state)}`).join(', ');
 
-  if (primaries.length === 2) {
-    const [a, b] = primaries;
-    const ta = a?.state.kind === 'primary' ? a.state.timeline : 0;
-    const tb = b?.state.kind === 'primary' ? b.state.timeline : 0;
-    if (ta === tb || a === undefined || b === undefined) {
+  let primary = primaries[0];
+  if (primaries.length > 1) {
+    const top = Math.max(...primaries.map((node) => timelineOf(node.state)));
+    const latest = primaries.filter((node) => timelineOf(node.state) === top);
+    if (latest.length > 1) {
       return {
         primary: undefined,
-        actions: { [first.accessory]: 'leave', [second.accessory]: 'leave' },
+        actions,
         warnings,
         refuse:
-          `Both ${first.accessory} and ${second.accessory} accept writes and neither was promoted after the other. ` +
-          'Stop the one that must not be used, then run: shipnode db rejoin',
+          `${latest.map((node) => node.accessory).join(' and ')} all accept writes and none was promoted after the others. ` +
+          'Stop the ones that must not be used, then run: shipnode db rejoin',
       };
     }
-    const real = ta > tb ? a : b;
-    const stale = ta > tb ? b : a;
-    warnings.push(
-      `${stale.accessory} is an old primary that came back after a failover. Apps use ${real.accessory}. ` +
-      'Run: shipnode db rejoin',
-    );
-    return { primary: real.accessory, actions: { [real.accessory]: 'start', [stale.accessory]: 'leave' }, warnings };
+    primary = latest[0];
+    for (const stale of primaries) {
+      if (stale !== primary) {
+        warnings.push(
+          `${stale.accessory} is an old primary that came back after a failover. Apps use ${primary?.accessory ?? ''}. ` +
+          'Run: shipnode db rejoin',
+        );
+      }
+    }
   }
 
-  const [primary] = primaries;
   if (primary !== undefined) {
-    const other = primary === first ? second : first;
     actions[primary.accessory] = 'start';
-    switch (other.state.kind) {
-      case 'empty':
-        actions[other.accessory] = 'seed';
-        break;
-      case 'standby':
-        actions[other.accessory] = 'start';
-        if (!other.state.streaming) {
-          warnings.push(`${other.accessory} is not receiving changes from ${primary.accessory}. Run: shipnode db status`);
-        }
-        break;
-      case 'stopped':
-        actions[other.accessory] = 'leave';
-        warnings.push(
-          other.state.fenced
-            ? `${other.accessory} was shut out in a failover and is stopped. Run: shipnode db rejoin`
-            : `${other.accessory} is stopped. Start it with: shipnode accessory restart ${other.accessory}, or rebuild it with: shipnode db rejoin`,
-        );
-        break;
-      case 'unreachable':
-        actions[other.accessory] = 'leave';
-        warnings.push(`${other.accessory} cannot be reached. ${primary.accessory} runs without a replica.`);
-        break;
-      case 'primary':
-        break;
+    for (const other of nodes) {
+      if (other === primary) {
+        continue;
+      }
+      switch (other.state.kind) {
+        case 'empty':
+          actions[other.accessory] = 'seed';
+          break;
+        case 'standby':
+          actions[other.accessory] = 'start';
+          if (!other.state.streaming) {
+            warnings.push(`${other.accessory} is not receiving changes from ${primary.accessory}. Run: shipnode db status`);
+          }
+          break;
+        case 'stopped':
+          warnings.push(
+            other.state.fenced
+              ? `${other.accessory} was shut out in a failover and is stopped. Run: shipnode db rejoin`
+              : `${other.accessory} is stopped. Start it with: shipnode accessory restart ${other.accessory}, or rebuild it with: shipnode db rejoin`,
+          );
+          break;
+        case 'unreachable':
+          warnings.push(`${other.accessory} cannot be reached.`);
+          break;
+        case 'primary':
+          break;
+      }
     }
     return { primary: primary.accessory, actions, warnings };
   }
 
-  if (first.state.kind === 'empty' && second.state.kind === 'empty') {
-    return { primary: first.accessory, actions: { [first.accessory]: 'create', [second.accessory]: 'seed' }, warnings };
+  const [first, ...rest] = nodes;
+  if (first !== undefined && nodes.every((node) => node.state.kind === 'empty')) {
+    actions[first.accessory] = 'create';
+    for (const node of rest) {
+      actions[node.accessory] = 'seed';
+    }
+    return { primary: first.accessory, actions, warnings };
   }
 
   // No primary, and at least one node holds data or cannot be seen.
-  actions[first.accessory] = 'leave';
-  actions[second.accessory] = 'leave';
-  const standby = nodes.find((node) => node.state.kind === 'standby');
-  if (standby !== undefined) {
-    const other = standby === first ? second : first;
-    return {
-      primary: undefined,
-      actions: { ...actions, [standby.accessory]: 'start' },
-      warnings,
-      refuse:
-        `${other.accessory} is ${describe(other.state)} and ${standby.accessory} is a replica: no database accepts writes. ` +
-        `To make ${standby.accessory} the primary run: shipnode db promote`,
-    };
+  const standbys = nodes.filter((node) => node.state.kind === 'standby');
+  for (const standby of standbys) {
+    actions[standby.accessory] = 'start';
   }
   return {
     primary: undefined,
     actions,
     warnings,
-    refuse:
-      `${first.accessory} is ${describe(first.state)} and ${second.accessory} is ${describe(second.state)}: ` +
-      'no database accepts writes, and ShipNode will not create a new empty one next to existing data. Run: shipnode db status',
+    refuse: standbys.length > 0
+      ? `No database accepts writes: ${summary}. To make a replica the primary run: shipnode db promote`
+      : `No database accepts writes: ${summary}. ShipNode will not create a new empty one next to existing data. Run: shipnode db status`,
   };
 }
 
@@ -261,18 +276,18 @@ export function replicationSetupCommand(accessory: string, superPassword: string
 }
 
 /**
- * Copy the primary's data onto this node's empty volume. Runs on the replica's
+ * Copy the primary's data (reached at `from`) onto this node's empty volume. Runs on the replica's
  * server, in a one-off container of the same image. `-R` writes the standby
  * settings, so the node follows the primary when it is started.
  */
-export function seedCommand(accessory: string, config: AccessoryConfig, node: PostgresClusterNode): string {
+export function seedCommand(accessory: string, config: AccessoryConfig, node: PostgresClusterNode, from: string): string {
   const mount = (config.directories ?? [])[0] ?? '';
   const [volume, dataDir] = mount.split(':');
   const password = replicationPassword(config.env?.POSTGRES_PASSWORD ?? '');
   // The image keeps its data one level down from the mount on PostgreSQL 18+.
   const script =
     'set -e; target="${PGDATA:-/var/lib/postgresql/data}"; mkdir -p "$target"; chown postgres:postgres "$target"; chmod 700 "$target"; ' +
-    `exec gosu postgres pg_basebackup -h ${shellQuote(node.peerAddress)} -p ${node.port} -U ${REPLICATION_ROLE} ` +
+    `exec gosu postgres pg_basebackup -h ${shellQuote(from)} -p ${node.port} -U ${REPLICATION_ROLE} ` +
     '-D "$target" -R -X stream -c fast';
   return (
     `sudo docker volume inspect ${shellQuote(volume ?? '')} >/dev/null 2>&1 || sudo docker volume create ${shellQuote(volume ?? '')} >/dev/null; ` +
@@ -297,6 +312,45 @@ export function promoteCommand(accessory: string): string {
   const name = shellQuote(container(accessory));
   return (
     `sudo docker exec ${name} psql -v ON_ERROR_STOP=1 -U postgres -d postgres -Atc 'select pg_promote(true, 60)' | grep -qx t`
+  );
+}
+
+/**
+ * Make a standby follow another primary: after a failover the replica that was
+ * not promoted still points at the old one. PostgreSQL re-reads the setting on
+ * reload and switches to the new primary's timeline by itself.
+ */
+export function followCommand(accessory: string, superPassword: string, primaryAddress: string, port: number): string {
+  const name = shellQuote(container(accessory));
+  const conninfo = `host=${primaryAddress} port=${port} user=${REPLICATION_ROLE} password=${replicationPassword(superPassword)}`;
+  return (
+    `sudo docker exec ${name} psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres ` +
+    `-c ${shellQuote(`ALTER SYSTEM SET primary_conninfo = '${conninfo}'`)} -c 'select pg_reload_conf()' >/dev/null`
+  );
+}
+
+/** What `synchronous_standby_names` is set to on a synchronous cluster. */
+export const SYNCHRONOUS_STANDBYS = 'ANY 1 (*)';
+
+/**
+ * Turn synchronous replication on when at least one replica is connected, and
+ * off when none is. Runs on the primary; prints how many replicas are
+ * connected. `waitSeconds` gives replicas that were just (re)started time to
+ * connect.
+ *
+ * With it on, a write is confirmed only once one replica has it. With no
+ * replica connected every write would wait forever, so it is turned off and
+ * the caller warns. `ALTER SYSTEM` itself never waits for a replica.
+ */
+export function synchronousCommand(accessory: string, waitSeconds: number): string {
+  const name = shellQuote(container(accessory));
+  const psql = `sudo docker exec ${name} psql -v ON_ERROR_STOP=1 -U postgres -d postgres -Atq`;
+  const count = `${psql} -c "select count(*) from pg_stat_replication where state = 'streaming'"`;
+  return (
+    `n=0; for i in $(seq 0 ${Math.max(0, Math.floor(waitSeconds))}); do n=$(${count}); [ "\${n:-0}" -ge 1 ] && break; sleep 1; done; ` +
+    `if [ "\${n:-0}" -ge 1 ]; then ${psql} -c "ALTER SYSTEM SET synchronous_standby_names = '${SYNCHRONOUS_STANDBYS}'"; ` +
+    `else ${psql} -c 'ALTER SYSTEM RESET synchronous_standby_names'; fi && ` +
+    `${psql} -c 'select pg_reload_conf()' >/dev/null && echo "\${n:-0}"`
   );
 }
 

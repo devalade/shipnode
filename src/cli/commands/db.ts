@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import { loadResolvedConfig } from '../../services/generated-secrets.js';
 import { configForServer } from '../../domain/servers.js';
-import { SshConnection } from '../../infrastructure/ssh/connection.js';
+import { SshConnection, expectDownServers } from '../../infrastructure/ssh/connection.js';
 import {
   clusterStatus,
   clustersOf,
@@ -29,6 +29,8 @@ async function withCluster(
   command: (ctx: { config: ShipnodeConfig; cluster: Cluster; servers: Servers['Service'] }) => Promise<void>,
 ): Promise<void> {
   let close = (): void => undefined;
+  // A failover is run because a server is down: do not wait long for it.
+  expectDownServers();
   try {
     const config = await loadResolvedConfig(cwd, options.config);
     const clusters = clustersOf(config);
@@ -81,7 +83,7 @@ export async function cmdDbPromote(cwd: string, options: DbOptions & { force?: b
     for (const status of statuses) {
       ui.info(`${status.accessory} on ${status.server}: ${describe(status.state)}`);
     }
-    if (options.yes !== true && !(await confirm('Make the replica the primary? The old primary is stopped first.'))) {
+    if (options.yes !== true && !(await confirm('Make a replica the primary? The old primary is stopped first.'))) {
       ui.info('Nothing changed.');
       return;
     }
@@ -93,17 +95,24 @@ export async function cmdDbPromote(cwd: string, options: DbOptions & { force?: b
       return;
     }
     ui.success(`${result.primary.accessory} on ${result.primary.server} is now the primary (${seconds}s). Apps point at it.`);
-    ui.info(`${result.old.accessory} on ${result.old.server} is out. To make it the replica again run: shipnode db rejoin`);
+    for (const old of result.old) {
+      ui.info(`${old.accessory} on ${old.server} is out. To make it a replica again run: shipnode db rejoin`);
+    }
   });
 }
 
 export async function cmdDbRejoin(cwd: string, options: DbOptions & { yes?: boolean }): Promise<void> {
   await withCluster(cwd, options, async ({ config, cluster, servers }) => {
-    if (options.yes !== true && !(await confirm('Delete the data of the node that is not the primary and copy the primary onto it?'))) {
+    if (options.yes !== true && !(await confirm('Delete the data of every node that does not follow the primary and copy the primary onto it?'))) {
       ui.info('Nothing changed.');
       return;
     }
     const result = await runCluster(rejoinNode(config, cluster), servers);
-    ui.success(`${result.rejoined.accessory} on ${result.rejoined.server} is a replica of ${result.primary.accessory} again.`);
+    if (result.rejoined.length === 0) {
+      ui.info(`Nothing to rebuild: every other node already follows ${result.primary.accessory}.`);
+    }
+    for (const node of result.rejoined) {
+      ui.success(`${node.accessory} on ${node.server} is a replica of ${result.primary.accessory} again.`);
+    }
   });
 }

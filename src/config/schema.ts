@@ -154,11 +154,12 @@ export const AccessoryConfigSchema = z.preprocess(
     postgresTuning: z.enum(['shared', 'dedicated']).optional(),
     cluster: z.object({
       cluster: z.string().min(1),
-      peer: z.string().min(1),
+      peers: z.array(z.string().min(1)),
+      peerAddresses: z.array(z.string().min(1)),
       first: z.boolean(),
       address: z.string().min(1),
-      peerAddress: z.string().min(1),
       port: z.number().int().positive(),
+      synchronous: z.boolean(),
     }).optional(),
   }),
 );

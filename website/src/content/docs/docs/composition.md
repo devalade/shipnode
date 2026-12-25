@@ -310,7 +310,15 @@ const db = postgres().on(db1).replica(db2);
 
 A second copy of the database runs on `db2` and follows the first. Apps connect through a name that ShipNode points at the primary, so `DATABASE_URL` stays the same when the primary changes.
 
-If the first server is lost, run [`shipnode db promote`](/docs/commands/db/). The replica becomes the primary and apps reconnect to it. Failover is a command you run, not automatic, and replication is asynchronous: the last moment of writes can be lost.
+If the first server is lost, run [`shipnode db promote`](/docs/commands/db/). The replica becomes the primary and apps reconnect to it. Failover is a command you run, not automatic. With one replica, replication is asynchronous: the last moment of writes can be lost.
+
+```ts
+const db = postgres().on(db1).replica(db2, db3);
+```
+
+With two replicas a write is confirmed only once one of them has it, so a failover loses no confirmed write. One replica can be down and writes continue.
+
+The database servers and the servers of the apps that use the database need a private network. Give each one a `.privateAddress()`; ShipNode refuses the config otherwise.
 
 ## Sharing a database across servers
 

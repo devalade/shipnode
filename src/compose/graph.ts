@@ -146,9 +146,7 @@ function referencesOf(resource: Resource): ReadonlyArray<unknown> {
     case 'accessory':
       return [
         ...(resource.definition.on === undefined ? [] : [resource.definition.on]),
-        ...(resource.definition.service === 'postgres' && resource.definition.replica !== undefined
-          ? [resource.definition.replica]
-          : []),
+        ...(resource.definition.service === 'postgres' ? resource.definition.replicas ?? [] : []),
       ];
   }
 }

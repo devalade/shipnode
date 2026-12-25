@@ -7,6 +7,8 @@ import { fleetFirewallRules } from '../networking.js';
 import { expandTarget } from '../servers.js';
 import {
   describe,
+  followCommand,
+  synchronousCommand,
   fenceCommand,
   parseProbe,
   planCluster,
@@ -61,24 +63,31 @@ export interface ClusterNode {
 
 export interface Cluster {
   readonly name: string;
-  /** The node created first, then the other. */
-  readonly nodes: readonly [ClusterNode, ClusterNode];
+  /** The node created first, then the replicas. */
+  readonly nodes: readonly ClusterNode[];
   /** Servers whose apps connect to this database. */
   readonly consumers: readonly string[];
+  /** True when a write waits for one replica before it is confirmed. */
+  readonly synchronous: boolean;
 }
 
-/** Every `postgres()` with a replica in the workspace. */
+/** Every `postgres()` with replicas in the workspace. */
 export function clustersOf(config: ShipnodeConfig): Cluster[] {
   const found: Cluster[] = [];
   for (const [accessory, accessoryConfig] of Object.entries(config.accessories ?? {})) {
     const node = accessoryConfig.cluster;
-    if (node === undefined || !node.first) {
+    const server = accessoryConfig.on;
+    if (node === undefined || !node.first || server === undefined) {
       continue;
     }
-    const peerConfig = config.accessories?.[node.peer];
-    const server = accessoryConfig.on;
-    const peerServer = peerConfig?.on;
-    if (peerConfig?.cluster === undefined || server === undefined || peerServer === undefined) {
+    const nodes: ClusterNode[] = [{ accessory, server, config: accessoryConfig, node }];
+    for (const peer of node.peers) {
+      const peerConfig = config.accessories?.[peer];
+      if (peerConfig?.cluster !== undefined && peerConfig.on !== undefined) {
+        nodes.push({ accessory: peer, server: peerConfig.on, config: peerConfig, node: peerConfig.cluster });
+      }
+    }
+    if (nodes.length !== node.peers.length + 1) {
       continue;
     }
     const consumers = new Set<string>();
@@ -89,14 +98,7 @@ export function clustersOf(config: ShipnodeConfig): Cluster[] {
         }
       }
     }
-    found.push({
-      name: node.cluster,
-      nodes: [
-        { accessory, server, config: accessoryConfig, node },
-        { accessory: node.peer, server: peerServer, config: peerConfig, node: peerConfig.cluster },
-      ],
-      consumers: [...consumers],
-    });
+    found.push({ name: node.cluster, nodes, consumers: [...consumers], synchronous: node.synchronous });
   }
   return found;
 }
@@ -153,11 +155,15 @@ const preparePrimary = (node: ClusterNode) =>
     );
   });
 
-const seedNode = (config: ShipnodeConfig, node: ClusterNode) =>
+const seedNode = (config: ShipnodeConfig, node: ClusterNode, primary: ClusterNode) =>
   Effect.gen(function* () {
     const servers = yield* Servers;
     yield* servers.say(`Copying the database to ${node.accessory} on ${node.server}`);
-    yield* servers.run(node.server, `copy the database to ${node.accessory}`, seedCommand(node.accessory, node.config, node.node));
+    yield* servers.run(
+      node.server,
+      `copy the database to ${node.accessory}`,
+      seedCommand(node.accessory, node.config, node.node, primary.node.address),
+    );
     yield* startNode(config, node);
     const state = yield* probe(node);
     if (state.kind !== 'standby' || !state.streaming) {
@@ -173,21 +179,51 @@ const pointApps = (cluster: Cluster, primary: ClusterNode) =>
     }
   });
 
+/**
+ * On a synchronous cluster: confirm writes only once a replica has them, as
+ * long as one is connected. With none connected it is turned off, with a
+ * warning, because every write would otherwise wait forever.
+ */
+const applySynchronous = (cluster: Cluster, primary: ClusterNode, waitSeconds: number) =>
+  Effect.gen(function* () {
+    if (!cluster.synchronous) {
+      return;
+    }
+    const servers = yield* Servers;
+    const connected = Number.parseInt(
+      (yield* servers.run(primary.server, 'set synchronous replication', synchronousCommand(primary.accessory, waitSeconds))).trim().split('\n').at(-1) ?? '0',
+      10,
+    );
+    if (!(connected >= 1)) {
+      yield* servers.warn(
+        `No replica of ${cluster.name} is connected: writes are confirmed without a second copy until one is back. Run: shipnode db status`,
+      );
+    }
+  });
+
+const probeAll = (cluster: Cluster) =>
+  Effect.gen(function* () {
+    const states = new Map<ClusterNode, NodeState>();
+    for (const node of cluster.nodes) {
+      states.set(node, yield* probe(node));
+    }
+    return states;
+  });
+
+const planOf = (cluster: Cluster, states: ReadonlyMap<ClusterNode, NodeState>) =>
+  planCluster(cluster.nodes.map((node) => ({ accessory: node.accessory, state: states.get(node) ?? { kind: 'unreachable' } })));
+
 const byAccessory = (cluster: Cluster, accessory: string | undefined): ClusterNode | undefined =>
   cluster.nodes.find((node) => node.accessory === accessory);
 
 /**
  * Deploy's step for one replicated database: start what should run, copy the
- * data to an empty node, and point the apps at the primary.
+ * data to empty nodes, and point the apps at the primary.
  */
 export const ensureCluster = (config: ShipnodeConfig, cluster: Cluster) =>
   Effect.gen(function* () {
     const servers = yield* Servers;
-    const [first, second] = cluster.nodes;
-    const plan = planCluster(
-      { accessory: first.accessory, state: yield* probe(first) },
-      { accessory: second.accessory, state: yield* probe(second) },
-    );
+    const plan = planOf(cluster, yield* probeAll(cluster));
     for (const warning of plan.warnings) {
       yield* servers.warn(warning);
     }
@@ -199,14 +235,23 @@ export const ensureCluster = (config: ShipnodeConfig, cluster: Cluster) =>
       return yield* Effect.fail(new ClusterRefused({ message: `No primary found for ${cluster.name}.` }));
     }
     yield* startNode(config, primary);
-    yield* preparePrimary(primary);
-    const other = primary === first ? second : first;
-    const action = plan.actions[other.accessory];
-    if (action === 'seed') {
-      yield* seedNode(config, other);
-    } else if (action === 'start') {
-      yield* startNode(config, other);
+    // Before anything is written: with no replica connected, a write would wait forever.
+    if (plan.actions[primary.accessory] !== 'create') {
+      yield* applySynchronous(cluster, primary, 0);
     }
+    yield* preparePrimary(primary);
+    for (const other of cluster.nodes) {
+      const action = plan.actions[other.accessory];
+      if (other === primary) {
+        continue;
+      }
+      if (action === 'seed') {
+        yield* seedNode(config, other, primary);
+      } else if (action === 'start') {
+        yield* startNode(config, other);
+      }
+    }
+    yield* applySynchronous(cluster, primary, 10);
     yield* pointApps(cluster, primary);
     return primary;
   });
@@ -219,92 +264,126 @@ export interface NodeStatus {
 
 export const clusterStatus = (cluster: Cluster) =>
   Effect.gen(function* () {
-    const statuses: NodeStatus[] = [];
-    for (const node of cluster.nodes) {
-      statuses.push({ accessory: node.accessory, server: node.server, state: yield* probe(node) });
-    }
-    return statuses;
+    const states = yield* probeAll(cluster);
+    return cluster.nodes.map((node): NodeStatus => ({
+      accessory: node.accessory,
+      server: node.server,
+      state: states.get(node) ?? { kind: 'unreachable' },
+    }));
   });
 
 /**
- * Failover: make the replica the primary.
+ * Failover: make a replica the primary.
  *
  * The old primary is shut out first, so two databases never accept writes at
  * once. If its server cannot be reached nobody can shut it out, and the
  * operator has to say so with `force`: they are the one who knows whether the
  * server is really gone.
+ *
+ * With several replicas the one holding the most of the primary's log is
+ * promoted. On a synchronous cluster every confirmed write is on at least one
+ * replica, so it is on that one. The other replicas are told to follow it.
  */
 export const promoteReplica = (cluster: Cluster, options: { readonly force: boolean }) =>
   Effect.gen(function* () {
     const servers = yield* Servers;
-    const [first, second] = cluster.nodes;
-    const states = new Map<ClusterNode, NodeState>([
-      [first, yield* probe(first)],
-      [second, yield* probe(second)],
-    ]);
-    const standby = cluster.nodes.find((node) => states.get(node)?.kind === 'standby');
-    const primaries = cluster.nodes.filter((node) => states.get(node)?.kind === 'primary');
-    if (standby === undefined) {
+    const states = yield* probeAll(cluster);
+    const stateOf = (node: ClusterNode): NodeState => states.get(node) ?? { kind: 'unreachable' };
+    const received = (node: ClusterNode): number => {
+      const state = stateOf(node);
+      return state.kind === 'standby' ? state.received : -1;
+    };
+    const standbys = cluster.nodes.filter((node) => stateOf(node).kind === 'standby');
+    const primaries = cluster.nodes.filter((node) => stateOf(node).kind === 'primary');
+    const summary = cluster.nodes.map((node) => `${node.accessory} is ${describe(stateOf(node))}`).join(', ');
+
+    if (standbys.length === 0) {
       const [only] = primaries;
       if (primaries.length === 1 && only !== undefined) {
         // Already promoted, perhaps by a run that was cut short: finish it.
         yield* pointApps(cluster, only);
-        return { primary: only, old: only === first ? second : first, fenced: false, alreadyPrimary: true };
+        return { primary: only, old: [] as ClusterNode[], fenced: false, alreadyPrimary: true };
       }
+      return yield* Effect.fail(new ClusterRefused({ message: `There is no replica to promote: ${summary}.` }));
+    }
+
+    const target = standbys.reduce((best, node) => (received(node) > received(best) ? node : best));
+    const others = cluster.nodes.filter((node) => node !== target && !standbys.includes(node));
+    const unreachable = others.filter((node) => stateOf(node).kind === 'unreachable');
+    // The old primary is among the nodes that are not replicas. If none of
+    // them is a primary we can see, it is one of those we cannot reach.
+    if (primaries.length === 0 && unreachable.length > 0 && !options.force) {
       return yield* Effect.fail(new ClusterRefused({
-        message: `There is no replica to promote: ${first.accessory} is ${describe(states.get(first) ?? { kind: 'unreachable' })}, ` +
-          `${second.accessory} is ${describe(states.get(second) ?? { kind: 'unreachable' })}.`,
+        message:
+          `${unreachable.map((node) => `${node.accessory} on ${node.server}`).join(' and ')} cannot be reached, so the old primary cannot be shut out. ` +
+          'If it is still running somewhere, two databases would accept writes. ' +
+          'When you are sure that server is down, run: shipnode db promote --force',
       }));
     }
-    const old = standby === first ? second : first;
-    const oldState = states.get(old) ?? { kind: 'unreachable' };
-    let fenced = false;
-    if (oldState.kind === 'unreachable') {
-      if (!options.force) {
-        return yield* Effect.fail(new ClusterRefused({
-          message:
-            `${old.accessory} on ${old.server} cannot be reached, so it cannot be shut out. ` +
-            'If it is still running somewhere, two databases would accept writes. ' +
-            'When you are sure that server is down, run: shipnode db promote --force',
-        }));
+    let fenced = others.length > 0;
+    for (const old of others) {
+      if (stateOf(old).kind === 'unreachable') {
+        fenced = false;
+        yield* servers.warn(`${old.accessory} could not be shut out. Do not start ${old.server} again without running: shipnode db rejoin`);
+      } else {
+        yield* servers.say(`Shutting out ${old.accessory} on ${old.server}`);
+        yield* servers.run(old.server, `shut out ${old.accessory}`, fenceCommand(old.accessory));
       }
-      yield* servers.warn(`${old.accessory} could not be shut out. Do not start ${old.server} again without running: shipnode db rejoin`);
-    } else {
-      yield* servers.say(`Shutting out ${old.accessory} on ${old.server}`);
-      yield* servers.run(old.server, `shut out ${old.accessory}`, fenceCommand(old.accessory));
-      fenced = true;
     }
-    yield* servers.say(`Promoting ${standby.accessory} on ${standby.server}`);
-    yield* servers.run(standby.server, `promote ${standby.accessory}`, promoteCommand(standby.accessory));
-    yield* pointApps(cluster, standby);
-    return { primary: standby, old, fenced, alreadyPrimary: false };
+    yield* servers.say(`Promoting ${target.accessory} on ${target.server}`);
+    yield* servers.run(target.server, `promote ${target.accessory}`, promoteCommand(target.accessory));
+    for (const follower of standbys) {
+      if (follower === target) {
+        continue;
+      }
+      yield* servers.say(`${follower.accessory} on ${follower.server} now follows ${target.accessory}`);
+      yield* servers.run(
+        follower.server,
+        `make ${follower.accessory} follow ${target.accessory}`,
+        followCommand(follower.accessory, follower.config.env?.POSTGRES_PASSWORD ?? '', target.node.address, target.node.port),
+      );
+    }
+    // The new primary copied the setting: without a connected replica its first write would wait forever.
+    yield* applySynchronous(cluster, target, standbys.length > 1 ? 15 : 0);
+    yield* pointApps(cluster, target);
+    return { primary: target, old: others, fenced, alreadyPrimary: false };
   });
 
 /**
- * Rebuild the node that is not the primary as its replica. Its data is
- * deleted: after a failover it holds writes the new primary never saw, and
- * they cannot be merged.
+ * Rebuild every node that is neither the primary nor a replica receiving its
+ * changes. Their data is deleted: after a failover an old primary holds writes
+ * the new primary never saw, and they cannot be merged.
  */
 export const rejoinNode = (config: ShipnodeConfig, cluster: Cluster) =>
   Effect.gen(function* () {
     const servers = yield* Servers;
-    const [first, second] = cluster.nodes;
-    const plan = planCluster(
-      { accessory: first.accessory, state: yield* probe(first) },
-      { accessory: second.accessory, state: yield* probe(second) },
-    );
+    const states = yield* probeAll(cluster);
+    const plan = planOf(cluster, states);
     const primary = byAccessory(cluster, plan.primary);
     if (primary === undefined) {
       return yield* Effect.fail(new ClusterRefused({ message: plan.refuse ?? `No primary found for ${cluster.name}.` }));
     }
-    const other = primary === first ? second : first;
-    yield* servers.say(`Deleting the old data of ${other.accessory} on ${other.server}`);
-    yield* servers.run(other.server, `stop ${other.accessory}`, fenceCommand(other.accessory));
-    yield* servers.run(other.server, `delete the data of ${other.accessory}`, wipeCommand(other.accessory, other.config));
+    const rejoined: ClusterNode[] = [];
     yield* openFirewall(config, primary);
+    yield* applySynchronous(cluster, primary, 0);
     yield* preparePrimary(primary);
-    yield* seedNode(config, other);
-    return { primary, rejoined: other };
+    for (const other of cluster.nodes) {
+      const state = states.get(other) ?? { kind: 'unreachable' };
+      if (other === primary || (state.kind === 'standby' && state.streaming)) {
+        continue;
+      }
+      if (state.kind === 'unreachable') {
+        yield* servers.warn(`${other.accessory} on ${other.server} cannot be reached and was left as it is.`);
+        continue;
+      }
+      yield* servers.say(`Deleting the old data of ${other.accessory} on ${other.server}`);
+      yield* servers.run(other.server, `stop ${other.accessory}`, fenceCommand(other.accessory));
+      yield* servers.run(other.server, `delete the data of ${other.accessory}`, wipeCommand(other.accessory, other.config));
+      yield* seedNode(config, other, primary);
+      rejoined.push(other);
+    }
+    yield* applySynchronous(cluster, primary, 10);
+    return { primary, rejoined };
   });
 
 export function describeClusterError(error: ClusterError): string {

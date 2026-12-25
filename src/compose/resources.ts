@@ -571,8 +571,8 @@ export interface PostgresAccessoryDefinition extends AccessoryDefinitionBase {
   readonly tune?: PostgresTune;
   /** `false` leaves PgBouncer out. */
   readonly pool?: boolean;
-  /** A second copy on another server, kept current by streaming replication. */
-  readonly replica?: ServerResource;
+  /** Copies on other servers, kept current by streaming replication. Two make it synchronous. */
+  readonly replicas?: readonly ServerResource[];
 }
 
 /**
@@ -679,13 +679,17 @@ export class PostgresResource extends AccessoryBase<PostgresResource, PostgresAc
   }
 
   /**
-   * Keeps a second copy of the database on another server, current to within
-   * moments. If the first server is lost, `shipnode db promote` makes the copy
-   * the database apps write to. Apps connect through a name that follows the
-   * primary, so they need no change (ADR-0040).
+   * Keeps a copy of the database on another server. If the first server is
+   * lost, `shipnode db promote` makes a copy the database apps write to. Apps
+   * connect through a name that follows the primary, so they need no change
+   * (ADR-0040).
+   *
+   * With one server the copy is current to within moments. With two, a write
+   * is confirmed only once one of the copies has it, so a failover loses no
+   * confirmed write, and one copy can be down (ADR-0041).
    */
-  replica(server: ServerResource): PostgresResource {
-    return this.withDefinition({ ...this.definition, replica: server });
+  replica(...servers: ServerResource[]): PostgresResource {
+    return this.withDefinition({ ...this.definition, replicas: [...servers] });
   }
 }
 

@@ -491,8 +491,8 @@ export const RESOURCE_CATALOG: readonly CatalogEntry[] = [
       },
       {
         name: 'replica',
-        signature: 'replica(server: ServerResource): PostgresResource',
-        summary: 'A second copy of the database on another server, kept current by streaming. shipnode db promote makes it the primary; apps follow without a change.',
+        signature: 'replica(...servers: ServerResource[]): PostgresResource',
+        summary: 'Copies of the database on one or two other servers, kept current by streaming. shipnode db promote makes one the primary; apps follow without a change. With two servers a write is confirmed only once one copy has it.',
       },
     ],
   },

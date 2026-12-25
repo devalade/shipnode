@@ -155,9 +155,9 @@ export function fleetFirewallRules(config: ShipnodeConfig, serverName: string): 
       }
     }
 
-    // The two nodes of a replicated database talk to each other.
-    if (accessory.cluster !== undefined) {
-      consumers.add(accessory.cluster.peerAddress);
+    // The nodes of a replicated database talk to each other.
+    for (const peerAddress of accessory.cluster?.peerAddresses ?? []) {
+      consumers.add(peerAddress);
     }
 
     for (const port of ports) {

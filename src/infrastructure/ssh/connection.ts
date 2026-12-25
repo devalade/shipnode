@@ -70,6 +70,17 @@ export function resolveSshAuthentication(
 
 const CONNECT_ATTEMPTS = 3;
 
+/**
+ * Set by the failover commands: a server is expected to be down, so the
+ * commands of this run give up on a silent server quickly. A normal deploy
+ * keeps the patient connect, which survives a slow or lossy link.
+ */
+let expectingDownServers = false;
+
+export function expectDownServers(): void {
+  expectingDownServers = true;
+}
+
 /** Servers a quick connect got no answer from, in this run. */
 const silentHosts = new Set<string>();
 
@@ -92,22 +103,24 @@ export class SshConnection extends RemoteExecutor {
   }
 
   /**
-   * `quick` gives up on a server that does not answer after 5 seconds instead
-   * of 45, and does not wait for it a second time in the same run. For a
+   * `quick`, in a run that called `expectDownServers()`, gives up on a server
+   * that does not answer after 5 seconds instead of 45, and does not wait for
+   * it a second time. For a
    * failover, where one server is expected to be down and every second of
    * waiting is a second the app cannot write.
    */
   async connect(config: SshConfig, options: { quick?: boolean } = {}): Promise<void> {
-    const attempts = options.quick === true ? 1 : CONNECT_ATTEMPTS;
+    const quick = options.quick === true && expectingDownServers;
+    const attempts = quick ? 1 : CONNECT_ATTEMPTS;
     const address = `${config.host}:${config.port}`;
-    if (options.quick === true && silentHosts.has(address)) {
+    if (quick && silentHosts.has(address)) {
       throw new SshError(`${config.host} did not answer a moment ago`);
     }
     const sshConfig: ConnectConfig = {
       host: config.host,
       port: config.port,
       username: config.user,
-      readyTimeout: options.quick === true ? 5000 : 15000,
+      readyTimeout: quick ? 5000 : 15000,
       // Long-lived sessions (`deploy --watch`, `monitor`) sit idle between
       // commands; without keepalives a NAT or firewall timeout silently drops
       // the connection and the next exec fails with "Not connected".
@@ -138,7 +151,7 @@ export class SshConnection extends RemoteExecutor {
       } catch (error: unknown) {
         const transient = error instanceof Error && TRANSIENT_CONNECT_ERROR.test(error.message);
         if (!transient || attempt >= attempts) {
-          if (options.quick === true) {
+          if (quick) {
             silentHosts.add(address);
           }
           throw error;

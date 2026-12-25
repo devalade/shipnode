@@ -38,8 +38,8 @@ export function secretWriteCommand(name: string, value: string): string {
 export interface PendingSecret {
   accessory: string;
   server: string;
-  /** The other server of a replicated database: it holds a copy of the same secret. */
-  peer?: string;
+  /** The other servers of a replicated database: each holds a copy of the same secret. */
+  peers?: string[];
 }
 
 export function pendingGeneratedSecrets(
@@ -63,10 +63,13 @@ export function pendingGeneratedSecrets(
       );
     }
     if (accessory.cluster !== undefined) {
-      // Both nodes share the first node's secret; it is read once, for both.
+      // Every node shares the first node's secret; it is read once, for all.
       if (accessory.cluster.first) {
-        const peer = config.accessories?.[accessory.cluster.peer]?.on;
-        pending.push(peer === undefined ? { accessory: name, server } : { accessory: name, server, peer });
+        const peers = accessory.cluster.peers.flatMap((peer) => {
+          const on = config.accessories?.[peer]?.on;
+          return on === undefined ? [] : [on];
+        });
+        pending.push({ accessory: name, server, peers });
       }
       continue;
     }
@@ -83,8 +86,8 @@ export async function resolveGeneratedSecrets(
   const byServer = new Map<string, string[]>();
   const passwords: Record<string, string> = {};
   for (const entry of pending) {
-    if (entry.peer !== undefined) {
-      passwords[entry.accessory] = await resolveSharedSecret(config, entry.accessory, [entry.server, entry.peer], connect);
+    if (entry.peers !== undefined) {
+      passwords[entry.accessory] = await resolveSharedSecret(config, entry.accessory, [entry.server, ...entry.peers], connect);
       continue;
     }
     const existing = byServer.get(entry.server);
@@ -129,9 +132,9 @@ export async function resolveGeneratedSecrets(
 }
 
 /**
- * The secret of a replicated database lives on both of its servers, so losing
- * one server does not lose the password. It is created only when both servers
- * answer and neither has it: otherwise a server that is down might hold it.
+ * The secret of a replicated database lives on each of its servers, so losing
+ * one server does not lose the password. It is created only when every server
+ * answers and none has it: otherwise a server that is down might hold it.
  */
 async function resolveSharedSecret(
   config: ShipnodeConfig,
@@ -139,7 +142,7 @@ async function resolveSharedSecret(
   servers: readonly string[],
   connect: (ssh: SshConfig, options?: { quick?: boolean }) => Promise<{ executor: RemoteExecutor; close: () => void }>,
 ): Promise<string> {
-  ui.step(`Reading generated secrets from ${servers.join(' and ')}`);
+  ui.step(`Reading generated secrets from ${servers.join(', ')}`);
   const held = new Map<string, string>();
   const open: Array<{ server: string; executor: RemoteExecutor; close: () => void }> = [];
   try {

@@ -22,18 +22,25 @@ import { AccessoryService } from '../../src/services/accessory.service.js';
 import { pendingGeneratedSecrets } from '../../src/services/generated-secrets.js';
 import { FakeRemoteExecutor } from '../testing/fake-executor.js';
 
+const app = server('app').ssh('203.0.113.10').privateAddress('10.0.0.10');
+const db1 = server('db1').ssh('203.0.113.11').privateAddress('10.0.0.11');
+const db2 = server('db2').ssh('203.0.113.12').privateAddress('10.0.0.12');
+const db3 = server('db3').ssh('203.0.113.13').privateAddress('10.0.0.13');
+
 function workspace() {
-  const app = server('app').ssh('203.0.113.10');
-  const db1 = server('db1').ssh('203.0.113.11');
-  const db2 = server('db2').ssh('203.0.113.12');
   const db = postgres().on(db1).replica(db2).database('shop').password('secret');
   return runCompose(composition([backend('api').on(app).port(3000).connect(db)]));
 }
 
+function three() {
+  const db = postgres().on(db1).replica(db2, db3).database('shop').password('secret');
+  return runCompose(composition([backend('api').on(app).port(3000).connect(db)]));
+}
+
 const primary: NodeState = { kind: 'primary', timeline: 1 };
-const standby: NodeState = { kind: 'standby', streaming: true, lagBytes: 0 };
+const standby: NodeState = { kind: 'standby', streaming: true, lagBytes: 0, received: 1000 };
 const plan = (first: NodeState, second: NodeState) =>
-  planCluster({ accessory: 'database', state: first }, { accessory: 'database-replica', state: second });
+  planCluster([{ accessory: 'database', state: first }, { accessory: 'database-replica', state: second }]);
 
 describe('postgres().replica() in the config (ADR 0040)', () => {
   it('adds a second node and its pooler on the replica server', () => {
@@ -44,12 +51,12 @@ describe('postgres().replica() in the config (ADR 0040)', () => {
     expect(config.accessories?.['database-replica']).toMatchObject({
       on: 'db2',
       image: config.accessories?.database.image,
-      port: '0.0.0.0:5432:5432',
+      port: '10.0.0.12:5432:5432',
       networks: ['shipnode-database-replica'],
-      cluster: { cluster: 'database', peer: 'database', first: false, address: '203.0.113.12', peerAddress: '203.0.113.11', port: 5432 },
+      cluster: { cluster: 'database', peers: ['database'], first: false, address: '10.0.0.12', peerAddresses: ['10.0.0.11'], port: 5432, synchronous: false },
     });
     expect(config.accessories?.['database-replica'].directories?.[0]).toMatch(/^shipnode-database-replica-data:/);
-    expect(config.accessories?.database.cluster).toMatchObject({ first: true, peer: 'database-replica' });
+    expect(config.accessories?.database.cluster).toMatchObject({ first: true, peers: ['database-replica'] });
     expect(config.accessories?.['database-replica-pooler'].on).toBe('db2');
   });
 
@@ -63,24 +70,50 @@ describe('postgres().replica() in the config (ADR 0040)', () => {
     const config = workspace();
     const sources = (serverName: string, port: number) =>
       fleetFirewallRules(config, serverName).filter((rule) => rule.port === port).map((rule) => rule.from).sort();
-    expect(sources('db1', 5432)).toEqual(['203.0.113.10', '203.0.113.12']);
-    expect(sources('db2', 5432)).toEqual(['203.0.113.10', '203.0.113.11']);
-    expect(sources('db2', 6432)).toEqual(['203.0.113.10']);
+    expect(sources('db1', 5432)).toEqual(['10.0.0.10', '10.0.0.12']);
+    expect(sources('db2', 5432)).toEqual(['10.0.0.10', '10.0.0.11']);
+    expect(sources('db2', 6432)).toEqual(['10.0.0.10']);
   });
 
   it('refuses a replica on the same server', () => {
-    const box = server('box').ssh('203.0.113.10');
-    const db = postgres().on(box).replica(box).password('secret');
-    expect(() => runCompose(composition([backend('api').on(box).port(3000).connect(db)]))).toThrow(/replica is on the same server/);
+    const db = postgres().on(db1).replica(db1).password('secret');
+    expect(() => runCompose(composition([backend('api').on(app).port(3000).connect(db)]))).toThrow(/every replica needs its own server/);
+  });
+
+  it('refuses to replicate or serve apps over a public address', () => {
+    const open1 = server('open1').ssh('203.0.113.21');
+    const open2 = server('open2').ssh('203.0.113.22');
+    const exposed = postgres().on(open1).replica(open2).password('secret');
+    expect(() => runCompose(composition([backend('api').on(app).port(3000).connect(exposed)]))).toThrow(/needs a private network/);
+
+    const publicApp = server('web').ssh('203.0.113.23');
+    const db = postgres().on(db1).replica(db2).password('secret');
+    expect(() => runCompose(composition([backend('api').on(publicApp).port(3000).connect(db)]))).toThrow(/over a public address/);
+  });
+
+  it('with two replicas makes writes wait for one of them', () => {
+    const config = three();
+    expect(Object.keys(config.accessories ?? {}).filter((name) => !name.endsWith('pooler'))).toEqual([
+      'database', 'database-replica', 'database-replica-2',
+    ]);
+    expect(config.accessories?.database.cluster).toMatchObject({
+      synchronous: true,
+      peers: ['database-replica', 'database-replica-2'],
+      peerAddresses: ['10.0.0.12', '10.0.0.13'],
+    });
+    expect(config.accessories?.['database-replica-2']).toMatchObject({
+      on: 'db3',
+      cluster: { peers: ['database', 'database-replica'], synchronous: true, first: false },
+    });
+    expect(fleetFirewallRules(config, 'db3').filter((rule) => rule.port === 5432).map((rule) => rule.from).sort())
+      .toEqual(['10.0.0.10', '10.0.0.11', '10.0.0.12']);
+    expect(workspace().accessories?.database.cluster?.synchronous).toBe(false);
   });
 
   it('reads one generated secret for both nodes, from either server', () => {
-    const app = server('app').ssh('203.0.113.10');
-    const db1 = server('db1').ssh('203.0.113.11');
-    const db2 = server('db2').ssh('203.0.113.12');
-    const db = postgres().on(db1).replica(db2);
+    const db = postgres().on(db1).replica(db2, db3);
     const config = runCompose(composition([backend('api').on(app).port(3000).connect(db)]), { secrets: 'optional' });
-    expect(pendingGeneratedSecrets(config)).toEqual([{ accessory: 'database', server: 'db1', peer: 'db2' }]);
+    expect(pendingGeneratedSecrets(config)).toEqual([{ accessory: 'database', server: 'db1', peers: ['db2', 'db3'] }]);
   });
 
   it('leaves both nodes to the cluster step: a per-server deploy must not start a shut-out node', async () => {
@@ -129,7 +162,7 @@ describe('planCluster', () => {
   });
 
   it('refuses two primaries that it cannot tell apart', () => {
-    expect(plan(primary, primary).refuse).toContain('Both');
+    expect(plan(primary, primary).refuse).toContain('all accept writes');
   });
 
   it('never promotes or creates when the primary is gone: it says how to fail over', () => {
@@ -137,6 +170,7 @@ describe('planCluster', () => {
     expect(result.primary).toBeUndefined();
     expect(result.refuse).toContain('shipnode db promote');
     expect(plan({ kind: 'empty' }, { kind: 'stopped', fenced: false }).refuse).toContain('will not create a new empty one');
+    expect(plan({ kind: 'unreachable' }, standby).actions).toEqual({ database: 'leave', 'database-replica': 'start' });
     expect(plan({ kind: 'empty' }, { kind: 'unreachable' }).refuse).toBeDefined();
   });
 });
@@ -144,8 +178,8 @@ describe('planCluster', () => {
 describe('replication commands', () => {
   it('parses what a node reports', () => {
     expect(parseProbe('primary 3\n')).toEqual({ kind: 'primary', timeline: 3 });
-    expect(parseProbe('standby t 128')).toEqual({ kind: 'standby', streaming: true, lagBytes: 128 });
-    expect(parseProbe('standby f ')).toEqual({ kind: 'standby', streaming: false, lagBytes: undefined });
+    expect(parseProbe('standby t 5000 128')).toEqual({ kind: 'standby', streaming: true, received: 5000, lagBytes: 128 });
+    expect(parseProbe('standby f 5000 ')).toEqual({ kind: 'standby', streaming: false, received: 5000, lagBytes: undefined });
     expect(parseProbe('stopped fenced')).toEqual({ kind: 'stopped', fenced: true });
     expect(parseProbe('empty')).toEqual({ kind: 'empty' });
     expect(parseProbe('')).toEqual({ kind: 'unreachable' });
@@ -154,9 +188,9 @@ describe('replication commands', () => {
   it('copies from the other node as a standby, into the node\'s own volume', () => {
     const config = workspace();
     const node = config.accessories!['database-replica']!;
-    const command = seedCommand('database-replica', node, node.cluster!);
+    const command = seedCommand('database-replica', node, node.cluster!, '10.0.0.11');
     expect(command).toContain('pg_basebackup -h ');
-    expect(command).toContain('203.0.113.11');
+    expect(command).toContain('10.0.0.11');
     expect(command).toContain('-p 5432 -U shipnode_replicator');
     expect(command).toContain(' -R ');
     expect(command).toContain('shipnode-database-replica-data:');
@@ -204,7 +238,7 @@ describe('failover', () => {
   });
 
   it('shuts out the old primary before it promotes, then points the apps', async () => {
-    const { service, ran } = fakeServers({ db1: 'primary 1', db2: 'standby t 0', app: '' });
+    const { service, ran } = fakeServers({ db1: 'primary 1', db2: 'standby t 1000 0', app: '' });
     const result = await runCluster(promoteReplica(cluster(), { force: false }), service);
     expect(result).toMatchObject({ fenced: true, alreadyPrimary: false });
     expect(result.primary.server).toBe('db2');
@@ -216,7 +250,7 @@ describe('failover', () => {
   });
 
   it('refuses when the old primary cannot be reached, unless forced', async () => {
-    const down = { db1: undefined, db2: 'standby f ', app: '' };
+    const down = { db1: undefined, db2: 'standby f 1000 ', app: '' };
     const refused = fakeServers(down);
     await expect(runCluster(promoteReplica(cluster(), { force: false }), refused.service)).rejects.toThrow(/--force/);
     expect(refused.ran).toEqual([]);
@@ -240,7 +274,7 @@ describe('failover', () => {
   });
 
   it('deploy stops instead of guessing when no node accepts writes', async () => {
-    const { service, ran } = fakeServers({ db1: undefined, db2: 'standby f ', app: '' });
+    const { service, ran } = fakeServers({ db1: undefined, db2: 'standby f 1000 ', app: '' });
     await expect(runCluster(ensureCluster(workspace(), cluster()), service)).rejects.toThrow(/shipnode db promote/);
     expect(ran).toEqual([]);
   });
@@ -251,5 +285,38 @@ describe('failover', () => {
     const steps = ran.map((entry) => `${entry.server}: ${entry.step}`);
     expect(steps.indexOf('db1: replication login on database')).toBeLessThan(steps.indexOf('db2: copy the database to database-replica'));
     expect(steps.at(-1)).toBe('app: point apps at the primary');
+  });
+
+  const trio = () => clustersOf(three())[0]!;
+
+  it('with two replicas promotes the one that holds the most, and the other follows it', async () => {
+    const { service, ran } = fakeServers({ db1: 'primary 1', db2: 'standby t 4000 0', db3: 'standby t 9000 0', app: '1' });
+    const result = await runCluster(promoteReplica(trio(), { force: false }), service);
+    expect(result.primary.server).toBe('db3');
+    expect(ran.map((entry) => `${entry.server}: ${entry.step}`)).toEqual([
+      'db1: shut out database',
+      'db3: promote database-replica-2',
+      'db2: make database-replica follow database-replica-2',
+      'db3: set synchronous replication',
+      'app: point apps at the primary',
+    ]);
+  });
+
+  it('with the primary gone and one replica left, still needs --force and then promotes it', async () => {
+    const down = { db1: undefined, db2: undefined, db3: 'standby f 9000 ', app: '0' };
+    await expect(runCluster(promoteReplica(trio(), { force: false }), fakeServers(down).service)).rejects.toThrow(/--force/);
+    const forced = fakeServers(down);
+    const result = await runCluster(promoteReplica(trio(), { force: true }), forced.service);
+    expect(result.primary.server).toBe('db3');
+    expect(result.fenced).toBe(false);
+  });
+
+  it('deploy turns synchronous replication on only after the replicas are there', async () => {
+    const { service, ran } = fakeServers({ db1: 'empty', db2: 'empty', db3: 'empty', app: '2' });
+    await runCluster(ensureCluster(three(), trio()), service);
+    const steps = ran.map((entry) => `${entry.server}: ${entry.step}`);
+    expect(steps.filter((step) => step === 'db1: set synchronous replication')).toHaveLength(1);
+    expect(steps.indexOf('db3: copy the database to database-replica-2')).toBeLessThan(steps.indexOf('db1: set synchronous replication'));
+    expect(steps.indexOf('db1: set synchronous replication')).toBeLessThan(steps.indexOf('app: point apps at the primary'));
   });
 });
