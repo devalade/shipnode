@@ -112,12 +112,13 @@ program
 program
   .command('rollback')
   .description('Roll back to a previous release')
-  .option('--steps <n>', 'Number of releases to go back', '1')
+  .option('--steps <n>', 'Number of releases to go back (default: 1)')
+  .option('--to <release>', 'Roll back to this release, by its timestamp')
   .option('--app <name>', 'App to roll back (needed when the config has several)')
   .option('--on <server>', 'Roll back one replica of a fleet instead of all of them')
   .option('--yes', 'Roll back without confirmation (for CI and scripts)')
   .option('--config <path>', 'Use a specific config file')
-  .action(async (opts) => (await import('./commands/rollback.js')).cmdRollback(process.cwd(), { steps: parseInt(opts.steps, 10), app: opts.app, on: opts.on, yes: opts.yes, config: opts.config }));
+  .action(async (opts) => (await import('./commands/rollback.js')).cmdRollback(process.cwd(), { steps: opts.steps === undefined ? undefined : parseInt(opts.steps, 10), to: opts.to, app: opts.app, on: opts.on, yes: opts.yes, config: opts.config }));
 
 program
   .command('migrate', { hidden: true })
@@ -254,7 +255,6 @@ program
 
 program
   .command('monitor')
-  .alias('dashboard')
   .description('Live dashboard across every server: fleet overview, per-replica detail, and filterable streaming logs')
   .option('--interval <seconds>', 'Polling interval in seconds (default: 2)', '2')
   .option('--app <name>', 'Watch a specific app')
@@ -263,6 +263,14 @@ program
   .option('--json', 'Print one snapshot as JSON (implies --once)')
   .option('--config <path>', 'Use a specific config file')
   .action(async (opts) => (await import('./commands/monitor.js')).cmdMonitor(process.cwd(), opts));
+
+program
+  .command('dashboard')
+  .description('Deploy, roll back, restart and read logs by clicking, in the terminal')
+  .option('--app <name>', 'Open one app')
+  .option('--interval <seconds>', 'Polling interval in seconds (default: 3)')
+  .option('--config <path>', 'Use a specific config file')
+  .action(async (opts) => (await import('./commands/dashboard.js')).cmdDashboard(process.cwd(), opts));
 
 // ── Security & maintenance ────────────────────────────────────────
 

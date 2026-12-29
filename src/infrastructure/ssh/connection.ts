@@ -223,18 +223,23 @@ export class SshConnection extends RemoteExecutor {
         if (options?.signal?.aborted) onAbort();
         else options?.signal?.addEventListener('abort', onAbort, { once: true });
 
+        // Cleared when the command ends: a pending timer keeps the whole process alive.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+
         stream.on('close', (code: number | undefined) => {
+          clearTimeout(timer);
           options?.signal?.removeEventListener('abort', onAbort);
           exitCode = code ?? 1;
           resolve({ stdout: stdout.trim(), stderr: stderr.trim(), exitCode });
         });
 
         stream.on('error', (err: Error) => {
+          clearTimeout(timer);
           reject(new SshError(`Stream error: ${err.message}`));
         });
 
         if (options?.timeout) {
-          setTimeout(() => {
+          timer = setTimeout(() => {
             stream.close();
             reject(new SshError(`Command timed out after ${options.timeout}ms`, undefined, stderr));
           }, options.timeout);

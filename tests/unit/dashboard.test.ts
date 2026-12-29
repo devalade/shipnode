@@ -1,247 +1,399 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Dashboard } from '../../src/cli/monitor/dashboard.js';
+import { cliLauncher, CommandRun, type Launch } from '../../src/cli/dashboard/command-run.js';
+import { Dashboard } from '../../src/cli/dashboard/dashboard.js';
+import { compareEnvironment, parseEnvironment } from '../../src/cli/dashboard/environment.js';
+import { gitFolder } from '../../src/cli/dashboard/folder.js';
+import { releaseTime, timeAgo } from '../../src/cli/dashboard/project.js';
+import type { ShipnodeApp } from '../../src/shared/types.js';
 import { createTestApp } from '../../src/vendor/tui.js';
-import { fakeApp, fakeFleet, fakeProcess, fakeServer, FollowingExecutor, type FakeHost } from '../testing/fake-fleet.js';
+import { fakeApp, fakeFleet, fakeServer, FollowingExecutor, type FakeHost } from '../testing/fake-fleet.js';
 
 const NEW = '20261229101500';
 const OLD = '20261227090102';
 
-const open: Dashboard[] = [];
-afterEach(() => {
-  for (const dashboard of open.splice(0)) {
-    dashboard.stop();
+const cleanups: Array<() => unknown> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) {
+    await cleanup();
   }
 });
 
-/** The dashboard on a screen in memory, after one poll. */
-async function show(hosts: readonly FakeHost[], size: { columns?: number; rows?: number; focusApp?: string } = {}) {
+interface Setup {
+  app?: Partial<ShipnodeApp>;
+  columns?: number;
+  rows?: number;
+  open?: string;
+  /** Contents of the folder's .env. */
+  env?: string;
+  configPath?: string;
+}
+
+/** The dashboard on a screen in memory, after one poll. Commands wait for `finish`. */
+async function show(hosts: readonly FakeHost[], setup: Setup = {}) {
+  const cwd = await mkdtemp(join(tmpdir(), 'shipnode-dashboard-'));
+  cleanups.push(() => rm(cwd, { recursive: true }));
+  if (setup.env !== undefined) {
+    await writeFile(join(cwd, '.env'), setup.env);
+  }
+  const fleet = fakeFleet(hosts);
+  for (const host of fleet.hosts) {
+    for (const app of host.apps) {
+      Object.assign(app, { envFile: '.env', keepReleases: 5, zeroDowntime: false, blueGreenRetention: 'warm', domain: `${app.name}.example.com` }, setup.app);
+    }
+  }
+  const commands: string[] = [];
+  const opened: string[] = [];
   let quits = 0;
-  let bells = 0;
+  let finish: (code: number) => void = () => {};
+  const launch: Launch = (args, onOutput) => {
+    commands.push(args.join(' '));
+    onOutput('\u001b[32m✓\u001b[39m Uploading the release 2.1s\n');
+    return new Promise((resolve) => { finish = resolve; });
+  };
   const dashboard = new Dashboard({
-    fleet: fakeFleet(hosts),
-    interval: 2,
-    focusApp: size.focusApp,
+    fleet, interval: 2, cwd, app: setup.open, configPath: setup.configPath, backups: false, launch,
+    folder: {
+      state: () => Promise.resolve({ branch: 'main', commit: '6994390', subject: 'Round the totals', uncommitted: 3 }),
+      commit: (id) => Promise.resolve(id.startsWith('8760d06') ? { subject: 'Add the cart', author: 'Aïcha' } : null),
+      commitsSince: () => Promise.resolve(4),
+    },
+    openUrl: (url) => { opened.push(url); },
     redraw: () => app.frame.redraw(),
     quit: () => { quits += 1; },
-    bell: () => { bells += 1; },
   });
-  open.push(dashboard);
+  cleanups.push(() => dashboard.stop());
   const app = createTestApp({
-    columns: size.columns ?? 120,
-    rows: size.rows ?? 40,
-    mouse: { motion: false },
+    columns: setup.columns ?? 120, rows: setup.rows ?? 40, mouse: true,
     view: (frame) => dashboard.draw(frame),
     keys: (key) => dashboard.keys(key),
   });
   await dashboard.refresh();
-  app.settle();
   const text = (): string => { app.settle(); return app.screen().join('\n'); };
-  const line = (part: string): string => text().split('\n').find((row) => row.includes(part)) ?? '';
-  return { app, dashboard, text, line, quits: () => quits, bells: () => bells };
+  const click = (label: string): void => {
+    app.settle();
+    // The last one: a question is drawn below the button that asked it.
+    const lines = app.screen();
+    const y = lines.findLastIndex((line) => line.includes(label));
+    if (y === -1) {
+      throw new Error(`"${label}" is not on screen:\n${text()}`);
+    }
+    app.click(lines[y].lastIndexOf(label) + label.search(/\S/), y);
+    app.settle();
+  };
+  return { app, dashboard, text, click, commands, opened, quits: () => quits, finish: (code: number) => finish(code) };
 }
 
-const web1: FakeHost = { snapshot: () => fakeServer('web-1', [fakeApp('api', NEW)]) };
-const web2Behind: FakeHost = { snapshot: () => fakeServer('web-2', [fakeApp('api', OLD, { processes: [fakeProcess({ status: 'errored' })] })]) };
-const refused: FakeHost = {
-  snapshot: () => fakeServer('web-3', [], { error: 'connect ECONNREFUSED', plannedApps: [{ app: 'api', appType: 'backend' }] }),
-  executor: null,
-};
-const slow: FakeHost = {
-  snapshot: () => fakeServer('web-4', [], { error: 'Command timed out after 6000ms', plannedApps: [{ app: 'web', appType: 'frontend' }] }),
-};
+const web = (name: string, release = NEW, executor = new FollowingExecutor()): FakeHost => ({
+  snapshot: () => fakeServer(name, [fakeApp('api', release)]),
+  executor,
+});
+const two: FakeHost = { snapshot: () => fakeServer('web-1', [fakeApp('api', NEW), fakeApp('docs', NEW)]) };
 
-describe('fleet view', () => {
-  it('keeps name, server and condition of every replica at any width', async () => {
-    for (const columns of [44, 80, 150]) {
-      const { line } = await show([web1, web2Behind], { columns, rows: 24 });
-      expect(line('❯')).toMatch(/api\s+web-1\s+Running/);
-      expect(line('◐')).toMatch(/api\s+web-2\s+Degraded/);
+describe('projects', () => {
+  it('shows a card per app with its commit and what is new in the folder', async () => {
+    const { text } = await show([two]);
+    expect(text()).toContain('Your folder  main  6994390 Round the totals  +3 uncommitted');
+    expect(text()).toMatch(/─ api ─+ ● Ready ─/);
+    expect(text()).toContain('8760d06 Add the cart');
+    expect(text()).toContain('4 new commits in your folder');
+  });
+
+  it('opens a project by clicking its card, and its address by clicking the link', async () => {
+    const { text, click, opened } = await show([two]);
+    click('docs.example.com');
+    expect(opened).toEqual(['https://docs.example.com']);
+    expect(text()).toContain('Your folder');
+    click('4 new commits');
+    expect(text()).toContain('← Projects  docs');
+  });
+
+  it('opens the only project directly', async () => {
+    const { text } = await show([web('web-1')]);
+    expect(text()).toContain('← Projects  api');
+  });
+
+  it('keeps an app on screen when its server cannot be reached', async () => {
+    const { text } = await show([two, {
+      snapshot: () => fakeServer('web-9', [], { error: 'connect ECONNREFUSED', plannedApps: [{ app: 'shop', appType: 'backend' }] }),
+      executor: null,
+    }]);
+    expect(text()).toMatch(/─ shop ─+ ◐ Unreachable ─/);
+  });
+
+  it('reaches every button with the keyboard', async () => {
+    const { app, dashboard, text } = await show([two]);
+    text();
+    for (let press = 0; press < 20 && dashboard.controls.activeId !== 'deploy:docs'; press += 1) {
+      app.press('tab');
     }
-  });
-
-  it('tells a slow poll from an unreachable server', async () => {
-    const { text } = await show([web1, refused, slow]);
-    expect(text()).toMatch(/api\s+web-3\s+Unreachable/);
-    expect(text()).toMatch(/web\s+web-4\s+Timed out/);
-    expect(text()).toContain('1 up  1 timed out  1 down');
-    expect(text()).toContain('▲ web-3 unreachable   ▲ web-4 poll timed out');
-  });
-
-  it('shows a dead database on a server that runs no app', async () => {
-    const db: FakeHost = {
-      accessoryNames: ['postgres', 'redis'],
-      snapshot: () => fakeServer('db-1', [], {
-        accessories: [
-          { name: 'postgres', status: 'running', health: 'healthy', image: 'postgres:18' },
-          { name: 'redis', status: 'exited', health: '-', image: 'redis:8' },
-        ],
-      }),
-    };
-    const { text } = await show([web1, web2Behind, db]);
-    expect(text()).toContain('▲ redis on db-1 exited');
-    expect(text()).toContain('○ redis  ● postgres');
-  });
-
-  it('pages through servers that do not fit', async () => {
-    const hosts = ['a', 'b', 'c', 'd', 'e'].map((name): FakeHost => ({ snapshot: () => fakeServer(`srv-${name}`, [fakeApp('api', NEW)]) }));
-    const { app, text } = await show(hosts, { columns: 80 });
-    expect(text()).toContain('← → 3/5');
-    app.press('right');
-    expect(text()).toContain('← → 5/5');
-    app.press('right');
-    expect(text()).toContain('← → 5/5');
-  });
-
-  it('keeps the selection in view in a short terminal', async () => {
-    const hosts = Array.from({ length: 12 }, (_, n): FakeHost => ({ snapshot: () => fakeServer(`srv-${n + 10}`, [fakeApp('api', NEW)]) }));
-    const { app, line } = await show(hosts, { columns: 80, rows: 20 });
-    for (let step = 0; step < 11; step += 1) {
-      app.press('down');
-    }
-    expect(line('❯')).toContain('srv-21');
-  });
-
-  it('starts on the app given with --app, and opens a click on the selected row', async () => {
-    const both: FakeHost = { snapshot: () => fakeServer('web-1', [fakeApp('api', NEW), fakeApp('docs', NEW)]) };
-    const { app, line, text } = await show([both], { focusApp: 'docs' });
-    expect(line('❯')).toContain('docs');
-    const api = app.find('● api');
-    expect(api).not.toBeNull();
-    app.click(api?.x ?? 0, api?.y ?? 0);
-    expect(line('❯')).toContain('api');
-    app.click(api?.x ?? 0, api?.y ?? 0);
-    expect(text()).toContain('fleet › api › web-1');
-  });
-
-  it('rings once when a health check starts failing', async () => {
-    const failing: FakeHost = { snapshot: () => fakeServer('web-1', [fakeApp('api', NEW, { health: { status: 'fail', httpCode: 502, responseMs: 4 } })]) };
-    const { dashboard, bells, text } = await show([failing]);
-    for (let poll = 0; poll < 4; poll += 1) {
-      await dashboard.refresh();
-    }
-    expect(bells()).toBe(1);
-    expect(text()).toContain('api on web-1 health failing ×5');
+    app.press('enter');
+    expect(text()).toContain('$ shipnode deploy --app docs');
   });
 });
 
-describe('replica view', () => {
-  it('restarts the selected process only after a yes', async () => {
-    const executor = new FollowingExecutor();
-    const { app, text } = await show([{ ...web1, executor }]);
-    expect(text()).toContain('fleet › api › web-1');
-    app.press('enter');
-    expect(text()).toContain('Restart api-web on web-1?');
-    app.press('n');
-    expect(text()).not.toContain('Restart api-web');
-    expect(executor.getHistory()).toHaveLength(0);
-    app.press('enter');
-    app.press('y');
-    await expect.poll(text).toContain('Restarted api-web on web-1');
-    expect(executor.getHistory().map((entry) => entry.command).join('\n')).toContain("pm2 restart 'api-web'");
+describe('deploying', () => {
+  it('asks, runs the same command a person would type, and shows its output', async () => {
+    const { app, text, click, commands, finish } = await show([web('web-1')], { configPath: 'prod.config.ts' });
+    text();
+    const button = app.screen().findIndex((line) => line.endsWith('Deploy'));
+    app.click(app.screen()[button].lastIndexOf('Deploy'), button);
+    expect(text()).toContain('Deploy api?');
+    expect(text()).toContain('3 uncommitted files will be uploaded too');
+    expect(text()).toContain('$ shipnode deploy --app api --config prod.config.ts');
+    expect(commands).toEqual([]);
+    click('  Deploy');
+    expect(commands).toEqual(['deploy --app api --config prod.config.ts']);
+    expect(text()).toContain('✓ Uploading the release 2.1s');
+    expect(text()).toContain('Running');
+    finish(0);
+    await expect.poll(text).toContain('Deploy api: done');
+    click('Visit');
   });
 
-  it('ignores a pasted yes', async () => {
-    const executor = new FollowingExecutor();
-    const { app, text } = await show([{ ...web1, executor }]);
-    app.press('enter');
-    app.input('\x1b[200~y\r\x1b[201~');
-    expect(text()).toContain('Restart api-web on web-1?');
-    expect(executor.getHistory()).toHaveLength(0);
+  it('does nothing on Cancel, or when an Enter is pasted', async () => {
+    const { app, text, click, commands } = await show([web('web-1')]);
+    app.press('d');
+    app.input('\x1b[200~\r\x1b[201~');
+    expect(text()).toContain('Deploy api?');
+    click('Cancel');
+    expect(text()).not.toContain('Deploy api?');
+    expect(commands).toEqual([]);
   });
 
-  it('reports a restart that failed', async () => {
-    const executor = new FollowingExecutor();
-    executor.when((command) => command.includes('pm2 restart'), { stdout: '', stderr: 'process not found', exitCode: 1 });
-    const { app, text } = await show([{ ...web1, executor }]);
-    app.press('enter');
-    app.press('y');
-    await expect.poll(text).toContain('process not found');
+  it('does not let a click reach what is behind the question', async () => {
+    const { app, text } = await show([web('web-1')]);
+    const tab = app.find('Deployments');
+    app.press('d');
+    app.settle();
+    app.click(tab?.x ?? 0, tab?.y ?? 0);
+    expect(text()).toContain('Deploy api?');
+    expect(text()).not.toContain('last 3');
   });
 
-  it('does not act while a deploy holds the lock', async () => {
-    const locked: FakeHost = { snapshot: () => fakeServer('web-1', [fakeApp('api', NEW)], { deployLock: { lockedAt: '', ageSeconds: 9 } }) };
-    const { app, text } = await show([locked]);
+  it('runs one change at a time, and says a failure', async () => {
+    const { app, text, click, commands, finish } = await show([web('web-1')]);
+    app.press('d');
     app.press('enter');
-    expect(text()).toContain('A deploy holds the lock on web-1');
-    expect(text()).not.toContain('Confirm');
+    click('← Back');
+    app.press('d');
+    expect(text()).toContain('Deploy api is still running');
+    expect(commands).toHaveLength(1);
+    finish(1);
+    await expect.poll(text).toContain('Deploy api: failed');
   });
 
-  it('rolls back to a good older release, and refuses the failed and the current one', async () => {
-    const executor = new FollowingExecutor();
-    const { app, text } = await show([{ ...web1, executor }]);
-    app.press('down');
-    app.press('enter');
-    expect(text()).toContain(`${NEW} is already current`);
-    app.press('down');
-    app.press('enter');
-    expect(text()).toContain('That release failed to deploy');
-    app.press('down');
-    app.press('enter');
-    expect(text()).toContain(`Roll back api to ${OLD}?`);
-    app.press('y');
-    await expect.poll(text).toContain(`Rolled back api to ${OLD}`);
-  });
-
-  it('refuses to roll back one replica of a fleet', async () => {
-    const { app, text } = await show([web1, web2Behind]);
-    app.press('enter');
-    app.press('down');
-    app.press('enter');
-    expect(text()).toContain("use 'shipnode rollback'");
+  it('waits for a deploy started elsewhere', async () => {
+    const { app, text, commands } = await show([{ snapshot: () => fakeServer('web-1', [fakeApp('api', NEW)], { deployLock: { lockedAt: '', ageSeconds: 9 } }) }]);
+    app.press('d');
+    expect(text()).toContain('Another deploy has held the lock for 9s');
+    expect(commands).toEqual([]);
   });
 });
 
-describe('logs view', () => {
-  const lines = ['0|api-web  | GET /orders 200', '0|api-web  | Error: boom', '0|api-web  | WARN slow'];
-  const withLogs = (name: string): FakeHost => ({
-    snapshot: () => fakeServer(name, [fakeApp('api', NEW)]),
-    executor: new FollowingExecutor(lines),
+describe('rolling back', () => {
+  it('offers a good older release on every server, by name', async () => {
+    const { text, click, commands } = await show([web('web-1'), web('web-2')]);
+    click('Deployments');
+    expect(text()).toContain('This one is live');
+    click('✗ Failed');
+    expect(text()).toContain('It failed to deploy');
+    click('no commit recorded');
+    click('Roll back to this');
+    expect(text()).toContain('The database is not rolled back');
+    // The question about something that takes the site back starts on Cancel.
+    click('  Roll back  ');
+    expect(commands).toEqual([`rollback --app api --to ${OLD} --yes`]);
   });
 
-  it('merges servers, filters by level, and searches with keys that are shortcuts elsewhere', async () => {
-    const { app, text, quits } = await show([withLogs('web-1'), withLogs('web-2')]);
-    app.press('f');
-    await expect.poll(text).toContain('6 lines');
-    expect(text()).toContain('2 err  2 warn');
-    app.press('v');
-    app.press('v');
-    expect(text()).toContain('2 of 6 lines');
-    app.press('c');
-    app.press('/');
-    app.type('q');
+  const colours = (active: string, idle: string): FollowingExecutor => {
+    const executor = new FollowingExecutor();
+    executor.when((command) => command.includes('deploy-state.json'), {
+      stdout: JSON.stringify({ activeColor: 'green', bluePort: 3000, greenPort: 13000, greenRelease: active, blueRelease: idle }), stderr: '', exitCode: 0,
+    });
+    return executor;
+  };
+
+  it('offers a zero-downtime app only the release its servers kept', async () => {
+    const kept = await show([web('web-1', NEW, colours(NEW, OLD))], { app: { zeroDowntime: true } });
+    kept.click('Deployments');
+    kept.click('no commit recorded');
+    expect(kept.text()).toContain('Roll back to this');
+
+    const gone = await show([web('web-1', NEW, colours(NEW, '20261226000000'))], { app: { zeroDowntime: true } });
+    gone.click('Deployments');
+    gone.click('no commit recorded');
+    expect(gone.text()).toContain('keep only the release before the live one');
+    expect(gone.text()).not.toContain('Roll back to this');
+  });
+
+  it('goes by the live colour, not by the current link', async () => {
+    // Back on OLD by a traffic switch alone: `current` still names NEW.
+    const { text, click } = await show([web('web-1', NEW, colours(OLD, NEW))], { app: { zeroDowntime: true } });
+    click('Deployments');
+    expect(text()).toMatch(/● Live\s+no commit recorded/);
+  });
+
+  it('refuses while a server is away or a release is cleaned up', async () => {
+    const away = await show([web('web-1'), { snapshot: () => fakeServer('web-2', [], { error: 'gone', plannedApps: [{ app: 'api', appType: 'backend' }] }), executor: null }]);
+    away.click('Deployments');
+    away.click('no commit recorded');
+    expect(away.text()).toContain('Not every server can be reached');
+
+    const cleaned = await show([web('web-1')], { app: { keepReleases: 2 } });
+    cleaned.click('Deployments');
+    cleaned.click('no commit recorded');
+    expect(cleaned.text()).toContain('No longer on the server');
+  });
+});
+
+describe('environment', () => {
+  const server = (content: string): FollowingExecutor => {
+    const executor = new FollowingExecutor();
+    executor.when((command) => command.includes('shared/.env'), { stdout: content, stderr: '', exitCode: 0 });
+    return executor;
+  };
+
+  it('names what differs, never a value, and warns before removing a variable', async () => {
+    const { text, click, commands } = await show(
+      [web('web-1', NEW, server('POOL=10\nKEY=secret-value\nLEGACY=old-token\n'))],
+      { env: 'POOL=20\nKEY="secret-value"\nFLAG=on\n' },
+    );
+    click('Environment');
+    await expect.poll(text).toContain('3 differences');
+    expect(text()).toMatch(/LEGACY.*Only on the server/);
+    expect(text()).toMatch(/POOL.*Different on the server/);
+    expect(text()).toMatch(/FLAG.*Not on the server yet/);
+    expect(text()).toMatch(/KEY.*Same on the server/);
+    expect(text()).not.toMatch(/secret-value|old-token/);
+    click('Upload and restart');
+    expect(text()).toContain('Removed from the server: LEGACY');
+    expect(text()).toContain('1 added, 1 changed');
+    click('  Upload and restart');
+    expect(commands).toEqual(['env --app api']);
+  });
+
+  it('offers no upload without a local file', async () => {
+    const { text, click, commands } = await show([web('web-1', NEW, server('KEY=x\n'))]);
+    click('Environment');
+    await expect.poll(text).toContain('.env is not in this folder');
+    click('Upload and restart');
+    expect(text()).not.toContain('Upload .env for api?');
+    expect(commands).toEqual([]);
+  });
+
+  it('reads a dotenv file as the running app does', () => {
+    const values = parseEnvironment('# note\nexport A=1 # one\nB="two # not a note"\nC=\'x\'\nD=\n');
+    expect([...values]).toEqual([['A', '1'], ['B', 'two # not a note'], ['C', 'x'], ['D', '']]);
+  });
+
+  it('is changed when one server of several differs, and unknown when none answered', () => {
+    const local = new Map([['A', '1']]);
+    expect(compareEnvironment(local, [new Map([['A', '1']]), new Map()])).toEqual([{ name: 'A', state: 'changed' }]);
+    expect(compareEnvironment(local, [])).toEqual([{ name: 'A', state: 'unknown' }]);
+  });
+});
+
+describe('databases, logs and activity', () => {
+  it('restarts a database after a question, and reads its logs without one', async () => {
+    const { app, text, click, commands, finish } = await show([{
+      snapshot: () => fakeServer('db-1', [], { accessories: [{ name: 'redis', status: 'exited', health: '-', image: 'redis:8' }] }),
+      accessoryNames: ['redis'],
+    }]);
+    app.press('2');
+    expect(text()).toMatch(/redis on db-1 ─+ ◐ exited/);
+    click('  Logs  ');
+    expect(commands).toEqual(['accessory logs redis']);
+    finish(0);
+    app.press('2');
+    click('Restart');
+    expect(text()).toContain('Restart redis?');
+    click('  Restart  ');
+    expect(commands).toEqual(['accessory logs redis', 'accessory restart redis']);
+    app.press('4');
+    expect(text()).toContain('Logs of redis  shipnode accessory logs redis');
+  });
+
+  it('filters logs by clicking and by a search that takes every letter', async () => {
+    const lines = ['0|api-web  | GET /orders 200', '0|api-web  | Error: boom', '0|api-web  | WARN slow'];
+    const { app, text, click, quits } = await show([web('web-1', NEW, new FollowingExecutor(lines))]);
+    click('  Logs');
+    await expect.poll(text).toContain('3 lines');
+    click('Errors');
+    expect(text()).toContain('1 of 3 lines');
+    click('All');
+    click('Search:');
+    app.type('orderq');
     expect(quits()).toBe(0);
     app.press('backspace');
-    app.type('orders');
     app.press('enter');
-    expect(text()).toContain('2 of 6 lines');
-    expect(text()).not.toContain('boom');
-    app.press('escape');
-    expect(text()).toContain('Apps');
+    expect(text()).toContain('1 of 3 lines');
+    click('Copy');
+    expect(app.copied().join('')).toContain('GET /orders 200');
     app.press('q');
     expect(quits()).toBe(1);
   });
+});
 
-  it('says so when nothing can be followed', async () => {
-    const { app, text } = await show([refused, { ...slow, executor: null }]);
-    app.press('f');
-    await expect.poll(text).toContain('No log source could be opened');
+describe('a command run', () => {
+  it('keeps clean lines, and hands its output on when the dashboard closes', async () => {
+    let write: (chunk: string) => void = () => {};
+    let end: (code: number) => void = () => {};
+    const run = new CommandRun({ title: 'x', args: ['deploy'], changes: true }, (_, onOutput) => {
+      write = onOutput;
+      return new Promise((resolve) => { end = resolve; });
+    }, () => 0, () => {});
+    write('\u001b[3');
+    write('2mok\u001b[39m\r\n10%\r50%\r100%\nhal');
+    expect(run.lines()).toEqual(['ok', '100%', 'hal']);
+    let rest = '';
+    run.follow((chunk) => { rest += chunk; });
+    write('f\n');
+    end(3);
+    await run.finished;
+    expect(rest).toBe('ok\n100%\nhalf\n');
+    expect([run.state, run.exitCode]).toEqual(['failed', 3]);
   });
 
-  it('follows a server again on its new connection, and keeps the lines', async () => {
-    const fleet = fakeFleet([withLogs('web-1')]);
-    const [host] = fleet.hosts;
-    let changes = 0;
-    const { LogFeed } = await import('../../src/cli/monitor/log-feed.js');
-    const feed = new LogFeed(fleet.hosts, () => { changes += 1; });
-    feed.sync();
-    expect(feed.ready).toBe(false);
-    feed.open();
-    await expect.poll(() => feed.lines().length).toBe(3);
-    host.executor = new FollowingExecutor(['0|api-web  | back again']);
-    host.generation = 1;
-    feed.sync();
-    await expect.poll(() => feed.lines().map((line) => line.text)).toEqual(['GET /orders 200', 'Error: boom', 'WARN slow', 'back again']);
-    expect(changes).toBeGreaterThan(1);
-    feed.close();
+  it('runs this CLI as its own process, without colours', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'shipnode-launch-'));
+    cleanups.push(() => rm(cwd, { recursive: true }));
+    const script = join(cwd, 'cli.mjs');
+    await writeFile(script, 'console.log(process.argv.slice(2).join(" "), process.env.NO_COLOR, process.env.FORCE_COLOR);process.exit(4)');
+    const [before, forced] = [process.argv[1], process.env.FORCE_COLOR];
+    process.argv[1] = script;
+    process.env.FORCE_COLOR = '1';
+    cleanups.push(() => {
+      process.argv[1] = before;
+      if (forced === undefined) { delete process.env.FORCE_COLOR; } else { process.env.FORCE_COLOR = forced; }
+    });
+    let output = '';
+    expect(await cliLauncher(cwd)(['deploy', '--app', 'a b'], (chunk) => { output += chunk; })).toBe(4);
+    expect(output).toBe('deploy --app a b 1 undefined\n');
+  });
+
+  it('fails when the command cannot start', async () => {
+    const run = new CommandRun({ title: 'x', args: [], changes: false }, () => Promise.reject(new Error('spawn ENOENT')), () => 0, () => {});
+    await run.finished;
+    expect(run.state).toBe('failed');
+    expect(run.lines()).toContain('spawn ENOENT');
+  });
+});
+
+describe('small parts', () => {
+  it('reads both forms of a release name as UTC', () => {
+    expect(releaseTime('20261229101500')).toBe(Date.UTC(2026, 11, 29, 10, 15));
+    expect(releaseTime('2026-12-29T10-15-00-123Z')).toBe(Date.UTC(2026, 11, 29, 10, 15));
+    expect(releaseTime('manual')).toBeNull();
+    expect(timeAgo(0, 3 * 3600_000)).toBe('3h ago');
+  });
+
+  it('never passes a server-supplied commit to git unless it is one', async () => {
+    const folder = gitFolder(process.cwd());
+    expect(await folder.commit('--output=/tmp/x')).toBeNull();
+    expect(await folder.commitsSince('--all')).toBeNull();
+    expect(await folder.commit('ffffffffffff')).toBeNull();
   });
 });

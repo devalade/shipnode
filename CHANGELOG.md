@@ -5,7 +5,9 @@ All notable changes to `@devalade/shipnode` will be documented here.
 ## [Unreleased]
 
 ### Added
-- **A new dashboard: `shipnode monitor`, also as `shipnode dashboard`.** Every server has a card with CPU, memory, disk and its databases. On a wide terminal the selected app shows its response time, CPU and memory charts beside the table. A stopped or unhealthy accessory now raises an alert, also on a server that runs no app. Rows take clicks. It is drawn with [tui](https://github.com/vercel-labs/tui), bundled in the package: Ink and React are no longer installed (ADR 0042).
+- **`shipnode dashboard`: deploy, roll back, restart and read logs by clicking, in the terminal.** Every app has a card with its live commit and how many new commits are in your folder. An app's page lists its deployments with a button to roll back to one, compares your env file with the server's without showing values, and filters logs. Databases have buttons for logs, slow queries and restart. Each button asks first, names the `shipnode` command it runs, and shows its output (ADR 0043).
+- `shipnode rollback --to <release>` rolls back to a release by name.
+- **`shipnode monitor` is redrawn.** Every server has a card with CPU, memory, disk and its databases. On a wide terminal the selected app shows its response time, CPU and memory charts beside the table. A stopped or unhealthy accessory now raises an alert, also on a server that runs no app. Rows take clicks. It is drawn with [tui](https://github.com/vercel-labs/tui), bundled in the package: Ink and React are no longer installed (ADR 0042).
 - **`postgres().replica(db2, db3)`: synchronous replication with two replicas.** A write is confirmed only once one of the two replicas has it; one replica can be down. `db promote` promotes the replica that received the most and the other follows it. Primary's power cut on 2 vCPU Hetzner servers under 300, 3,000 and about 11,000 writes per second: no confirmed write lost. It costs about 18% of the write rate; setup and numbers are in the [`db` docs](https://shipnode.dev/docs/commands/db/) (ADR 0041).
 - **A database with replicas now needs a private network.** Every database server and every server of an app that uses it must have a `.privateAddress()`; the config is refused otherwise (ADR 0041).
 - **`postgres().replica(server)` and `shipnode db status | promote | rejoin`.** A second copy of the database on another server, kept current by streaming replication. `db promote` shuts out the old primary, makes the replica the primary and points the apps at it; apps use a name that follows the primary, so nothing in them changes. Replication is asynchronous and failover is a command, not automatic. Three failovers on 2 vCPU Hetzner servers under 200 inserts per second: the app failed for 4 to 11 seconds and no confirmed write was lost; the setup and numbers are in the [`db` docs](https://shipnode.dev/docs/commands/db/) (ADR 0040).
@@ -47,6 +49,9 @@ All notable changes to `@devalade/shipnode` will be documented here.
 - `shipnode migrate`. With the 3.x folder layout it would have moved live apps out of their folders.
 
 ### Fixed
+- `shipnode rollback` reloads PM2 again for apps without zero-downtime releases. The command had a shell syntax error: the release was switched but the processes kept running the old one.
+- `shipnode restart`, `stop` and `env` fail when PM2 fails. They used to print success.
+- Commands exit as soon as they are done. A finished SSH command could hold the process open until its timeout.
 - With several instances, a deploy stopped only one copy of the old colour, and `rollback` could switch traffic to a colour that was mostly stopped.
 - The deploy output no longer prints the PM2 process list, which contained `DATABASE_URL` with its password. Passwords inside URLs are masked in all remote output.
 - A deploy to a server that was never set up for the project said "Deployment already in progress". It now says to run `shipnode setup`.

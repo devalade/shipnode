@@ -35,7 +35,7 @@ export async function cmdStop(cwd: string, options: { config?: string; process?:
         const target = options.process
           ? app.pm2!.apps.find((a) => a.name === options.process)?.name ?? namespace
           : namespace;
-        await executor.exec(
+        await executor.execOrThrow(
           `${mise}; mise exec "node@${nodeVersion}" -- pm2 stop ${target}`,
         );
         ui.warn(`App '${app.name}' stopped`);

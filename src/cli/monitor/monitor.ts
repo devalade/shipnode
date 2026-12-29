@@ -1,12 +1,13 @@
 import { applyLogFilter, countLevels, logFacets } from '../../domain/observe/log-filter.js';
-import { HEALTH_ALERT_THRESHOLD, ObserveSession, type ObserveState } from '../../services/observe/session.js';
+import { ObserveSession, type ObserveState } from '../../services/observe/session.js';
 import type { ObserveEvent } from '../../services/observe/events.js';
 import type { ProcessInfo, ReleaseRecord } from '../../domain/observe/types.js';
 import { split, type Frame, type Key, type Rect } from '../../vendor/tui.js';
 import type { FleetConnection, FleetHost } from '../observe.js';
 import { restartProcess, rollbackToRelease } from './actions.js';
 import { drawPanel, drawSpans, PANEL_EDGES, span, type Hit } from './draw.js';
-import { accessoryState, buildFleetRows, isTimeoutError, replicaProblem, type FleetRow } from './fleet-model.js';
+import { collectAlerts } from './alerts.js';
+import { buildFleetRows, type FleetRow } from './fleet-model.js';
 import { LogFeed } from './log-feed.js';
 import { INITIAL_LOG_VIEW, logViewReducer, type LogViewAction, type LogViewState } from './log-view-state.js';
 import { style, type Tone } from './theme.js';
@@ -18,7 +19,7 @@ import { drawReplica } from './views/replica.js';
 const FLASH_MS = 4000;
 const MAX_RELEASES = 5;
 
-export interface DashboardOptions {
+export interface MonitorOptions {
   fleet: FleetConnection;
   /** Seconds between polls. */
   interval: number;
@@ -45,12 +46,12 @@ interface Detail {
 }
 
 /**
- * What the dashboard remembers and does; the files in `views/` only draw.
+ * What the monitor remembers and does; the files in `views/` only draw.
  *
  * tui draws the whole screen from state on every change, so this is plain
  * fields: a key or a poll changes them and asks for a redraw.
  */
-export class Dashboard {
+export class Monitor {
   private readonly session: ObserveSession;
   private readonly feed: LogFeed;
   private readonly now: () => number;
@@ -75,7 +76,7 @@ export class Dashboard {
   private hits: Hit[] = [];
   private clock: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private readonly options: DashboardOptions) {
+  constructor(private readonly options: MonitorOptions) {
     this.session = new ObserveSession({ targets: options.fleet.targets, intervalSeconds: options.interval });
     this.state = this.session.getState();
     this.feed = new LogFeed(options.fleet.hosts, options.redraw);
@@ -194,36 +195,12 @@ export class Dashboard {
   }
 
   private alerts(): string[] {
-    const alerts: string[] = [];
-    // A lock is only a deploy at work, so it comes after what is broken.
-    const locks: string[] = [];
-    for (const server of this.state.servers) {
-      if (server.error !== undefined) {
-        alerts.push(`${server.server} ${isTimeoutError(server.error) ? 'poll timed out' : 'unreachable'}`);
-      } else if (server.deployLock !== null) {
-        locks.push(`${server.server} deploy lock ${server.deployLock.ageSeconds}s`);
-      }
-      // A server that runs only a database has no row in the table, so this is where it shows.
-      for (const name of server.error === undefined ? this.accessoryNames(server.server) : []) {
-        const { tone, text } = accessoryState(server, name);
-        if (tone === 'bad') {
-          alerts.push(`${name} on ${server.server} ${text}`);
-        }
-      }
-    }
-    for (const row of this.rows) {
-      if (row.snapshot === undefined) {
-        continue;
-      }
-      const streak = this.session.healthFailStreak(row.server, row.app);
-      const problem = replicaProblem(row.snapshot);
-      if (streak >= HEALTH_ALERT_THRESHOLD && row.health?.status === 'fail') {
-        alerts.push(`${row.app} on ${row.server} health failing ×${streak}`);
-      } else if (problem !== undefined) {
-        alerts.push(`${row.app} on ${row.server} ${problem}`);
-      }
-    }
-    return [...alerts, ...locks];
+    return collectAlerts({
+      servers: this.state.servers,
+      rows: this.rows,
+      accessoryNames: (server) => this.accessoryNames(server),
+      healthFailStreak: (server, app) => this.session.healthFailStreak(server, app),
+    });
   }
 
   // ── Actions ──────────────────────────────────────────────────────

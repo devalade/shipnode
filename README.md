@@ -435,7 +435,8 @@ shipnode restart                    # Reload every app with --update-env
 shipnode restart --process mailer   # Reload one app
 shipnode stop                       # Stop every app in the deployment
 shipnode stop --process mailer      # Stop one app
-shipnode monitor                    # Live dashboard across every server (or: shipnode dashboard)
+shipnode dashboard                  # Deploy, roll back, restart and read logs by clicking, in the terminal
+shipnode monitor                    # Live numbers and logs across every server
 ```
 
 ### Security & maintenance

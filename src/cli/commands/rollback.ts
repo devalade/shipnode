@@ -22,7 +22,7 @@ import { reapColourCommand } from '../../domain/deploy/retention.js';
 import { rollFleet, type FleetEvent } from '../../domain/deploy/fleet.js';
 import { isFleet } from '../../domain/servers.js';
 import type { RemoteExecutor } from '../../domain/remote/executor.js';
-import type { ShipnodeConfig, ShipnodeApp, Pm2App } from '../../shared/types.js';
+import type { ShipnodeConfig, ShipnodeApp, Pm2App, ReleaseRecord } from '../../shared/types.js';
 import { enableAndStartUnitCommand, isActiveCommand, isWatt, resolveWattUnits, restartUnitCommand, wattUnitName } from '../../domain/runtime/watt.js';
 import { configForAppResult, configForServer, getServerTargets } from '../../domain/servers.js';
 
@@ -38,9 +38,44 @@ type Confirmer = (message: string) => Promise<boolean>;
 
 const alreadyConfirmed: Confirmer = async () => true;
 
+/** How far to go back: a count, or one release by its timestamp. */
+type RollbackGoal = { steps: number } | { release: string };
+
+function stepsBackFrom(releases: readonly ReleaseRecord[], steps: number): ReleaseRecord {
+  if (releases.length < 2) {
+    throw new Error('No previous release to roll back to.');
+  }
+  const target = releases[releases.length - 1 - steps];
+  if (target === undefined) {
+    throw new Error(`Cannot go back ${steps} step(s) — only ${releases.length} release(s) recorded.`);
+  }
+  return target;
+}
+
+function namedRelease(releases: readonly ReleaseRecord[], timestamp: string): ReleaseRecord {
+  const target = releases.find((release) => release.timestamp === timestamp);
+  if (target === undefined) {
+    throw new Error(`Release ${timestamp} is not recorded on the server.`);
+  }
+  if (target.status !== 'success') {
+    throw new Error(`Release ${timestamp} failed to deploy. Pick a successful one.`);
+  }
+  return target;
+}
+
+async function assertReleaseOnDisk(executor: RemoteExecutor, appPath: string, release: string): Promise<void> {
+  const onDisk = await executor.exec(`test -d "${appPath}/releases/${release}"`);
+  if (onDisk.exitCode !== 0) {
+    throw new Error(
+      `Release ${release} is no longer on the server (older releases are cleaned up after keepReleases). ` +
+      `Redeploy the desired release instead.`,
+    );
+  }
+}
+
 export async function cmdRollback(
   cwd: string,
-  options: { steps?: number; app?: string; config?: string; on?: string; yes?: boolean },
+  options: { steps?: number; to?: string; app?: string; config?: string; on?: string; yes?: boolean },
 ): Promise<void> {
   const fullConfig = await loadConfig(cwd, options.config);
   const names = fullConfig.apps.map((item) => item.name);
@@ -59,17 +94,22 @@ export async function cmdRollback(
 
   const appConfig = selectedConfig.value;
   const app = getActiveApp(appConfig, appName);
-  const stepsBack = options.steps ?? 1;
+  if (options.to !== undefined && options.steps !== undefined) {
+    ui.error('Use --to or --steps, not both.');
+    process.exit(1);
+    return;
+  }
+  const goal: RollbackGoal = options.to === undefined ? { steps: options.steps ?? 1 } : { release: options.to };
 
   if (isFleet(appConfig, app)) {
-    await rollbackFleet(appConfig, app, stepsBack, options.on, options.yes === true);
+    await rollbackFleet(appConfig, app, goal, options.on, options.yes === true);
     return;
   }
 
   await runRemoteCommandForConfig(appConfig, async ({ config, executor }) => {
     // `config` has instances('max') counted on this server; the app picked above does not.
     const resolved = config.apps.find((candidate) => candidate.name === app.name) ?? app;
-    await rollbackReplica(executor, config, resolved, stepsBack, options.yes ? alreadyConfirmed : confirm);
+    await rollbackReplica(executor, config, resolved, goal, options.yes ? alreadyConfirmed : confirm);
   });
 }
 
@@ -86,7 +126,7 @@ export async function cmdRollback(
 async function rollbackFleet(
   appConfig: ShipnodeConfig,
   app: ShipnodeApp,
-  stepsBack: number,
+  goal: RollbackGoal,
   on: string | undefined,
   yes: boolean,
 ): Promise<void> {
@@ -101,7 +141,7 @@ async function rollbackFleet(
     replicas = [on];
   }
 
-  ui.warn(`Rolling ${app.name} back ${stepsBack} release(s) across ${replicas.join(', ')}, one replica at a time.`);
+  ui.warn(`Rolling ${app.name} back ${'release' in goal ? `to ${goal.release}` : `${goal.steps} release(s)`} across ${replicas.join(', ')}, one replica at a time.`);
   if (!yes && !(await confirm('Proceed with rollback?'))) {
     ui.info('Rollback cancelled.');
     return;
@@ -118,7 +158,7 @@ async function rollbackFleet(
     applyToReplica: async ({ serverName, executor }) => {
       const replicaConfig = await resolveInstances(executor, { ...configForServer(appConfig, serverName), apps: [app] });
       const [replicaApp = app] = replicaConfig.apps;
-      await rollbackReplica(executor, replicaConfig, replicaApp, stepsBack, alreadyConfirmed);
+      await rollbackReplica(executor, replicaConfig, replicaApp, goal, alreadyConfirmed);
     },
     onEvent: (event) => reportRollbackEvent(app, event),
   });
@@ -158,7 +198,7 @@ async function rollbackReplica(
   executor: RemoteExecutor,
   config: ShipnodeConfig,
   app: ShipnodeApp,
-  stepsBack: number,
+  goal: RollbackGoal,
   ask: Confirmer,
 ): Promise<void> {
   const appPath = `${config.remotePath}/${app.name}`;
@@ -166,7 +206,7 @@ async function rollbackReplica(
   // Blue-green apps roll back by flipping Caddy back to the previous colour,
   // which is still running — instant and zero-drop. No pm2 restart.
   if (app.appType === 'backend' && app.zeroDowntime) {
-    await rollbackBlueGreen(executor, config, app, appPath, stepsBack, ask);
+    await rollbackBlueGreen(executor, config, app, appPath, goal, ask);
     return;
   }
 
@@ -175,21 +215,20 @@ async function rollbackReplica(
   ui.info('Fetching release history...');
   const allReleases = await releases.listReleases();
 
-  if (allReleases.length < 2) {
-    throw new Error('No previous release to roll back to.');
+  const serving = (await releases.getCurrentReleasePath())?.split('/').pop();
+  if ('release' in goal && goal.release === serving) {
+    ui.info(`Already on ${goal.release}`);
+    return;
+  }
+  const target = 'release' in goal
+    ? namedRelease(allReleases, goal.release)
+    : stepsBackFrom(allReleases, goal.steps);
+  const current = serving ?? allReleases[allReleases.length - 1]?.timestamp ?? 'none';
+  if ('release' in goal) {
+    await assertReleaseOnDisk(executor, appPath, target.timestamp);
   }
 
-  const targetIdx = allReleases.length - 1 - stepsBack;
-  if (targetIdx < 0) {
-    throw new Error(
-      `Cannot go back ${stepsBack} step(s) — only ${allReleases.length} release(s) recorded.`,
-    );
-  }
-
-  const current = allReleases[allReleases.length - 1];
-  const target = allReleases[targetIdx];
-
-  ui.warn(`Current release: ${current.timestamp}`);
+  ui.warn(`Current release: ${current}`);
   ui.warn(`Target release:  ${target.timestamp}`);
 
   const ok = await ask('Proceed with rollback?');
@@ -218,7 +257,8 @@ async function rollbackReplica(
     const ecosystem = getEcosystemPath(config, app.name);
     await executor.execOrThrow(
       `${mise}; mise exec node@${nodeVersion} -- ` +
-      `(pm2 reload "${ecosystem}" --update-env 2>/dev/null || pm2 reload ${namespace} --update-env)`,
+      // `sh -c`, because mise runs a program and cannot take a shell group.
+      `sh -c 'pm2 reload "${ecosystem}" --update-env 2>/dev/null || pm2 reload ${namespace} --update-env'`,
     );
     ui.success('PM2 reloaded');
   }
@@ -256,7 +296,7 @@ async function rollbackBlueGreen(
   config: ShipnodeConfig,
   app: ShipnodeApp,
   appPath: string,
-  stepsBack: number,
+  goal: RollbackGoal,
   ask: Confirmer,
 ): Promise<void> {
   if (app.blueGreenRetention === 'none') {
@@ -266,7 +306,7 @@ async function rollbackBlueGreen(
     );
   }
 
-  if (stepsBack !== 1) {
+  if ('steps' in goal && goal.steps !== 1) {
     throw new Error(
       `Blue-green rollback only supports one step (the previous colour). ` +
       `To go further back, redeploy the desired release.`,
@@ -284,6 +324,19 @@ async function rollbackBlueGreen(
   }
   const namespace = app.pm2?.apps[0]?.name ?? app.name;
   const previous = otherColor(state.activeColor);
+  if ('release' in goal) {
+    if (releaseFor(state, state.activeColor) === goal.release) {
+      ui.info(`Already on ${goal.release}`);
+      return;
+    }
+    const kept = releaseFor(state, previous);
+    if (kept !== goal.release) {
+      throw new Error(
+        `A zero-downtime app can only go back to the release before the current one` +
+        `${kept === undefined ? '' : ` (${kept})`}. Redeploy ${goal.release} instead.`,
+      );
+    }
+  }
   const previousPort = portFor(previous, state);
   const previousName = coloredWebName(namespace, webApp.name, previous);
 
@@ -306,13 +359,7 @@ async function rollbackBlueGreen(
         `(its state predates warm rollback). Redeploy the desired release instead.`,
       );
     }
-    const onDisk = await executor.exec(`test -d "${appPath}/releases/${release}"`);
-    if (onDisk.exitCode !== 0) {
-      throw new Error(
-        `Release ${release} is no longer on the server (older releases are cleaned up after keepReleases). ` +
-        `Redeploy the desired release instead.`,
-      );
-    }
+    await assertReleaseOnDisk(executor, appPath, release);
     ui.warn(`"${previousName}" is stopped; it will be started again from release ${release}.`);
     if (!(await ask(`Start ${previous} from release ${release} and flip traffic to it?`))) {
       ui.info('Rollback cancelled.');

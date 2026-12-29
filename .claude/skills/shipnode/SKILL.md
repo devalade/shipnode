@@ -168,6 +168,7 @@ shipnode cloudflare init   # one tunnel, ingress per app domain
 
 ### Monitor
 ```bash
+shipnode dashboard         # clickable console for a person: deploy, roll back, env, logs (needs a TTY)
 shipnode monitor           # live TUI across every server: fleet overview, replica detail, streaming logs
 shipnode monitor --app api # one app on all its servers
 shipnode monitor --on web-2

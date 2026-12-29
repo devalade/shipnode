@@ -12,7 +12,8 @@
 
 ## Terminal dashboard
 
-- `shipnode monitor` is drawn with tui. Import it from `src/vendor/tui.ts`, never from `'tui'`: it is bundled at build time and is not a dependency of the published package. See `docs/adr/0042-dashboard-on-tui.md`.
+- `shipnode monitor` watches; `shipnode dashboard` acts, by running `shipnode` commands as child processes. Never give the dashboard a remote action of its own: add or extend a command. See `docs/adr/0043-dashboard-acts-monitor-watches.md`.
+- Both are drawn with tui. Import it from `src/vendor/tui.ts`, never from `'tui'`: it is bundled at build time and is not a dependency of the published package. See `docs/adr/0042-dashboard-on-tui.md`.
 
 ## Error handling
 

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { FakeRemoteExecutor } from '../testing/fake-executor.js';
 import type { ShipnodeConfig } from '../../src/shared/types.js';
 
@@ -118,6 +119,30 @@ describe('rolling back a fleet', () => {
     expect(confirm).not.toHaveBeenCalled();
     expect(commandsOn('10.0.0.11').some((cmd) => cmd.includes('mv -Tf'))).toBe(true);
     expect(commandsOn('10.0.0.12').some((cmd) => cmd.includes('mv -Tf'))).toBe(true);
+  });
+
+  it('goes to a named release on every replica', async () => {
+    await cmdRollback('/project', { app: 'api', to: '2026-01-01', yes: true });
+    for (const host of ['10.0.0.11', '10.0.0.12']) {
+      expect(commandsOn(host).some((c) => c.includes('ln -sfn "/var/www/app/api/releases/2026-01-01"'))).toBe(true);
+    }
+  });
+
+  it('sends commands a shell can parse', async () => {
+    await cmdRollback('/project', { app: 'api', yes: true });
+    const commands = commandsOn('10.0.0.11');
+    expect(commands.some((c) => c.includes('pm2 reload'))).toBe(true);
+    for (const command of commands) {
+      expect(() => execFileSync('bash', ['-n', '-c', command], { stdio: 'pipe' })).not.toThrow();
+    }
+  });
+
+  it('refuses a release the server never recorded', async () => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    await cmdRollback('/project', { app: 'api', to: '2025-12-31', yes: true });
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(commandsOn('10.0.0.11').some((c) => c.includes('ln -sfn'))).toBe(false);
+    exit.mockRestore();
   });
 
   it('touches nothing when the confirmation is declined', async () => {

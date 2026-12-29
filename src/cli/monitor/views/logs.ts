@@ -57,7 +57,7 @@ function clock(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour12: false });
 }
 
-function streamBadge(view: LogsView): Spans {
+export function streamBadge(view: LogsView): Spans {
   if (view.frozen) {
     return [span(`${glyph.pause} paused${view.offset > 0 ? ` ${glyph.sep} ↑${view.offset}` : ''}`, { ...style.warn, bold: true })];
   }
@@ -77,7 +77,7 @@ function emptyText(view: LogsView): string {
   if (view.health.length === 0) {
     return view.ready ? 'No log source could be opened. Check that the servers are reachable.' : 'Opening log streams…';
   }
-  return view.total === 0 ? 'Waiting for the first line…' : 'Nothing matches these filters. c clears them.';
+  return view.total === 0 ? 'Waiting for the first line…' : 'Nothing matches these filters.';
 }
 
 /** The full view: filters, search, and the merged lines of every server. */
@@ -138,7 +138,7 @@ export function drawLogStrip(frame: Frame, rect: Rect, view: LogsView): void {
   drawLines(frame, body, { ...view, offset: 0 });
 }
 
-function drawLines(frame: Frame, rect: Rect, view: LogsView): void {
+export function drawLines(frame: Frame, rect: Rect, view: LogsView): void {
   if (rect.rows <= 0) {
     return;
   }

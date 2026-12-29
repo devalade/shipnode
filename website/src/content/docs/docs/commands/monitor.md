@@ -11,7 +11,7 @@ npx shipnode monitor --once          # one snapshot, then exit
 npx shipnode monitor --json          # the same snapshot as JSON
 ```
 
-`shipnode dashboard` is the same command.
+To deploy, roll back or restart by clicking, use [`shipnode dashboard`](/docs/commands/dashboard/).
 
 The monitor holds one SSH connection per server and shows three views.
 

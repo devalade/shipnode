@@ -10,7 +10,7 @@ export async function cmdMonitor(
 ): Promise<void> {
   const snapshotOnly = options.once === true || options.json === true;
   if (!snapshotOnly && !(process.stdin.isTTY && process.stdout.isTTY)) {
-    ui.error('The dashboard needs a terminal. Use --once or --json to print one snapshot.');
+    ui.error('The monitor needs a terminal. Use --once or --json to print one snapshot.');
     process.exit(1);
     return;
   }

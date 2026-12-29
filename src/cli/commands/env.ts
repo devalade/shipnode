@@ -76,7 +76,7 @@ export async function cmdEnv(
 
         if (checkResult.stdout.includes('running')) {
           ui.info(`Reloading '${app.name}' (${namespace}) to pick up environment variables...`);
-          await executor.exec(
+          await executor.execOrThrow(
             `${mise}; mise exec node@${nodeVersion} -- pm2 reload ${namespace} --update-env`,
           );
           ui.success(`'${app.name}' reloaded with new environment variables`);

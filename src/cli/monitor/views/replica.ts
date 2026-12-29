@@ -119,10 +119,14 @@ export function drawTrend(frame: Frame, rect: Rect, trend: Trend): void {
   if (rect.rows < 2) {
     return;
   }
-  const shown = trend.values.slice(-rect.columns);
-  const peak = Math.max(trend.floor, ...shown);
   drawEnds(frame, rect, [span(trend.label, style.muted)], [span(trend.value, style.bold)]);
-  drawSparkline(frame, { ...rect, y: rect.y + 1, rows: rect.rows - 1 }, shown, { max: peak * 1.1, style: trend.look });
+  drawTrendBars(frame, { ...rect, y: rect.y + 1, rows: rect.rows - 1 }, trend);
+}
+
+/** Only the readings, for a panel that already names them. */
+export function drawTrendBars(frame: Frame, rect: Rect, trend: Trend): void {
+  const shown = trend.values.slice(-rect.columns);
+  drawSparkline(frame, rect, shown, { max: Math.max(trend.floor, ...shown) * 1.1, style: trend.look });
 }
 
 function requestStyle(status: number): StyleInput {
@@ -219,8 +223,7 @@ export function drawReplica(frame: Frame, rect: Rect, view: ReplicaView): void {
     split(charts, 'columns', trends.map(() => -1)).forEach((slot, index) => {
       const trend = trends[index];
       const body = drawPanel(frame, slot, { title: trend.label, right: [span(trend.value, style.bold)] });
-      const shown = trend.values.slice(-body.columns);
-      drawSparkline(frame, body, shown, { max: Math.max(trend.floor, ...shown) * 1.1, style: trend.look });
+      drawTrendBars(frame, body, trend);
     });
   }
 

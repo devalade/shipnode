@@ -4,7 +4,7 @@ import type { Command, Help } from 'commander';
 export const COMMAND_GROUPS: readonly { title: string; commands: readonly string[] }[] = [
   { title: 'Start', commands: ['up', 'init', 'setup', 'deploy'] },
   { title: 'Check before you deploy', commands: ['validate', 'graph', 'plan', 'doctor'] },
-  { title: 'Run', commands: ['status', 'logs', 'monitor', 'run', 'restart', 'stop', 'rollback', 'unlock'] },
+  { title: 'Run', commands: ['dashboard', 'status', 'logs', 'monitor', 'run', 'restart', 'stop', 'rollback', 'unlock'] },
   { title: 'Environment and secrets', commands: ['env', 'secret', 'registry'] },
   { title: 'Servers', commands: ['scale', 'autoscale', 'prune', 'harden', 'user'] },
   { title: 'Databases and backups', commands: ['accessory', 'backup', 'db'] },

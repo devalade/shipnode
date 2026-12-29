@@ -77,9 +77,9 @@ beforeEach(() => {
   }) as never);
 });
 
-async function rollback(): Promise<string | undefined> {
+async function rollback(to?: string): Promise<string | undefined> {
   try {
-    await cmdRollback('/project', { app: 'api' });
+    await cmdRollback('/project', { app: 'api', to });
     return undefined;
   } catch (error) {
     // Errors reach the user through ui.error + exit(1); anything thrown before
@@ -107,6 +107,20 @@ describe('warm blue-green rollback (PM2)', () => {
     expect(stateWrite).toBeLessThan(reap);
     expect(history()[reap]).toContain('api-blue');
     expect(vi.mocked(confirm).mock.calls[0][0]).toContain('R1');
+  });
+
+  it('goes to the release it is asked for only when the servers kept it', async () => {
+    executor = host();
+    expect(await rollback('R0')).toContain('can only go back to the release before the current one (R1)');
+    expect(indexOf('ln -sfn')).toBe(-1);
+
+    executor = host();
+    expect(await rollback('R2')).toBeUndefined();
+    expect(indexOf('ln -sfn')).toBe(-1);
+
+    executor = host();
+    expect(await rollback('R1')).toBeUndefined();
+    expect(indexOf('releases/R1')).toBeGreaterThanOrEqual(0);
   });
 
   it('records the new active colour and leaves both release records in place', async () => {
