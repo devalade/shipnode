@@ -6,24 +6,27 @@ import { ObserveSession, type ObserveState } from '../../services/observe/sessio
 import { split, type Frame, type Key, type Rect } from '../../vendor/tui.js';
 import type { FleetConnection, FleetHost } from '../observe.js';
 import { collectAlerts } from '../monitor/alerts.js';
-import { drawEnds, drawSpans, span, type Spans } from '../monitor/draw.js';
+import { drawSpans, span, type Spans } from '../monitor/draw.js';
 import { buildFleetRows, describeEvent, type FleetRow } from '../monitor/fleet-model.js';
 import { LogFeed } from '../monitor/log-feed.js';
 import { INITIAL_LOG_VIEW, logViewReducer, type LogViewAction, type LogViewState } from '../monitor/log-view-state.js';
-import { glyph, style, type Tone } from '../monitor/theme.js';
-import { drawAlerts } from '../monitor/views/chrome.js';
+import { style, type Tone } from '../monitor/theme.js';
 import type { LogsView } from '../monitor/views/logs.js';
 import { CommandRun, type CommandRequest, type Launch } from './command-run.js';
 import { Controls, type Button, type Tab } from './controls.js';
 import { compareEnvironment, parseEnvironment, type Variable } from './environment.js';
 import type { CommitInfo, Folder, FolderState } from './folder.js';
+import { beginFrame, endFrame, ink, look } from './look.js';
 import { buildProjects, isBlueGreen, rollbackRefusal, type Deployment, type DeployStates, type Project } from './project.js';
 import { buildServices, type Service } from './services.js';
-import { drawActivityPage, drawDialog, drawHelp, drawRun, drawTopBar, type Dialog } from './views/chrome.js';
+import {
+  drawActivityPage, drawAlertStrip, drawDialog, drawFooter, drawHelp, drawRail, drawRun, drawTopBar, duration,
+  RAIL_COLUMNS, railRoom, RUN_CHROME, spinner, type Dialog, type RailApp,
+} from './views/chrome.js';
 import { drawLogsPage, LOG_PAGE_CHROME } from './views/logs.js';
-import { cardRowsShown, cardsPerRow, drawProjects, folderSpans } from './views/projects.js';
-import { drawDeploymentsTab, drawEnvironmentTab, drawOverviewTab, drawProjectHead } from './views/project.js';
-import { drawServices, SERVICE_ROWS } from './views/services.js';
+import { drawProjects, folderSpans, tileLayout } from './views/projects.js';
+import { drawDeploymentsTab, drawEnvironmentTab, drawOverviewTab, drawProjectHead, ENVIRONMENT_CHROME } from './views/project.js';
+import { drawServices, SERVICE_ROWS, SERVICES_HEAD } from './views/services.js';
 
 const FLASH_MS = 5000;
 /** How often what is not part of a poll is read again: git, the env file, blue-green state. */
@@ -109,6 +112,12 @@ export class Dashboard {
   private scroll = 0;
   private maxScroll = 0;
   private pendingCopy: string | null = null;
+  private find = { query: '', typing: false };
+  private railScroll = 0;
+  private maxRailScroll = 0;
+  private railShown = false;
+  /** The app just opened may be scrolled out of the rail. */
+  private reveal = false;
   private clock: ReturnType<typeof setInterval> | null = null;
   private lastDraw = 0;
 
@@ -288,6 +297,7 @@ export class Dashboard {
   private openProject(app: string, tab: ProjectTab = 'overview'): void {
     this.selectedServer = null;
     this.selectedDeployment = null;
+    this.reveal = true;
     this.go({ name: 'project', app, tab });
   }
 
@@ -391,7 +401,7 @@ export class Dashboard {
     }
     const { branch, commit, subject, uncommitted } = this.folder;
     return [
-      [span('From      ', style.muted), span(`${branch} `, style.bold), span(commit, style.accent), span(` ${subject}`)],
+      [span('From      ', style.muted), span(`${branch} `, style.bold), span(commit, ink(look.blue)), span(` ${subject}`)],
       ...(uncommitted > 0 ? [[span(`          ${uncommitted} uncommitted file${uncommitted === 1 ? '' : 's'} will be uploaded too`, style.warn)]] : []),
     ];
   }
@@ -406,7 +416,7 @@ export class Dashboard {
         changes: true,
       },
       [
-        [span('To        ', style.muted), span(deployment.commit?.slice(0, 7) ?? deployment.release, style.accent), span(info == null ? '' : ` ${info.subject}`)],
+        [span('To        ', style.muted), span(deployment.commit?.slice(0, 7) ?? deployment.release, ink(look.blue)), span(info == null ? '' : ` ${info.subject}`)],
         [span('On        ', style.muted), span(project.servers.join(', '))],
         [span('          The database is not rolled back.', style.muted)],
       ],
@@ -544,6 +554,9 @@ export class Dashboard {
       this.help = false;
       return true;
     }
+    if (this.dialog === null && this.find.typing) {
+      return this.typeFind(key);
+    }
     if (this.showsLogs() && this.logs.typing && this.dialog === null) {
       return this.typeSearch(key);
     }
@@ -591,14 +604,20 @@ export class Dashboard {
       return changed;
     }
     if (mouse.action === 'press' && mouse.button === 'left') {
-      const typing = this.logs.typing;
-      if (typing) {
+      const typing = this.logs.typing || this.find.typing;
+      this.find.typing = false;
+      if (this.logs.typing) {
         this.dispatch({ type: 'commit-search' });
       }
       return this.controls.press(mouse.x, mouse.y) || typing;
     }
     if ((mouse.action === 'scroll-up' || mouse.action === 'scroll-down') && this.dialog === null && !this.help) {
-      this.scrollBy(mouse.action === 'scroll-up' ? -1 : 1);
+      const delta = mouse.action === 'scroll-up' ? -1 : 1;
+      if (this.railShown && mouse.x < RAIL_COLUMNS) {
+        this.railScroll = Math.max(0, Math.min(this.maxRailScroll, this.railScroll + delta));
+      } else {
+        this.scrollBy(delta);
+      }
       return true;
     }
     return false;
@@ -643,11 +662,40 @@ export class Dashboard {
       case '/':
         if (this.showsLogs()) {
           this.dispatch({ type: 'start-search' });
+        } else if (this.railShown) {
+          this.find.typing = true;
         }
-        return this.showsLogs();
+        return this.showsLogs() || this.railShown;
       default:
         return false;
     }
+  }
+
+  private found(): Project[] {
+    const query = this.find.query.toLowerCase();
+    // What needs a person comes first; the rest keeps the config's order.
+    const trouble = ({ status }: Project): number => (status.tone === 'bad' ? 0 : status.tone === 'warn' ? 1 : 2);
+    return this.projects()
+      .filter((project) => project.name.toLowerCase().includes(query) || project.app.domain?.toLowerCase().includes(query) === true)
+      .sort((a, b) => trouble(a) - trouble(b));
+  }
+
+  private typeFind(key: Key): boolean {
+    if (key.name === 'enter') {
+      const [first] = this.found();
+      if (first !== undefined && this.find.query !== '') {
+        this.openProject(first.name);
+      }
+      this.find = { query: '', typing: false };
+    } else if (key.name === 'escape') {
+      this.find = { query: '', typing: false };
+    } else if (key.name === 'backspace' || key.name === 'delete') {
+      this.find.query = this.find.query.slice(0, -1);
+    } else if (key.name === 'char' && !key.ctrl && !key.alt) {
+      this.find.query += key.text;
+    }
+    this.railScroll = 0;
+    return true;
   }
 
   private typeSearch(key: Key): boolean {
@@ -696,25 +744,23 @@ export class Dashboard {
       accessoryNames: (server) => this.options.fleet.hosts.find((host) => host.name === server)?.accessoryNames ?? [],
       healthFailStreak: (server, app) => this.session.healthFailStreak(server, app),
     });
-    const [bar, alertBar, , body, footer] = split(frame.rect, 'rows', [1, alerts.length > 0 ? 1 : 0, 1, -1, 1]);
-    const padded = (rect: Rect): Rect => ({ ...rect, x: rect.x + 1, columns: Math.max(0, rect.columns - 2) });
-    drawTopBar(frame, padded(bar), this.controls, {
-      tabs: this.tabs(),
-      running: this.active(),
-      openRun: () => {
-        const run = this.active();
-        if (run !== undefined && this.page.name !== 'run') {
-          this.go({ name: 'run', run, back: this.page });
-        }
-      },
-      connection: this.connection(),
-      now: this.now(),
-    });
+    beginFrame(frame);
+    this.railShown = frame.rect.columns >= 100 && frame.rect.rows >= 22;
+    const [rail, page] = split(frame.rect, 'columns', [this.railShown ? RAIL_COLUMNS : 0, -1]);
+    if (this.railShown) {
+      this.drawRail(frame, rail);
+    }
+    const inset = this.railShown ? 3 : 1;
+    const area: Rect = { ...page, x: page.x + inset, columns: Math.max(0, page.columns - inset * 2) };
+    const [head, alertBar, , body, , footer] = split(area, 'rows', [this.railShown ? 1 : 2, alerts.length > 0 ? 1 : 0, alerts.length > 0 ? 1 : 0, -1, 1, 1]);
+    if (!this.railShown) {
+      drawTopBar(frame, head, this.controls, { tabs: this.tabs(), servers: this.state.servers, expected: this.options.fleet.hosts.length });
+    }
     if (alerts.length > 0) {
-      drawAlerts(frame, padded(alertBar), alerts);
+      drawAlertStrip(frame, alertBar, alerts);
     }
     this.drawPage(frame, body);
-    this.drawFooter(frame, padded(footer));
+    this.drawFooter(frame, footer);
     this.scroll = Math.min(this.scroll, this.maxScroll);
 
     if (this.help) {
@@ -722,6 +768,42 @@ export class Dashboard {
     } else if (this.dialog !== null) {
       drawDialog(frame, this.controls, this.dialog, () => { this.dialog = null; });
     }
+    endFrame(frame);
+  }
+
+  private drawRail(frame: Frame, rect: Rect): void {
+    const { servers } = this.state;
+    const busy = this.changing()?.request.app;
+    const open = this.page.name === 'project' ? this.page.app : this.page.name === 'run' ? this.page.run.request.app : undefined;
+    const apps = this.found().map((project): RailApp => ({
+      name: project.name,
+      tone: project.status.tone,
+      ahead: this.aheadOf(project.deployments.find((deployment) => deployment.release === project.live)?.commit) ?? 0,
+      selected: project.name === open,
+      busy: project.name === busy || project.lockedFor !== null,
+      open: () => this.openProject(project.name),
+    }));
+    const room = railRoom(rect.rows, servers.length);
+    this.maxRailScroll = Math.max(0, apps.length - room);
+    if (this.reveal) {
+      const at = apps.findIndex((app) => app.selected);
+      if (at !== -1 && (at < this.railScroll || at >= this.railScroll + room)) {
+        this.railScroll = Math.max(0, at - Math.floor(room / 2));
+      }
+      this.reveal = false;
+    }
+    this.railScroll = Math.min(this.railScroll, this.maxRailScroll);
+    const running = this.active();
+    const notes = [String(this.projects().length), String(buildServices(this.options.fleet.hosts, servers).length), '', running === undefined ? '' : spinner(this.now())];
+    drawRail(frame, rect, this.controls, {
+      tabs: this.tabs().map((tab, index) => ({ ...tab, note: notes[index] })),
+      apps,
+      find: { ...this.find, start: () => { this.find.typing = true; } },
+      scroll: this.railScroll,
+      servers,
+      expected: this.options.fleet.hosts.length,
+      now: this.now(),
+    });
   }
 
   private tabs(): Tab[] {
@@ -730,31 +812,35 @@ export class Dashboard {
       id: `page:${name}`, label, selected, run: () => this.go({ name }),
     });
     return [
-      tab('projects', 'Projects', page.name === 'projects' || page.name === 'project'),
+      tab('projects', 'Apps', page.name === 'projects' || page.name === 'project'),
       tab('services', 'Databases', page.name === 'services'),
       tab('logs', 'Logs', page.name === 'logs'),
       tab('activity', 'Activity', page.name === 'activity' || page.name === 'run'),
     ];
   }
 
-  private connection(): Spans {
-    const { lastUpdate, servers } = this.state;
-    if (lastUpdate === null) {
-      return [span(`${glyph.unknown} Connecting…`, style.muted)];
-    }
-    const total = this.options.fleet.hosts.length;
-    const up = servers.filter((server) => server.error === undefined).length;
-    return [span(`${up === total ? glyph.ok : glyph.degraded} `, up === total ? style.ok : style.warn), span(`${up}/${total} server${total === 1 ? '' : 's'}`, style.muted)];
-  }
-
   private drawFooter(frame: Frame, rect: Rect): void {
     if (this.flash !== null && this.flash.until <= this.now()) {
       this.flash = null;
     }
-    const hint = this.logs.typing
-      ? 'enter keeps the search   esc drops it'
-      : `click, or arrows and enter${this.page.name === 'projects' ? '' : '   esc back'}   ? help   q quit`;
-    drawEnds(frame, rect, [span(hint, style.muted)], this.flash === null ? [] : [span(this.flash.text, style[this.flash.tone])]);
+    const typing = this.logs.typing || this.find.typing;
+    const keys: Array<readonly [string, string]> = typing
+      ? [['enter', this.find.typing ? 'open' : 'keep the search'], ['esc', 'cancel']]
+      : [
+          ...(this.page.name === 'project' ? [['d', 'deploy'] as const] : []),
+          ...(this.showsLogs() ? [['/', 'search'] as const] : this.railShown ? [['/', 'find an app'] as const] : []),
+          ...(this.page.name === 'projects' ? [] : [['esc', 'back'] as const]),
+          ['?', 'help'], ['q', 'quit'],
+        ];
+    const running = this.active();
+    const working = running === undefined || this.page.name === 'run'
+      ? null
+      : { tone: 'info' as const, text: `${spinner(this.now())} ${running.request.title} ${duration(running.elapsedSeconds())}` };
+    drawFooter(frame, rect, keys, this.flash ?? working);
+    if (this.flash === null && running !== undefined && working !== null) {
+      const width = working.text.length + 4;
+      this.controls.add('running', { ...rect, x: rect.x + rect.columns - width, columns: width }, () => this.go({ name: 'run', run: running, back: this.page }));
+    }
   }
 
   private drawPage(frame: Frame, rect: Rect): void {
@@ -768,7 +854,7 @@ export class Dashboard {
         return;
       case 'services': {
         const services = buildServices(this.options.fleet.hosts, this.state.servers);
-        this.maxScroll = Math.max(0, services.length - Math.max(1, Math.floor((rect.rows - 2) / SERVICE_ROWS)));
+        this.maxScroll = Math.max(0, services.length - Math.max(1, Math.floor((rect.rows - SERVICES_HEAD) / SERVICE_ROWS)));
         drawServices(frame, rect, this.controls, {
           services, scroll: Math.min(this.scroll, this.maxScroll), buttonsOf: (service) => this.serviceButtons(service), buttons: this.backupButtons(),
         });
@@ -784,13 +870,15 @@ export class Dashboard {
         });
         this.maxScroll = Math.max(0, events.length - 1);
         drawActivityPage(frame, rect, this.controls, {
-          runs: this.runs, events, scroll: Math.min(this.scroll, this.maxScroll), open: (run) => this.go({ name: 'run', run, back: { name: 'activity' } }),
+          runs: this.runs, events, scroll: Math.min(this.scroll, this.maxScroll), open: (run) => this.go({ name: 'run', run, back: { name: 'activity' } }), now: this.now(),
         });
         return;
       }
       case 'run':
-        this.maxScroll = Math.max(0, page.run.lines().length - (rect.rows - 4));
-        drawRun(frame, rect, this.controls, page.run, Math.min(this.scroll, this.maxScroll), this.runButtons(page.run, page.back));
+        this.maxScroll = Math.max(0, page.run.lines().length - (rect.rows - RUN_CHROME));
+        drawRun(frame, rect, this.controls, page.run, {
+          offset: Math.min(this.scroll, this.maxScroll), buttons: this.runButtons(page.run), back: () => this.go(page.back), now: this.now(),
+        });
         return;
     }
   }
@@ -808,10 +896,10 @@ export class Dashboard {
     ];
   }
 
-  private runButtons(run: CommandRun, back: Page): Button[] {
+  private runButtons(run: CommandRun): Button[] {
     const { app } = run.request;
     const project = app === undefined ? undefined : this.project(app);
-    const buttons: Button[] = [{ id: 'run:back', label: '← Back', run: () => this.go(back) }];
+    const buttons: Button[] = [];
     if (!run.running && project !== undefined) {
       if (project.app.domain !== undefined && run.state === 'done') {
         buttons.push({ id: 'run:visit', label: 'Visit', kind: 'primary', run: () => this.visit(project) });
@@ -828,9 +916,9 @@ export class Dashboard {
   }
 
   private drawProjectsPage(frame: Frame, rect: Rect): void {
-    const projects = this.projects();
-    const rows = Math.ceil(projects.length / cardsPerRow(rect.columns));
-    this.maxScroll = Math.max(0, rows - cardRowsShown(rect.rows));
+    const projects = this.found();
+    const layout = tileLayout(rect, projects.length);
+    this.maxScroll = Math.max(0, Math.ceil(projects.length / layout.perRow) - layout.shown);
     const busy = this.changing() !== undefined;
     drawProjects(frame, rect, this.controls, {
       projects,
@@ -838,6 +926,8 @@ export class Dashboard {
       folderRead: this.folderRead,
       commitOf: this.commitOf,
       aheadOf: this.aheadOf,
+      pulse: this.pulse(),
+      layout,
       scroll: Math.min(this.scroll, this.maxScroll),
       now: this.now(),
       open: (project) => this.openProject(project.name),
@@ -847,7 +937,19 @@ export class Dashboard {
         { id: `deployments:${project.name}`, label: 'Deployments', run: () => this.openProject(project.name, 'deployments') },
         { id: `logs:${project.name}`, label: 'Logs', run: () => this.openProject(project.name, 'logs') },
       ],
-      deployAll: projects.length > 1 ? { id: 'deploy-all', label: 'Deploy everything', disabled: busy, run: () => this.askDeployAll() } : null,
+      // It deploys every app, so it has no place above a search's few.
+      deployAll: projects.length > 1 && this.find.query === '' ? { id: 'deploy-all', label: 'Deploy everything', disabled: busy, run: () => this.askDeployAll() } : null,
+    });
+  }
+
+  /** The middle response time of every app at each check, oldest first. */
+  private pulse(): number[] {
+    const series = this.rows.filter((row) => row.health !== undefined).map((row) => this.session.history(row.server, row.app).responseMs);
+    const length = Math.max(0, ...series.map((values) => values.length));
+    return Array.from({ length }, (_, index) => {
+      const back = length - index;
+      const values = series.flatMap((own) => own[own.length - back] ?? []).sort((a, b) => a - b);
+      return values[Math.floor(values.length / 2)] ?? 0;
     });
   }
 
@@ -881,6 +983,10 @@ export class Dashboard {
           aheadOf: this.aheadOf,
           historyOf: (row) => this.session.history(row.server, row.app),
           select: (row) => { this.selectedServer = row.server; },
+          openDeployment: (deployment) => {
+            this.openProject(name, 'deployments');
+            this.selectedDeployment = deployment.release;
+          },
           now: this.now(),
         });
         return;
@@ -907,7 +1013,7 @@ export class Dashboard {
 
   private drawEnvironment(frame: Frame, rect: Rect, project: Project, busy: boolean): void {
     const environment = this.environment?.app === project.name ? this.environment : null;
-    this.maxScroll = Math.max(0, (environment?.variables.length ?? 0) - (rect.rows - 4));
+    this.maxScroll = Math.max(0, (environment?.variables.length ?? 0) - (rect.rows - ENVIRONMENT_CHROME));
     drawEnvironmentTab(frame, rect, this.controls, {
       file: project.app.envFile,
       variables: environment?.variables ?? [],

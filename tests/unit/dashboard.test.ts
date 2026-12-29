@@ -97,9 +97,9 @@ describe('projects', () => {
   it('shows a card per app with its commit and what is new in the folder', async () => {
     const { text } = await show([two]);
     expect(text()).toContain('Your folder  main  6994390 Round the totals  +3 uncommitted');
-    expect(text()).toMatch(/─ api ─+ ● Ready ─/);
+    expect(text()).toMatch(/api +● Ready/);
     expect(text()).toContain('8760d06 Add the cart');
-    expect(text()).toContain('4 new commits in your folder');
+    expect(text()).toContain('↑ 4 new commits');
   });
 
   it('opens a project by clicking its card, and its address by clicking the link', async () => {
@@ -108,12 +108,12 @@ describe('projects', () => {
     expect(opened).toEqual(['https://docs.example.com']);
     expect(text()).toContain('Your folder');
     click('4 new commits');
-    expect(text()).toContain('← Projects  docs');
+    expect(text()).toMatch(/● Ready +docs.example.com ↗/);
   });
 
   it('opens the only project directly', async () => {
     const { text } = await show([web('web-1')]);
-    expect(text()).toContain('← Projects  api');
+    expect(text()).toMatch(/● Ready +api.example.com ↗/);
   });
 
   it('keeps an app on screen when its server cannot be reached', async () => {
@@ -121,7 +121,7 @@ describe('projects', () => {
       snapshot: () => fakeServer('web-9', [], { error: 'connect ECONNREFUSED', plannedApps: [{ app: 'shop', appType: 'backend' }] }),
       executor: null,
     }]);
-    expect(text()).toMatch(/─ shop ─+ ◐ Unreachable ─/);
+    expect(text()).toMatch(/shop +(◐ )?Unreachable/);
   });
 
   it('reaches every button with the keyboard', async () => {
@@ -132,6 +132,45 @@ describe('projects', () => {
     }
     app.press('enter');
     expect(text()).toContain('$ shipnode deploy --app docs');
+  });
+});
+
+describe('the sidebar', () => {
+  const many = Array.from({ length: 30 }, (_, index) => fakeApp(`app-${index + 1}`, NEW));
+  const fleet: FakeHost = { snapshot: () => fakeServer('web-1', [...many, fakeApp('quiz', NEW, { health: { status: 'fail', httpCode: 502, responseMs: 0 } } as never)]) };
+
+  it('puts what needs a person first, and scrolls on its own under the wheel', async () => {
+    const { app, text } = await show([fleet]);
+    const rail = (): string[] => text().split('\n').map((line) => line.slice(0, 30));
+    const names = (): string[] => rail().flatMap((line) => /(quiz|app-\d+)/.exec(line)?.[1] ?? []);
+    expect(names()[0]).toBe('quiz');
+    expect(rail().join('\n')).toMatch(/↓ \d+ more/);
+    app.input('\x1b[<65;5;20M'.repeat(5));
+    expect(names()[0]).not.toBe('quiz');
+    expect(text()).toMatch(/quiz +Degraded/);
+  });
+
+  it('finds an app by typing, with letters that are shortcuts elsewhere', async () => {
+    const { app, text, quits } = await show([fleet]);
+    app.press('/');
+    app.type('q');
+    expect(quits()).toBe(0);
+    expect(text()).not.toContain('app-1');
+    expect(text()).not.toContain('Deploy everything');
+    app.press('enter');
+    expect(text()).toContain('quiz.example.com ↗');
+    expect(text()).toContain('app-1');
+    app.press('/');
+    app.type('zzz');
+    app.press('escape');
+    expect(text()).toContain('app-1');
+  });
+
+  it('gives way to a bar of tabs on a small terminal', async () => {
+    const { text, click } = await show([two], { columns: 80, rows: 24 });
+    expect(text()).not.toContain('Find an app');
+    click('Activity');
+    expect(text()).toContain('What you ran');
   });
 });
 
@@ -171,7 +210,8 @@ describe('deploying', () => {
     app.settle();
     app.click(tab?.x ?? 0, tab?.y ?? 0);
     expect(text()).toContain('Deploy api?');
-    expect(text()).not.toContain('last 3');
+    app.press('escape');
+    expect(text()).toContain('Live now');
   });
 
   it('runs one change at a time, and says a failure', async () => {
@@ -234,7 +274,7 @@ describe('rolling back', () => {
     // Back on OLD by a traffic switch alone: `current` still names NEW.
     const { text, click } = await show([web('web-1', NEW, colours(OLD, NEW))], { app: { zeroDowntime: true } });
     click('Deployments');
-    expect(text()).toMatch(/● Live\s+no commit recorded/);
+    expect(text()).toMatch(/◉ Live\s+no commit recorded/);
   });
 
   it('refuses while a server is away or a release is cleaned up', async () => {
@@ -304,7 +344,7 @@ describe('databases, logs and activity', () => {
       accessoryNames: ['redis'],
     }]);
     app.press('2');
-    expect(text()).toMatch(/redis on db-1 ─+ ◐ exited/);
+    expect(text()).toMatch(/redis +on db-1 +◐ exited/);
     click('  Logs  ');
     expect(commands).toEqual(['accessory logs redis']);
     finish(0);

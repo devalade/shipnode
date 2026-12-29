@@ -5,6 +5,8 @@ description: Deploy, roll back, restart and read logs by clicking, in your termi
 
 A console for your apps, in the terminal. Click a button, or reach it with the arrow keys and press `Enter`.
 
+![The Apps page: 39 apps on one server, all answering, with their response times](/docs/dashboard-apps.png)
+
 ```bash
 npx shipnode dashboard
 npx shipnode dashboard --app api     # open one app
@@ -14,9 +16,11 @@ It runs on your computer and connects with the SSH keys and config you already u
 
 ## What you can do
 
-**Projects** has a card per app: its state, the commit that is live, and how many new commits are in your folder. Open one for its page.
+**Apps** shows the state of every app, how fast it answers, and how many new commits are in your folder (`↑2`). Open one for its page.
 
-- **Overview**: the live release, each server, response time, CPU, memory and processes.
+![The page of one app: the live commit, response time, CPU, memory, processes and recent deploys](/docs/dashboard-app.png)
+
+- **Overview**: the live release, each server, response time, CPU, memory, processes and recent deploys.
 - **Deployments**: every recorded deploy with its commit. Select one to roll back to it, or to read why you cannot.
 - **Logs**: every server in one stream. Filter by level, server or process, search, pause, copy.
 - **Environment**: which variables differ between your env file and the server. Values are never shown.
@@ -24,6 +28,10 @@ It runs on your computer and connects with the SSH keys and config you already u
 **Databases** lists your databases and other containers, with buttons for logs, slow queries, replication state and restart, and for backups when the config has them.
 
 **Activity** keeps the output of every command you ran since you opened it.
+
+The sidebar lists every app, those with a problem first, and the CPU and memory of your servers. Press `/` and type to find an app. A terminal narrower than 100 columns gets a row of tabs instead.
+
+Colors follow your terminal: dark or light.
 
 ## Every button is a command
 
@@ -48,9 +56,9 @@ The upload replaces the file on the server. Variables that exist only there are 
 | Arrows, `Tab` | Move between buttons |
 | `Enter` | Press the highlighted one |
 | `Esc` | Back |
-| `1` `2` `3` `4` | Projects, Databases, Logs, Activity |
+| `1` `2` `3` `4` | Apps, Databases, Logs, Activity |
 | `d` | Deploy the open app |
-| `/` | Search the logs |
+| `/` | Find an app, or search the logs |
 | `r` | Refresh now |
 | `?` | Help |
 | `q` | Quit |

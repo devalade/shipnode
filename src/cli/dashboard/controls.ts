@@ -1,5 +1,5 @@
-import { drawBox, mergeStyles, paint, text, widthOf, type Frame, type Rect, type StyleInput } from '../../vendor/tui.js';
-import { style } from '../monitor/theme.js';
+import { text, widthOf, type Frame, type Rect } from '../../vendor/tui.js';
+import { card, ink, look, mix, surface } from './look.js';
 
 interface Control {
   id: string;
@@ -107,43 +107,59 @@ export interface Button {
   disabled?: boolean;
 }
 
-const BUTTON: Record<NonNullable<Button['kind']>, StyleInput> = {
-  primary: { fg: '#1c1408', bg: '#d6a85d', bold: true },
-  normal: { fg: '#f2f2f2', bg: '#4a4a4a' },
-  danger: { fg: '#ffffff', bg: '#a8323a', bold: true },
-};
-const BUTTON_ACTIVE: StyleInput = { fg: '#111111', bg: '#ffffff', bold: true };
-
-export function buttonWidth(button: Pick<Button, 'label'>): number {
-  return widthOf(button.label) + 4;
+export function buttonWidth(button: Pick<Button, 'label'>, tall = false): number {
+  return widthOf(button.label) + (tall ? 6 : 4);
 }
 
-/** Buttons side by side, as many as fit. Returns the column after the last. */
+/** Rows of a tall button: half a row above and below its label. */
+export const TALL_ROWS = 3;
+
+function buttonLook(button: Button, active: boolean): { fill: string; label: string } {
+  if (button.disabled === true) {
+    return { fill: look.card, label: look.faint };
+  }
+  switch (button.kind) {
+    case 'primary':
+      return { fill: active ? look.accentHot : look.accent, label: look.onAccent };
+    case 'danger':
+      return { fill: active ? mix(look.bad, look.text, 0.25) : look.bad, label: look.onAccent };
+    default:
+      return active ? { fill: look.text, label: look.bg } : { fill: look.raised, label: look.text };
+  }
+}
+
+/** Buttons side by side, as many as fit. A rect three rows tall gets tall ones. Returns the column after the last. */
 export function drawButtons(frame: Frame, controls: Controls, rect: Rect, buttons: readonly Button[]): number {
   let x = rect.x;
   if (rect.rows <= 0) {
     return x;
   }
+  const tall = rect.rows >= TALL_ROWS;
   for (const button of buttons) {
-    const columns = buttonWidth(button);
+    const columns = buttonWidth(button, tall);
     if (x + columns > rect.x + rect.columns) {
       break;
     }
-    const spot: Rect = { x, y: rect.y, columns, rows: 1 };
-    if (button.disabled === true) {
-      text(frame, x, rect.y, `  ${button.label}  `, style.muted);
+    const spot: Rect = { x, y: rect.y, columns, rows: tall ? TALL_ROWS : 1 };
+    const active = button.disabled !== true && controls.add(button.id, spot, button.run);
+    const { fill, label } = buttonLook(button, active);
+    const weight = { bold: button.kind === 'primary' || button.kind === 'danger' || active };
+    const words = `${tall ? '   ' : '  '}${button.label}${tall ? '   ' : '  '}`;
+    if (tall) {
+      card(frame, spot, fill);
     } else {
-      const active = controls.add(button.id, spot, button.run);
-      text(frame, x, rect.y, `  ${button.label}  `, active ? BUTTON_ACTIVE : BUTTON[button.kind ?? 'normal']);
+      surface(frame, spot, fill);
     }
+    text(frame, x, spot.y + (tall ? 1 : 0), words, ink(label, weight));
     x += columns + 1;
   }
   return x;
 }
 
 export function drawButtonsRight(frame: Frame, controls: Controls, rect: Rect, buttons: readonly Button[]): number {
+  const tall = rect.rows >= TALL_ROWS;
   let shown = [...buttons];
-  const width = (): number => shown.reduce((sum, button) => sum + buttonWidth(button) + 1, -1);
+  const width = (): number => shown.reduce((sum, button) => sum + buttonWidth(button, tall) + 1, -1);
   while (shown.length > 0 && width() > rect.columns) {
     shown = shown.slice(1);
   }
@@ -159,26 +175,23 @@ export interface Tab {
   run: () => void;
 }
 
-/** Names on one line, the open one underlined. */
+/** Names on one line, with a bar under the open one. Takes two rows. */
 export function drawTabs(frame: Frame, controls: Controls, x: number, y: number, tabs: readonly Tab[]): number {
   let at = x;
   for (const tab of tabs) {
-    const columns = widthOf(tab.label) + 2;
-    const active = controls.add(tab.id, { x: at, y, columns, rows: 1 }, tab.run);
-    const look = tab.selected ? { ...style.accentBold, underline: true } : active ? style.bold : style.muted;
-    text(frame, at + 1, y, tab.label, active ? mergeStyles(look, { inverse: true }) : look);
-    at += columns + 1;
+    const columns = widthOf(tab.label);
+    const active = controls.add(tab.id, { x: at, y, columns: columns + 2, rows: 1 }, tab.run);
+    text(frame, at, y, tab.label, ink(tab.selected || active ? look.text : look.soft, { bold: tab.selected }));
+    if (tab.selected || active) {
+      text(frame, at, y + 1, '▔'.repeat(columns), ink(tab.selected ? look.accent : look.faint));
+    }
+    at += columns + 3;
   }
   return at;
 }
 
-/** A word that opens something, underlined under the pointer. */
+/** A word that opens something. */
 export function drawLink(frame: Frame, controls: Controls, x: number, y: number, label: string, id: string, run: () => void): number {
   const active = controls.add(id, { x, y, columns: widthOf(label), rows: 1 }, run);
-  return text(frame, x, y, label, active ? { ...style.info, bold: true, underline: true } : { ...style.info, underline: true });
-}
-
-export function clearBox(frame: Frame, rect: Rect): void {
-  paint(frame, rect);
-  drawBox(frame.cells, rect, { style: frame.styles.style(style.accent) });
+  return text(frame, x, y, label, ink(active ? look.accent : look.blue, { underline: active }));
 }

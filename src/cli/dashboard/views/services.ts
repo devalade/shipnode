@@ -1,10 +1,14 @@
-import type { Frame, Rect } from '../../../vendor/tui.js';
-import { drawPanel, drawSpans, span } from '../../monitor/draw.js';
-import { glyph, style } from '../../monitor/theme.js';
-import { drawButtons, drawButtonsRight, type Button, type Controls } from '../controls.js';
+import { text, type Frame, type Rect } from '../../../vendor/tui.js';
+import { drawEnds, drawSpans, span } from '../../monitor/draw.js';
+import { glyph } from '../../monitor/theme.js';
+import { drawButtons, drawButtonsRight, TALL_ROWS, type Button, type Controls } from '../controls.js';
+import { card, ink, look, mix } from '../look.js';
 import type { Service } from '../services.js';
+import { toneColor, toneDot } from './chrome.js';
+import { drawMore } from './projects.js';
 
-export const SERVICE_ROWS = 4;
+export const SERVICE_ROWS = 6;
+export const SERVICES_HEAD = 4;
 
 export interface ServicesView {
   services: readonly Service[];
@@ -14,28 +18,32 @@ export interface ServicesView {
   buttons: readonly Button[];
 }
 
+/** The database of ShipNode's drawings: a stack of discs. */
+function drawDiscs(frame: Frame, x: number, y: number, alive: boolean): void {
+  const color = alive ? look.blue : look.faint;
+  for (let row = 0; row < 3; row += 1) {
+    text(frame, x, y + row, '▄████▄', ink(mix(color, look.card, row * 0.22)));
+  }
+}
+
 export function drawServices(frame: Frame, rect: Rect, controls: Controls, view: ServicesView): void {
-  const head: Rect = { x: rect.x + 1, y: rect.y, columns: rect.columns - 2, rows: 1 };
-  drawButtonsRight(frame, controls, head, view.buttons);
-  drawSpans(frame, head.x, head.y, Math.floor(head.columns / 2), [span('Databases and other containers next to your apps', style.muted)]);
+  drawButtonsRight(frame, controls, { ...rect, rows: TALL_ROWS }, view.buttons);
+  drawSpans(frame, rect.x, rect.y, Math.floor(rect.columns / 2), [span('Databases', { bold: true })]);
+  drawSpans(frame, rect.x, rect.y + 1, Math.floor(rect.columns * 0.6), [span('and other containers next to your apps', ink(look.soft))]);
   if (view.services.length === 0) {
-    drawSpans(frame, head.x, head.y + 2, head.columns, [span("The config has none. Add one with postgres() or redis(): https://shipnode.dev/docs/", style.muted)]);
+    drawSpans(frame, rect.x, rect.y + SERVICES_HEAD, rect.columns, [span('The config has none. Add one with postgres() or redis(): https://shipnode.dev/docs/', ink(look.soft))]);
     return;
   }
-  const shown = Math.max(1, Math.floor((rect.rows - 2) / SERVICE_ROWS));
+  const shown = Math.max(1, Math.floor((rect.rows - SERVICES_HEAD) / SERVICE_ROWS));
   view.services.slice(view.scroll, view.scroll + shown).forEach((service, index) => {
-    const { tone, text } = service.state;
-    const body = drawPanel(frame, { ...rect, y: rect.y + 2 + index * SERVICE_ROWS, rows: Math.min(SERVICE_ROWS, rect.rows - 2) }, {
-      title: service.name,
-      subtitle: [span(`on ${service.server}`, style.muted)],
-      right: [span(`${tone === 'ok' ? glyph.ok : tone === 'muted' ? glyph.unknown : glyph.degraded} ${text}`, style[tone])],
-    });
+    const { tone, text: state } = service.state;
+    const body = card(frame, { ...rect, y: rect.y + SERVICES_HEAD + index * SERVICE_ROWS, rows: Math.min(SERVICE_ROWS, rect.rows - SERVICES_HEAD) });
+    drawDiscs(frame, body.x, body.y, tone === 'ok');
+    const area: Rect = { ...body, x: body.x + 9, columns: body.columns - 9 };
+    drawEnds(frame, { ...area, rows: 1 }, [span(service.name, { bold: true }), span(`  on ${service.server}`, ink(look.faint))], [span(`${toneDot(tone)} ${state}`, ink(toneColor(tone)))]);
     const parts = [service.image, service.cluster === undefined ? '' : `replicated (${service.cluster})`].filter((part) => part !== '');
-    drawSpans(frame, body.x, body.y, body.columns, [span(parts.join(` ${glyph.sep} `), style.muted)]);
-    drawButtons(frame, controls, { ...body, y: body.y + 1, rows: Math.max(0, body.rows - 1) }, view.buttonsOf(service));
+    drawSpans(frame, area.x, area.y + 1, area.columns, [span(parts.join(` ${glyph.sep} `), ink(look.soft))]);
+    drawButtons(frame, controls, { ...area, y: area.y + 3, rows: Math.min(1, Math.max(0, area.rows - 3)) }, view.buttonsOf(service));
   });
-  const hidden = view.services.length - view.scroll - shown;
-  if (hidden > 0) {
-    drawSpans(frame, head.x, rect.y + rect.rows - 1, head.columns, [span(`↓ ${hidden} more, scroll`, style.muted)]);
-  }
+  drawMore(frame, rect.x, rect.y + rect.rows - 1, view.services.length - view.scroll - shown);
 }

@@ -24,6 +24,13 @@ A web page was considered and not chosen. The dashboard stays in the terminal.
 
 **Few SSH channels.** OpenSSH allows ten per connection by default. Reading something for every app is one command per server, and the PM2 apps of a server share one log follower. A project with 39 apps showed why.
 
+**It has its own look.** The first version drew boxes like `monitor`. The maintainer's verdict: "You make a simple draft. I want you to design a really beautiful UI that will make poeple want to use it." So:
+
+- Areas are filled surfaces, not line boxes. `look.ts` holds the palette, dark and light, chosen from the terminal's background.
+- Orange, from the brand, marks what is selected or acts. Blue is data. Green, yellow and red are only states.
+- A sidebar keeps every app one click away; below 100 columns a row of tabs replaces it.
+- Numbers and app names that matter are three rows tall.
+
 ## Consequences
 
 - New actions start as CLI commands, then get a button.
