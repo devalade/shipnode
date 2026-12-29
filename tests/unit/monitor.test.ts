@@ -1,66 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import { FakeRemoteExecutor } from '../testing/fake-executor.js';
-import { buildSparkline, buildGauge, thresholdColor, statusColor, formatUptime, formatBytes } from '../../src/cli/monitor/charts.js';
+import { thresholdColor, formatUptime, formatBytes } from '../../src/cli/monitor/charts.js';
 import { parsePm2Jlist, parseSystemStats, parseReleaseRecords, parseDeployLock, parseHealthProbe, parseAccessoryStatus, parseCaddyInfo, splitSections, systemCpuPercent, nextHealthFailStreak, MetricsHistory, type ProcessInfo, type SystemInfo } from '../../src/cli/monitor/state.js';
 import { collectMetrics, collectLogs, collectCaddyLogs } from '../../src/cli/monitor/poller.js';
 import { appSectionName } from '../../src/domain/observe/script.js';
 import { restartProcess, rollbackToRelease } from '../../src/cli/monitor/actions.js';
-import { logLineColor } from '../../src/cli/monitor/log-color.js';
+import { detectLevel } from '../../src/domain/observe/log-line.js';
 import { assembleConfig } from '../../src/config/assembly.js';
 import { getAccessoriesForMonitorTarget, getAppsForMonitorTarget } from '../../src/cli/monitor/monitor-session.js';
 
 // ── Charts ────────────────────────────────────────────────────────
-
-describe('buildSparkline', () => {
-  it('returns no points for empty values', () => {
-    expect(buildSparkline([], 5)).toEqual([]);
-  });
-
-  it('maps normalized values to spark characters', () => {
-    const chars = buildSparkline([0, 50, 100], 3).map((p) => p.char);
-    expect(chars).toEqual(['▁', '▅', '█']);
-  });
-
-  it('colors points by normalized height', () => {
-    const colors = buildSparkline([0, 50, 100], 3).map((p) => p.color);
-    expect(colors).toEqual(['green', 'yellow', 'red']);
-  });
-
-  it('handles constant values (no range)', () => {
-    const points = buildSparkline([10, 10, 10], 3);
-    expect(points).toHaveLength(3);
-    expect(points.every((p) => p.color === 'green')).toBe(true);
-  });
-
-  it('samples down to fit width', () => {
-    const values = Array.from({ length: 100 }, (_, i) => i);
-    expect(buildSparkline(values, 10)).toHaveLength(10);
-  });
-});
-
-describe('buildGauge', () => {
-  it('renders a full bar for 100%', () => {
-    expect(buildGauge(1, 10).bar).toBe('█'.repeat(10));
-  });
-
-  it('renders an empty bar for 0%', () => {
-    expect(buildGauge(0, 10).bar).toBe('░'.repeat(10));
-  });
-
-  it('renders half bar for 50%', () => {
-    const filled = [...buildGauge(0.5, 10).bar].filter((c) => c === '█').length;
-    expect(filled).toBe(5);
-  });
-
-  it('clamps values above 1 and below 0', () => {
-    expect(buildGauge(2, 10).bar).toBe('█'.repeat(10));
-    expect(buildGauge(-1, 10).bar).toBe('░'.repeat(10));
-  });
-
-  it('always emits exactly width characters', () => {
-    expect(buildGauge(0.33, 7).bar).toHaveLength(7);
-  });
-});
 
 describe('thresholdColor', () => {
   it('is green below 60%', () => {
@@ -104,16 +53,6 @@ describe('formatBytes', () => {
 
   it('formats GB', () => {
     expect(formatBytes(2048)).toBe('2.0 GB');
-  });
-});
-
-describe('statusColor', () => {
-  it('maps process states to colors', () => {
-    expect(statusColor('online')).toBe('green');
-    expect(statusColor('stopped')).toBe('yellow');
-    expect(statusColor('stopping')).toBe('yellow');
-    expect(statusColor('errored')).toBe('red');
-    expect(statusColor('launching')).toBe('gray');
   });
 });
 
@@ -235,44 +174,44 @@ describe('nextHealthFailStreak', () => {
   });
 });
 
-describe('logLineColor', () => {
-  it('flags error-like lines red', () => {
-    expect(logLineColor('TypeError: cannot read foo')).toBe('red');
-    expect(logLineColor('[ERROR] connection refused')).toBe('red');
-    expect(logLineColor('Unhandled rejection in worker')).toBe('red');
+describe('detectLevel', () => {
+  it('reads error-like lines as errors', () => {
+    expect(detectLevel('TypeError: cannot read foo')).toBe('error');
+    expect(detectLevel('[ERROR] connection refused')).toBe('error');
+    expect(detectLevel('Unhandled rejection in worker')).toBe('error');
   });
 
-  it('flags warnings yellow', () => {
-    expect(logLineColor('WARN memory usage high')).toBe('yellow');
-    expect(logLineColor('deprecation warning: crypto')).toBe('yellow');
+  it('reads warnings', () => {
+    expect(detectLevel('WARN memory usage high')).toBe('warn');
+    expect(detectLevel('deprecation warning: crypto')).toBe('warn');
   });
 
-  it('leaves ordinary lines unstyled', () => {
-    expect(logLineColor('GET /health 200 12ms')).toBeUndefined();
-    expect(logLineColor('server listening on :3000')).toBeUndefined();
+  it('leaves ordinary lines without a level', () => {
+    expect(detectLevel('GET /health 200 12ms')).toBeUndefined();
+    expect(detectLevel('server listening on :3000')).toBeUndefined();
   });
 
   it('does not false-positive on words that merely contain "error" or "warn"', () => {
-    expect(logLineColor('reflection off the mirror')).toBeUndefined();
-    expect(logLineColor('forwarning the request to upstream')).toBeUndefined();
+    expect(detectLevel('reflection off the mirror')).toBeUndefined();
+    expect(detectLevel('forwarning the request to upstream')).toBeUndefined();
   });
 
   it('reads structured pino/winston string levels', () => {
-    expect(logLineColor('{"level":"error","msg":"db down"}')).toBe('red');
-    expect(logLineColor('{"level":"fatal","msg":"oom"}')).toBe('red');
-    expect(logLineColor('{"level":"warn","msg":"slow query"}')).toBe('yellow');
-    expect(logLineColor('{"level":"info","msg":"ready"}')).toBeUndefined();
+    expect(detectLevel('{"level":"error","msg":"db down"}')).toBe('error');
+    expect(detectLevel('{"level":"fatal","msg":"oom"}')).toBe('error');
+    expect(detectLevel('{"level":"warn","msg":"slow query"}')).toBe('warn');
+    expect(detectLevel('{"level":"info","msg":"ready"}')).toBe('info');
   });
 
   it('reads numeric pino levels', () => {
-    expect(logLineColor('{"level":50,"msg":"boom"}')).toBe('red');
-    expect(logLineColor('{"level":60,"msg":"boom"}')).toBe('red');
-    expect(logLineColor('{"level":40,"msg":"careful"}')).toBe('yellow');
-    expect(logLineColor('{"level":30,"msg":"ready"}')).toBeUndefined();
+    expect(detectLevel('{"level":50,"msg":"boom"}')).toBe('error');
+    expect(detectLevel('{"level":60,"msg":"boom"}')).toBe('error');
+    expect(detectLevel('{"level":40,"msg":"careful"}')).toBe('warn');
+    expect(detectLevel('{"level":30,"msg":"ready"}')).toBe('info');
   });
 
   it('falls back to text heuristics for malformed JSON-looking lines', () => {
-    expect(logLineColor('{not valid json, but has ERROR in it')).toBe('red');
+    expect(detectLevel('{not valid json, but has ERROR in it')).toBe('error');
   });
 });
 
@@ -830,72 +769,3 @@ describe('rollbackToRelease', () => {
 });
 
 // ── Ink Component smoke tests ─────────────────────────────────────
-
-describe('Ink components', () => {
-  it('Pm2Panel is a function', async () => {
-    const mod = await import('../../src/cli/monitor/panels/Pm2Panel.js');
-    expect(typeof mod.Pm2Panel).toBe('function');
-  });
-
-  it('SystemPanel is a function', async () => {
-    const mod = await import('../../src/cli/monitor/panels/SystemPanel.js');
-    expect(typeof mod.SystemPanel).toBe('function');
-  });
-
-  it('ReleasePanel is a function', async () => {
-    const mod = await import('../../src/cli/monitor/panels/ReleasePanel.js');
-    expect(typeof mod.ReleasePanel).toBe('function');
-  });
-
-  it('LogViewer is a function', async () => {
-    const mod = await import('../../src/cli/monitor/panels/LogViewer.js');
-    expect(typeof mod.LogViewer).toBe('function');
-  });
-
-  it('AppsPanel and ServersPanel are functions', async () => {
-    const mod = await import('../../src/cli/monitor/panels/FleetPanel.js');
-    expect(typeof mod.AppsPanel).toBe('function');
-    expect(typeof mod.ServersPanel).toBe('function');
-  });
-
-  it('Panel is a function', async () => {
-    const mod = await import('../../src/cli/monitor/components/Panel.js');
-    expect(typeof mod.Panel).toBe('function');
-  });
-
-  it('App is a function', async () => {
-    const mod = await import('../../src/cli/monitor/App.js');
-    expect(typeof mod.App).toBe('function');
-  });
-
-  it('runMonitor is a function', async () => {
-    const mod = await import('../../src/cli/monitor/index.js');
-    expect(typeof mod.runMonitor).toBe('function');
-  });
-
-  it('AccessoriesPanel is a function', async () => {
-    const mod = await import('../../src/cli/monitor/panels/AccessoriesPanel.js');
-    expect(typeof mod.AccessoriesPanel).toBe('function');
-  });
-
-  it('StaticFrontendPanel is a function', async () => {
-    const mod = await import('../../src/cli/monitor/panels/StaticFrontendPanel.js');
-    expect(typeof mod.StaticFrontendPanel).toBe('function');
-  });
-
-  it('HelpOverlay is a function', async () => {
-    const mod = await import('../../src/cli/monitor/components/HelpOverlay.js');
-    expect(typeof mod.HelpOverlay).toBe('function');
-  });
-
-  it('ConfirmDialog is a function', async () => {
-    const mod = await import('../../src/cli/monitor/components/ConfirmDialog.js');
-    expect(typeof mod.ConfirmDialog).toBe('function');
-  });
-
-  it('Gauge and Sparkline are functions', async () => {
-    const mod = await import('../../src/cli/monitor/components/charts.js');
-    expect(typeof mod.Gauge).toBe('function');
-    expect(typeof mod.Sparkline).toBe('function');
-  });
-});

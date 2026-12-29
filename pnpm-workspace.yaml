@@ -2,3 +2,6 @@ allowBuilds:
   cpu-features: true
   esbuild: true
   ssh2: true
+overrides:
+  # tui depends on its native compiler (440 MB). ShipNode runs it on Node and never compiles.
+  'tui>scriptc': '-'

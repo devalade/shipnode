@@ -16,6 +16,9 @@ export const HEALTH_ALERT_THRESHOLD = 3;
 /** SSH connections opened at once. A twelve-host fleet must not open twelve. */
 export const MAX_CONCURRENT_POLLS = 4;
 
+/** Polls kept per app for the charts: enough to fill a wide terminal, one poll per column. */
+const HISTORY_POLLS = 240;
+
 /** The collector seam, structurally satisfied by `MetricsCollector`. */
 export interface ServerObserver {
   readonly serverName: string;
@@ -89,7 +92,7 @@ export class ObserveSession {
     const key = historyKey(server, app);
     const existing = this.histories.get(key);
     if (existing !== undefined) return existing;
-    const created = new MetricsHistory();
+    const created = new MetricsHistory(HISTORY_POLLS);
     this.histories.set(key, created);
     return created;
   }

@@ -254,7 +254,8 @@ program
 
 program
   .command('monitor')
-  .description('Live TUI dashboard across every server: fleet overview, per-replica detail, and filterable streaming logs')
+  .alias('dashboard')
+  .description('Live dashboard across every server: fleet overview, per-replica detail, and filterable streaming logs')
   .option('--interval <seconds>', 'Polling interval in seconds (default: 2)', '2')
   .option('--app <name>', 'Watch a specific app')
   .option('--on <server>', 'Watch one server instead of the whole fleet')

@@ -18,7 +18,7 @@ Store: this file, in-repo. Refresh: update it whenever a CLI command gains/loses
 `deploy`, `rollback`, `restart`, `stop`, `run`, `env`, `setup`, `harden`, `backup`,
 `cloudflare`, `user`, `accessory`, `eject`, `upgrade`, `ci`. The GUI is read-only:
 adding any mutation requires a new map row + verifier command + confirm dialog
-(mirror `ConfirmDialog` in `src/cli/monitor/components/ConfirmDialog.tsx`).
+(mirror `drawConfirm` in `src/cli/monitor/views/chrome.ts`).
 
 ## Routes / selectors (for agents, not users)
 

@@ -8,10 +8,17 @@ export async function cmdMonitor(
   cwd: string,
   options: { interval?: string; app?: string; config?: string; on?: string; once?: boolean; json?: boolean },
 ): Promise<void> {
+  const snapshotOnly = options.once === true || options.json === true;
+  if (!snapshotOnly && !(process.stdin.isTTY && process.stdout.isTTY)) {
+    ui.error('The dashboard needs a terminal. Use --once or --json to print one snapshot.');
+    process.exit(1);
+    return;
+  }
+
   const interval = Math.max(1, parseInt(options.interval ?? '2', 10) || 2);
   const config = await loadConfig(cwd, options.config, { secrets: 'optional' });
 
-  if (options.once === true || options.json === true) {
+  if (snapshotOnly) {
     await printSnapshot(config, options, interval);
     return;
   }

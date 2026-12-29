@@ -11,17 +11,27 @@ npx shipnode monitor --once          # one snapshot, then exit
 npx shipnode monitor --json          # the same snapshot as JSON
 ```
 
+`shipnode dashboard` is the same command.
+
 The monitor holds one SSH connection per server and shows three views.
 
-**Fleet overview** lists every app on every server it runs on: the release each
-replica serves, whether processes are up, CPU and memory, the health check, and
-one sentence per app saying whether the fleet agrees. A half-finished rolling
-deploy shows as `split across 2 releases`, the replica that missed it is marked
-`behind`, and an unreachable server keeps its row. Below it, each server's CPU,
-memory and disk, and any deploy lock. `↑/↓` selects, `Enter` opens a replica.
+**Fleet overview** starts with a card per server: CPU, memory, disk, any deploy
+lock, and the databases and other accessories on it. `←/→` pages through servers
+that do not fit. Below, a table lists every app on every server it runs on: its
+condition, the health check, the release it serves, processes, CPU and memory. An
+unreachable server keeps its row. `↑/↓` selects, `Enter` opens a replica; a click
+selects a row and a second click opens it.
 
-**Replica detail** is the per-process view: PM2 or systemd processes, system
-gauges, accessories and releases. `Enter` on a process restarts it. `Enter` on a
+From 124 columns, the selected replica is shown beside the table: whether the
+fleet agrees on a release (a half-finished rolling deploy reads `split across 2
+releases`), charts of response time, CPU and memory since the dashboard opened,
+and its processes. In a narrower terminal, open the replica to see them.
+
+What is wrong anywhere is named in red at the top: an unreachable server, a
+failing health check, a stopped process, a stopped or unhealthy accessory.
+
+**Replica detail** is the per-process view: PM2 or systemd processes, charts,
+system gauges, accessories and releases. `Enter` on a process restarts it. `Enter` on a
 release rolls back, except for an app that runs on several servers: rolling back
 one replica would split the fleet, so use `shipnode rollback` for those.
 
@@ -43,6 +53,9 @@ never reconnects and never loses a line that was only hidden.
 | `↑/↓`, `PgUp/PgDn` | Scroll back (pauses); `G` returns to the newest line |
 | `C` | Clear the buffer |
 | `Esc` / `f` | Back |
+
+To copy log lines, drag over them. In the other views the dashboard takes clicks,
+so hold Shift (Option in iTerm2 and Terminal.app) while you drag.
 
 The filter bar shows live `ERR` and `WARN` counts under the current server, app
 and search filters, so you can see what a level filter would show before you

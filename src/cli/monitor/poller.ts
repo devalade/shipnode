@@ -1,9 +1,9 @@
 /**
- * The existing TUI's adapter onto the observation layer.
+ * A single app's view of the observation layer.
  *
  * `MetricsCollector` observes a whole server; this flattens the single-app case
- * back into the `MetricsSnapshot` the current Ink components expect. It goes
- * away with them when the dashboard subscribes to an `ObserveSession` directly.
+ * into a `MetricsSnapshot`. The dashboard does not use it: it subscribes to an
+ * `ObserveSession`.
  */
 import type { RemoteExecutor } from '../../domain/remote/executor.js';
 import type { ShipnodeApp, ShipnodeConfig } from '../../shared/types.js';

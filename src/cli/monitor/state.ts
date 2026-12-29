@@ -1,9 +1,8 @@
 /**
- * The existing TUI's view of the observation layer.
+ * One app on one server as a single flat snapshot, for `collectMetrics`.
  *
- * Everything here now lives under `domain/observe` and `services/observe`; this
- * module survives as the seam the current Ink components still import, and goes
- * away with them when the dashboard is rebuilt on `ObserveSession`.
+ * The dashboard reads `ObserveSession` directly; this shape and the re-exports
+ * remain for the callers and tests of `poller.ts`.
  */
 export * from '../../domain/observe/types.js';
 export * from '../../domain/observe/parse.js';

@@ -2,7 +2,6 @@ import type { AppSnapshot, FleetView, ServerSnapshot } from '../../domain/observ
 import { releaseNameOf } from '../../domain/observe/snapshot.js';
 import type { HealthInfo, SystemInfo } from '../../domain/observe/types.js';
 import type { ObserveEvent } from '../../services/observe/events.js';
-import type { MetricsSnapshot } from './state.js';
 
 /**
  * One line of the fleet table: one app on one server.
@@ -143,20 +142,54 @@ export function describeFleet(fleet: FleetView): FleetHeadline {
   return { tone: 'ok', text: total > 1 ? `converged on ${convergence.releases[0] ?? 'no release'}` : 'ok' };
 }
 
-/** The flattened shape the per-app panels still take. */
-export function toMetricsSnapshot(server: ServerSnapshot, app: AppSnapshot): MetricsSnapshot {
-  return {
-    timestamp: server.timestamp,
-    processes: app.processes,
-    system: server.system,
-    currentRelease: app.currentRelease,
-    releases: app.releases,
-    deployLock: server.deployLock,
-    health: app.health,
-    accessories: server.accessories,
-    caddy: app.caddy,
-    error: server.error ?? app.error,
-  };
+export interface ReplicaStatus {
+  label: string;
+  tone: 'ok' | 'warn' | 'bad';
+  /** What is wrong, in a few words; absent when the label says it all. */
+  reason?: string;
+}
+
+/** One word for a replica, worst thing first. `timedOut` tells a slow poll from a dead host. */
+export function replicaStatus(row: FleetRow, timedOut: boolean = false): ReplicaStatus {
+  if (!row.reachable) {
+    return timedOut
+      ? { label: 'Timed out', tone: 'warn', reason: 'poll timed out' }
+      : { label: 'Unreachable', tone: 'bad', reason: 'poll failed' };
+  }
+  const problem = row.snapshot === undefined ? undefined : replicaProblem(row.snapshot);
+  if (problem !== undefined) {
+    return { label: 'Degraded', tone: 'bad', reason: problem };
+  }
+  if (row.release === null) {
+    return { label: 'No release', tone: 'warn' };
+  }
+  if (row.releaseState === 'behind') {
+    return { label: 'Behind', tone: 'warn', reason: 'not on the newest release' };
+  }
+  return { label: 'Running', tone: 'ok' };
+}
+
+export interface AccessoryState {
+  /** `muted` is not known, or not there: an accessory may simply not be deployed yet. */
+  tone: 'ok' | 'warn' | 'bad' | 'muted';
+  text: string;
+}
+
+/** How a configured accessory is doing on a server, going by the last sample. */
+export function accessoryState(server: ServerSnapshot, name: string): AccessoryState {
+  const found = server.accessories?.find((accessory) => accessory.name === name);
+  if (found === undefined) {
+    return { tone: 'muted', text: server.accessories === undefined ? 'waiting' : 'not found' };
+  }
+  const { status, health } = found;
+  if (status !== 'running') {
+    return { tone: status === 'exited' || status === 'dead' ? 'bad' : 'warn', text: status };
+  }
+  const text = health === '-' ? status : `${status} · ${health}`;
+  if (health === 'unhealthy') {
+    return { tone: 'bad', text };
+  }
+  return { tone: health === 'starting' ? 'warn' : 'ok', text };
 }
 
 const TIMEOUT_PREFIX = 'Command timed out';

@@ -10,6 +10,10 @@
 - New modules are written in Effect (v4): typed errors with `Data.TaggedError`, dependencies as `Context.Service`, one `run*` seam that converts typed failures for the Promise-based callers. See `src/domain/runtime/orange/` and `docs/adr/0011-orange-runtime-and-effect.md`.
 - Do not rewrite existing `better-result` code to Effect unless that module is being reworked anyway.
 
+## Terminal dashboard
+
+- `shipnode monitor` is drawn with tui. Import it from `src/vendor/tui.ts`, never from `'tui'`: it is bundled at build time and is not a dependency of the published package. See `docs/adr/0042-dashboard-on-tui.md`.
+
 ## Error handling
 
 - Use `better-result` for expected/domain failures in existing modules.
