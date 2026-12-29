@@ -51,6 +51,8 @@ All notable changes to `@devalade/shipnode` will be documented here.
 ### Fixed
 - `shipnode rollback` reloads PM2 again for apps without zero-downtime releases. The command had a shell syntax error: the release was switched but the processes kept running the old one.
 - `shipnode restart`, `stop` and `env` fail when PM2 fails. They used to print success.
+- `monitor`, `dashboard` and `logs -f` follow all PM2 apps of a server with one `pm2 logs`. With many apps they ran out of SSH channels and reported a healthy server as unreachable.
+- `status`, `monitor` and `dashboard` show a container that has no health check. It used to read as not found.
 - Commands exit as soon as they are done. A finished SSH command could hold the process open until its timeout.
 - With several instances, a deploy stopped only one copy of the old colour, and `rollback` could switch traffic to a colour that was mostly stopped.
 - The deploy output no longer prints the PM2 process list, which contained `DATABASE_URL` with its password. Passwords inside URLs are masked in all remote output.

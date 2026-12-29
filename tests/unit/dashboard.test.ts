@@ -71,6 +71,7 @@ async function show(hosts: readonly FakeHost[], setup: Setup = {}) {
     keys: (key) => dashboard.keys(key),
   });
   await dashboard.refresh();
+  await new Promise((resolve) => { setTimeout(resolve, 5); });
   const text = (): string => { app.settle(); return app.screen().join('\n'); };
   const click = (label: string): void => {
     app.settle();
@@ -211,7 +212,7 @@ describe('rolling back', () => {
   const colours = (active: string, idle: string): FollowingExecutor => {
     const executor = new FollowingExecutor();
     executor.when((command) => command.includes('deploy-state.json'), {
-      stdout: JSON.stringify({ activeColor: 'green', bluePort: 3000, greenPort: 13000, greenRelease: active, blueRelease: idle }), stderr: '', exitCode: 0,
+      stdout: `@@SHIPNODE:state@@\n${JSON.stringify({ activeColor: 'green', bluePort: 3000, greenPort: 13000, greenRelease: active, blueRelease: idle })}`, stderr: '', exitCode: 0,
     });
     return executor;
   };

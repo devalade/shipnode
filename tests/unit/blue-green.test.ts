@@ -6,6 +6,7 @@ import {
   coloredWebName,
   resolveTarget,
   readDeployState,
+  readDeployStates,
   writeDeployState,
   type DeployState,
 } from '../../src/domain/deploy/blue-green.js';
@@ -96,6 +97,19 @@ describe('deploy state persistence', () => {
       exitCode: 0,
     });
     expect(await readDeployState(executor, '/var/www/app/api')).toEqual(state);
+  });
+
+  it('readDeployStates reads every app in one command', async () => {
+    const commands: string[] = [];
+    const executor = {
+      exec: async (command: string) => {
+        commands.push(command);
+        const state = JSON.stringify({ activeColor: 'green', bluePort: 1, greenPort: 2 }, null, 2);
+        return { stdout: `@@SHIPNODE:state@@\n\n@@SHIPNODE:state@@\n${state}\n`.trim(), stderr: '', exitCode: 0 };
+      },
+    } as unknown as Parameters<typeof readDeployStates>[0];
+    expect(await readDeployStates(executor, ['/a', '/b'])).toEqual([null, { activeColor: 'green', bluePort: 1, greenPort: 2 }]);
+    expect(commands).toHaveLength(1);
   });
 
   it('readDeployState treats corrupt json as no state', async () => {

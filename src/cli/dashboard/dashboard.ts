@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { readDeployState } from '../../domain/deploy/blue-green.js';
+import { readDeployStates, type DeployState } from '../../domain/deploy/blue-green.js';
 import { applyLogFilter, countLevels, logFacets } from '../../domain/observe/log-filter.js';
 import { ObserveSession, type ObserveState } from '../../services/observe/session.js';
 import { split, type Frame, type Key, type Rect } from '../../vendor/tui.js';
@@ -97,7 +97,7 @@ export class Dashboard {
   private folderRead = false;
   private readonly commits = new Map<string, CommitInfo | null>();
   private readonly ahead = new Map<string, number | null>();
-  private readonly deployStates = new Map<string, Map<string, Awaited<ReturnType<typeof readDeployState>>>>();
+  private readonly deployStates = new Map<string, Map<string, DeployState | null>>();
   private environment: Environment | null = null;
   private detailsAt = 0;
   private readingDetails = false;
@@ -212,20 +212,26 @@ export class Dashboard {
   }
 
   private async readDeployStates(): Promise<void> {
-    await Promise.all(this.options.fleet.hosts.flatMap((host) => host.apps.filter(isBlueGreen).map(async (app) => {
-      const states = this.deployStates.get(app.name) ?? new Map();
-      this.deployStates.set(app.name, states);
-      if (host.executor === null) {
-        states.delete(host.name);
-        return;
-      }
-      try {
-        states.set(host.name, await readDeployState(host.executor, `${host.config.remotePath}/${app.name}`));
-      } catch {
+    await Promise.all(this.options.fleet.hosts.map(async (host) => {
+      const apps = host.apps.filter(isBlueGreen);
+      const record = (index: number, state?: DeployState | null): void => {
+        const { name } = apps[index];
+        const states = this.deployStates.get(name) ?? new Map<string, DeployState | null>();
+        this.deployStates.set(name, states);
         // Not known is not the same as none: without an entry the page offers no rollback.
-        states.delete(host.name);
+        if (state === undefined) {
+          states.delete(host.name);
+        } else {
+          states.set(host.name, state);
+        }
+      };
+      let read: Array<DeployState | null> = [];
+      if (host.executor !== null) {
+        const paths = apps.map((app) => `${host.config.remotePath}/${app.name}`);
+        read = await readDeployStates(host.executor, paths).catch(() => []);
       }
-    })));
+      apps.forEach((_, index) => record(index, read[index]));
+    }));
   }
 
   private async readEnvironment(name: string): Promise<void> {
@@ -411,7 +417,10 @@ export class Dashboard {
   private askRestart(project: Project): void {
     this.ask(
       { title: `Restart ${project.name}`, app: project.name, args: this.commandArgs(['restart', '--app', project.name]), changes: true },
-      [[span(`On ${project.servers.join(', ')}. The release stays the same.`)]],
+      [
+        [span(`On ${project.servers.join(', ')}. The release stays the same.`)],
+        [span('An app with a single process is offline for a moment.')],
+      ],
       { label: 'Restart', danger: false },
     );
   }
@@ -494,7 +503,7 @@ export class Dashboard {
       total: scoped.length,
       showServer: new Set(scoped.map((line) => line.server)).size > 1,
       showApp: filter.app === null && new Set(source.map((line) => line.app)).size > 1,
-      health: this.feed.health().filter((entry) => filter.app === null || entry.app === filter.app),
+      health: this.feed.health().filter((entry) => filter.app === null || entry.app === '' || entry.app === filter.app),
       ready: this.feed.ready,
     };
   }

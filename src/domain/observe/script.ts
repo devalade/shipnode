@@ -110,7 +110,7 @@ function buildAccessoriesSection(names: string[]): string {
   // `sudo -n` fails instantly without a NOPASSWD rule instead of hanging the poll.
   return (
     `sudo -n docker inspect ` +
-    `--format '{{.Name}}|{{.State.Status}}|{{.State.Health.Status}}|{{.Config.Image}}' ` +
+    `--format '{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.Config.Image}}' ` +
     `${containers} 2>/dev/null || true`
   );
 }

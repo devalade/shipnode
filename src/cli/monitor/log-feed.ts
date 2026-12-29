@@ -1,4 +1,4 @@
-import { planLogSources } from '../../domain/observe/log-source.js';
+import { planLogSources, sharePm2Follower } from '../../domain/observe/log-source.js';
 import type { LogLine } from '../../domain/observe/log-line.js';
 import { LogStream, type LogBinding, type SourceHealth } from '../../services/observe/log-stream.js';
 import type { FleetHost } from '../observe.js';
@@ -99,5 +99,5 @@ async function planHost(host: FleetHost): Promise<LogBinding[]> {
       }
     }),
   );
-  return planned.flat().map((source) => ({ executor, source }));
+  return sharePm2Follower(planned.flat()).map((source) => ({ executor, source }));
 }

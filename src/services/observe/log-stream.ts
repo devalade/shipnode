@@ -19,6 +19,7 @@ export interface LogBinding {
 /** How one followed source is doing, for the viewer's status line. */
 export interface SourceHealth {
   server: string;
+  /** Empty when the source carries several apps. */
   app: string;
   kind: LogSource['kind'];
   state: SourceState;
@@ -163,32 +164,42 @@ export class LogStream {
   private async follow(binding: LogBinding, index: number, signal: AbortSignal): Promise<void> {
     const { executor, source } = binding;
     let assembler = new LineAssembler();
-    const guard = new ReplayGuard();
+    // Per app, because one source can carry several and each replays its own backlog.
+    const apps = new Map<string, { guard: ReplayGuard; lastLevel?: LogLevel }>();
+    const stateOf = (app: string): { guard: ReplayGuard; lastLevel?: LogLevel } => {
+      let state = apps.get(app);
+      if (state === undefined) {
+        state = { guard: new ReplayGuard() };
+        apps.set(app, state);
+      }
+      return state;
+    };
     for (const line of this.snapshot) {
-      if (line.server === source.server && line.app === source.app) {
-        guard.accept(line.text);
+      if (line.server === source.server && (source.app === '' || line.app === source.app)) {
+        stateOf(line.app).guard.accept(line.text);
       }
     }
-    guard.arm();
-    let lastLevel: LogLevel | undefined;
+    for (const { guard } of apps.values()) guard.arm();
     let attempt = 0;
     let firstConnect = true;
 
     const ingest = (raw: string): void => {
       const parsed = source.parse(raw);
       if (parsed === null || parsed.text.trim() === '') return;
-      if (!guard.accept(parsed.text)) return;
+      const app = parsed.app ?? source.app;
+      const state = stateOf(app);
+      if (!state.guard.accept(parsed.text)) return;
 
       const detected = detectLevel(parsed.text);
       // A stack frame continues the error above it rather than reading as info.
-      const inherited = detected === undefined && isContinuation(parsed.text) ? lastLevel : undefined;
-      if (detected !== undefined) lastLevel = detected;
+      const inherited = detected === undefined && isContinuation(parsed.text) ? state.lastLevel : undefined;
+      if (detected !== undefined) state.lastLevel = detected;
 
       this.push({
         id: this.nextId++,
         at: this.now(),
         server: source.server,
-        app: source.app,
+        app,
         process: parsed.process,
         levelKnown: detected !== undefined,
         level: detected ?? inherited ?? 'info',
@@ -198,7 +209,7 @@ export class LogStream {
 
     while (!signal.aborted) {
       this.setState(index, firstConnect ? 'connecting' : 'reconnecting');
-      if (!firstConnect) guard.arm();
+      if (!firstConnect) for (const { guard } of apps.values()) guard.arm();
       firstConnect = false;
       // A connection that died mid-line leaves half a line; it must not prefix the next one's first.
       assembler = new LineAssembler();

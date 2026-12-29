@@ -10,7 +10,7 @@ import {
   type LogFilter,
 } from '../../domain/observe/log-filter.js';
 import { detectLevel, isContinuation, LOG_LEVEL_RANK, type LogLevel, type LogLine } from '../../domain/observe/log-line.js';
-import { planLogSources } from '../../domain/observe/log-source.js';
+import { planLogSources, sharePm2Follower, type LogSource } from '../../domain/observe/log-source.js';
 import { getPm2Name } from '../../domain/pm2/apps.js';
 import { LogStream, type LogBinding } from '../../services/observe/log-stream.js';
 import { connectFleet, planObserveHosts } from '../observe.js';
@@ -184,14 +184,16 @@ async function followLogs(cwd: string, options: LogsOptions, initialFilter: LogF
         continue;
       }
       const apps = options.app === undefined ? host.apps : host.apps.filter((app) => app.name === options.app);
+      const planned: LogSource[] = [];
       for (const app of apps) {
         try {
           const sources = await planLogSources(host.executor, host.name, host.config.remotePath, app);
-          for (const source of sources) bindings.push({ executor: host.executor, source });
+          planned.push(...sources);
         } catch (cause: unknown) {
           ui.warn(`${host.name}/${app.name}: ${cause instanceof Error ? cause.message : String(cause)}`);
         }
       }
+      for (const source of sharePm2Follower(planned)) bindings.push({ executor: host.executor, source });
     }
 
     if (bindings.length === 0) {
@@ -202,7 +204,7 @@ async function followLogs(cwd: string, options: LogsOptions, initialFilter: LogF
 
     const serverNames = [...new Set(bindings.map((binding) => binding.source.server))].sort();
     const multiServer = serverNames.length > 1;
-    const multiApp = new Set(bindings.map((binding) => binding.source.app)).size > 1;
+    const multiApp = bindings.some((b) => b.source.app === '') || new Set(bindings.map((b) => b.source.app)).size > 1;
 
     const print = (line: LogLine): void => {
       if (!matchesLogFilter(line, filter)) return;

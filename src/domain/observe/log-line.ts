@@ -116,6 +116,8 @@ export function isContinuation(text: string): boolean {
 // ── Per-supervisor line parsing ───────────────────────────────────
 
 export interface ParsedLine {
+  /** Set when one source carries several apps; otherwise the source's app applies. */
+  app?: string;
   process: string | null;
   text: string;
 }
@@ -127,7 +129,7 @@ export interface ParsedLine {
  */
 export function parsePm2Line(raw: string): ParsedLine | null {
   const line = stripAnsi(raw);
-  if (/^\S+\.log last \d+ lines:\s*$/.test(line)) return null;
+  if (/^\S+\.log last \d+ lines:\s*$/.test(line) || line.startsWith('[TAILING] ')) return null;
   const match = /^(\d+)\|([^|\s]+)\s*\|\s?(.*)$/.exec(line);
   if (match === null) return { process: null, text: line };
   return { process: match[2], text: match[3] };

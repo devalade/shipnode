@@ -22,6 +22,7 @@ import {
   caddyFollowCommand,
   journalFollowCommand,
   planLogSources,
+  sharePm2Follower,
   pm2FollowCommand,
 } from '../../src/domain/observe/log-source.js';
 import { LogStream, type LogBinding } from '../../src/services/observe/log-stream.js';
@@ -83,10 +84,8 @@ describe('parsePm2Line', () => {
 
   it('drops the per-file banner and keeps unprefixed notices', () => {
     expect(parsePm2Line('/home/deploy/.pm2/logs/api-web-out.log last 20 lines:')).toBeNull();
-    expect(parsePm2Line('[TAILING] Tailing last 20 lines')).toEqual({
-      process: null,
-      text: '[TAILING] Tailing last 20 lines',
-    });
+    expect(parsePm2Line('[TAILING] Tailing last 20 lines for [api] process')).toBeNull();
+    expect(parsePm2Line('[PM2] Spawning PM2 daemon')).toEqual({ process: null, text: '[PM2] Spawning PM2 daemon' });
   });
 });
 
@@ -355,6 +354,23 @@ describe('planLogSources', () => {
     expect(sources.map((s) => s.kind)).toEqual(['systemd', 'systemd']);
     expect(sources[0].parse('hello')?.process).toBe('api');
     expect(sources[1].parse('hello')?.process).toBe('api-worker');
+  });
+
+  it('shares one follower between the PM2 apps of a server and drops other projects', async () => {
+    const app = (name: string) => ({ name, appType: 'backend', pm2: { apps: [{ name }] } }) as unknown as ShipnodeApp;
+    const plan = async (name: string) => planLogSources(new FakeRemoteExecutor(), 'a', '/var/www', app(name));
+    const sources = sharePm2Follower([...(await plan('biolink')), ...(await plan('onpair'))]);
+    expect(sources).toHaveLength(1);
+    const { parse } = sources[0];
+    const listed = (pm_id: number, name: string, namespace: string) => ({ pm_id, name, pm2_env: { namespace, SECRET: 'x' } });
+    expect(
+      parse(JSON.stringify([listed(1, 'biolink-green', 'biolink'), listed(2, 'onpair-sandbox-blue', 'onpair-sandbox')])),
+    ).toBeNull();
+    expect(parse('1|biolin | hi')).toEqual({ app: 'biolink', process: 'biolink-green', text: 'hi' });
+    expect(parse('2|onpair | not ours')).toBeNull();
+    expect(parse('9|onpair-sandbox-green | not ours')).toBeNull();
+    expect(parse('8|biolink-blue | deployed since')).toMatchObject({ app: 'biolink', process: 'biolink-blue' });
+    expect(parse('[TAILING] Tailing last 20 lines for [all] processes')).toBeNull();
   });
 
   it('has nothing to follow for a backend with no processes', async () => {

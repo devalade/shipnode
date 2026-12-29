@@ -94,7 +94,25 @@ export async function readDeployState(
   appPath: string,
 ): Promise<DeployState | null> {
   const result = await executor.exec(`cat "${stateFile(appPath)}" 2>/dev/null || echo ''`);
-  const raw = result.stdout.trim();
+  return parseDeployState(result.stdout.trim());
+}
+
+/** The states of many apps on one server, in one command: a channel per app runs into sshd's limit. */
+export async function readDeployStates(
+  executor: RemoteExecutor,
+  appPaths: string[],
+): Promise<Array<DeployState | null>> {
+  if (appPaths.length === 0) return [];
+  const marker = '@@SHIPNODE:state@@';
+  const result = await executor.exec(
+    appPaths.map((path) => `echo '${marker}'; cat "${stateFile(path)}" 2>/dev/null; echo`).join('; '),
+  );
+  const parts = result.stdout.split(marker).slice(1);
+  if (parts.length !== appPaths.length) throw new Error('Could not read the deploy states.');
+  return parts.map((part) => parseDeployState(part.trim()));
+}
+
+function parseDeployState(raw: string): DeployState | null {
   if (!raw) return null;
   try {
     const parsed: unknown = JSON.parse(raw);

@@ -70,7 +70,7 @@ export function streamBadge(view: LogsView): Spans {
   }
   const [first] = troubled;
   const more = troubled.length > 1 ? ` +${troubled.length - 1}` : '';
-  return [span(`${glyph.alert} ${first.server}/${first.app} ${first.state}${more}`, style.warn)];
+  return [span(`${glyph.alert} ${first.server}${first.app === '' ? '' : `/${first.app}`} ${first.state}${more}`, style.warn)];
 }
 
 function emptyText(view: LogsView): string {

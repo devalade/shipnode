@@ -22,6 +22,8 @@ A web page was considered and not chosen. The dashboard stays in the terminal.
 
 **Values of environment variables are never drawn.** The page shows names and whether the server has the same value. An upload replaces the server's file, so the question names the variables it would remove.
 
+**Few SSH channels.** OpenSSH allows ten per connection by default. Reading something for every app is one command per server, and the PM2 apps of a server share one log follower. A project with 39 apps showed why.
+
 ## Consequences
 
 - New actions start as CLI commands, then get a button.
