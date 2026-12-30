@@ -2,7 +2,7 @@ import { Result, type Result as ResultType } from 'better-result';
 import { describeConvergence } from '../domain/deploy/convergence.js';
 import { MetricsCollector, unreachableServer } from '../domain/observe/collector.js';
 import { releaseNameOf, type FleetView, type ServerSnapshot } from '../domain/observe/snapshot.js';
-import { configForAppResult, configForServer, getServerTargets, type ServerTarget } from '../domain/servers.js';
+import { configForAppResult, configForServer, getServerTargets, hostsBalancer, type ServerTarget } from '../domain/servers.js';
 import { SshConnection } from '../infrastructure/ssh/connection.js';
 import type { RemoteExecutor } from '../domain/remote/executor.js';
 import type { AppTargetError, ServerTargetError } from '../shared/result-errors.js';
@@ -24,6 +24,8 @@ export interface ObserveFilter {
   app?: string;
   on?: string;
   intervalSeconds?: number;
+  /** Also the servers that run nothing but a load balancer. */
+  balancers?: boolean;
 }
 
 /**
@@ -103,7 +105,8 @@ export function planObserveHosts(
     if (apps.isErr()) return Result.err(apps.error);
     const accessoryNames = getAccessoriesForMonitorTarget(scoped.value, target.name);
     if (accessoryNames.isErr()) return Result.err(accessoryNames.error);
-    if (apps.value.length === 0 && accessoryNames.value.length === 0) continue;
+    const balances = filter.balancers === true && hostsBalancer(scoped.value, target.name);
+    if (apps.value.length === 0 && accessoryNames.value.length === 0 && !balances) continue;
     hosts.push({
       name: target.name,
       ssh: target.ssh,

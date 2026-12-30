@@ -7,9 +7,10 @@ import { Dashboard } from '../../src/cli/dashboard/dashboard.js';
 import { compareEnvironment, parseEnvironment } from '../../src/cli/dashboard/environment.js';
 import { gitFolder } from '../../src/cli/dashboard/folder.js';
 import { releaseTime, timeAgo } from '../../src/cli/dashboard/project.js';
+import { connectedTo } from '../../src/cli/dashboard/topology.js';
 import type { ShipnodeApp } from '../../src/shared/types.js';
 import { createTestApp } from '../../src/vendor/tui.js';
-import { fakeApp, fakeFleet, fakeServer, FollowingExecutor, type FakeHost } from '../testing/fake-fleet.js';
+import { fakeApp, fakeFleet, fakeProcess, fakeServer, FollowingExecutor, type FakeHost } from '../testing/fake-fleet.js';
 
 const NEW = '20261229101500';
 const OLD = '20261227090102';
@@ -29,6 +30,8 @@ interface Setup {
   /** Contents of the folder's .env. */
   env?: string;
   configPath?: string;
+  /** What the config says about an accessory. */
+  accessories?: (name: string) => object;
 }
 
 /** The dashboard on a screen in memory, after one poll. Commands wait for `finish`. */
@@ -40,6 +43,10 @@ async function show(hosts: readonly FakeHost[], setup: Setup = {}) {
   }
   const fleet = fakeFleet(hosts);
   for (const host of fleet.hosts) {
+    const { accessories } = setup;
+    if (accessories !== undefined) {
+      host.config = { ...host.config, accessories: Object.fromEntries(host.accessoryNames.map((name) => [name, accessories(name)])) as never };
+    }
     for (const app of host.apps) {
       Object.assign(app, { envFile: '.env', keepReleases: 5, zeroDowntime: false, blueGreenRetention: 'warm', domain: `${app.name}.example.com` }, setup.app);
     }
@@ -337,23 +344,121 @@ describe('environment', () => {
   });
 });
 
+describe('the map', () => {
+  const answers = (by: Record<string, string>): FollowingExecutor => {
+    const executor = new FollowingExecutor();
+    for (const [part, stdout] of Object.entries(by)) {
+      executor.when((command) => command.includes(part), { stdout, stderr: '', exitCode: 0 });
+    }
+    return executor;
+  };
+  const database = (server: string, names: string[], probe: string, status: Record<string, string> = {}, report = 'sync true\n10.0.0.2 0'): FakeHost => ({
+    snapshot: () => fakeServer(server, [], { accessories: names.map((name) => ({ name, status: status[name] ?? 'running', health: '-', image: 'postgres:18' })) }),
+    accessoryNames: names,
+    executor: answers({ pg_is_in_recovery: probe, synchronous_standby_names: report }),
+  });
+  const copies = (count: number): FakeHost['snapshot'] => () => fakeServer('web', [fakeApp('api', NEW, {
+    processes: [
+      ...Array.from({ length: count }, () => fakeProcess({ pm2Name: 'api-blue' })),
+      fakeProcess({ pm2Name: 'api-green' }), ...Array.from({ length: 8 }, () => fakeProcess({ pm2Name: 'api-worker' })),
+    ],
+  })]);
+
+  async function cluster(options: { caddy?: string; old?: [string, string]; next?: string; report?: string; pooler?: string } = {}) {
+    const [oldRole, oldStatus] = options.old ?? ['primary 3', 'running'];
+    const shown = await show([
+      { snapshot: () => fakeServer('lb-1', []), executor: answers({ 'is-active caddy': options.caddy ?? 'active' }) },
+      { ...web('web-1'), snapshot: () => ({ ...copies(4)(), server: 'web-1' }) },
+      { ...web('web-2'), snapshot: () => ({ ...copies(4)(), server: 'web-2' }) },
+      database('db-1', ['postgres', 'postgres-pooler'], oldRole, { postgres: oldStatus, 'postgres-pooler': options.pooler ?? 'running' }, options.report),
+      database('db-2', ['postgres-replica'], options.next ?? (options.old === undefined ? 'standby t 900 0' : 'primary 4')),
+    ], {
+      app: { pm2: { apps: [{ name: 'api', port: 3000 }, { name: 'worker' }] }, balancer: { on: 'lb-1' }, dependsOn: ['postgres', 'postgres-pooler', 'postgres-replica'] }, columns: 150,
+      accessories: (name) => (name.endsWith('pooler') ? {} : { cluster: { cluster: 'postgres', address: name === 'postgres' ? '10.0.0.1' : '10.0.0.2' }, directories: ['data:/x'] }),
+    });
+    shown.app.press('2');
+    await expect.poll(shown.text).toContain('primary');
+    return shown;
+  }
+
+  it('counts balancers, servers, databases and replicas, and says which copy is which', async () => {
+    const { text } = await cluster();
+    expect(text()).toMatch(/load balancer .+ app servers .+ database/);
+    expect(text()).toContain('up to 2 per app');
+    expect(text()).toContain('+ 1 replica');
+    expect(text()).toContain('on lb-1');
+    // Neither the worker nor the idle colour is a copy of the web process.
+    expect(text()).toContain('api ×4');
+    expect(text()).toMatch(/● primary +db-1/);
+    expect(text()).toMatch(/└ ● replica +db-2/);
+    expect(text()).toContain('synchronous, PgBouncer');
+    expect(text()).toMatch(/─▸/);
+  });
+
+  it('shows the copy promoted in a failover as the primary, whatever the config says', async () => {
+    const { text } = await cluster({ old: ['stopped fenced', 'exited'] });
+    expect(text()).toMatch(/● primary +db-2/);
+    expect(text()).toMatch(/copy +db-1 +exited/);
+  });
+
+  it('does not call a database fine when apps cannot use it', async () => {
+    const stale = await cluster({ next: 'primary 4' });
+    expect(stale.text()).toMatch(/● primary +db-2/);
+    expect(stale.text()).toMatch(/copy +db-1 +old primary/);
+
+    const both = await cluster({ next: 'primary 3' });
+    expect(both.text().match(/two primaries/g)).toHaveLength(2);
+
+    const blocked = await cluster({ next: 'standby f 900 0', report: 'sync true' });
+    expect(blocked.text()).toContain('writes blocked');
+    expect(blocked.text()).toContain('not following');
+
+    const pooler = await cluster({ pooler: 'exited' });
+    expect(pooler.text()).toContain('PgBouncer exited');
+    expect(pooler.text()).toContain('1 needs you');
+  });
+
+  it('takes how far behind a replica is, and whether writes wait, from the primary', async () => {
+    const { text } = await cluster({ report: 'sync false\n10.0.0.2 52428800' });
+    expect(text()).toContain('50 MB behind');
+    expect(text()).not.toContain('synchronous');
+  });
+
+  it('says when the balancer is down', async () => {
+    const { text } = await cluster({ caddy: 'inactive' });
+    expect(text()).toContain('Caddy is stopped');
+    expect(text()).toContain('1 down');
+  });
+
+  it('opens the logs of a server', async () => {
+    const { text, click } = await cluster();
+    click('api ×4');
+    expect(text()).toMatch(/web-2 ▾/);
+  });
+
+  it('follows connections both ways, but not to siblings', () => {
+    const links = [['lb', 'a'], ['lb', 'b'], ['a', 'db']].map(([from, to]) => ({ from, to, tone: 'ok' as const }));
+    expect([...connectedTo('a', links)].sort()).toEqual(['a', 'db', 'lb']);
+  });
+});
+
 describe('databases, logs and activity', () => {
   it('restarts a database after a question, and reads its logs without one', async () => {
     const { app, text, click, commands, finish } = await show([{
       snapshot: () => fakeServer('db-1', [], { accessories: [{ name: 'redis', status: 'exited', health: '-', image: 'redis:8' }] }),
       accessoryNames: ['redis'],
     }]);
-    app.press('2');
+    app.press('3');
     expect(text()).toMatch(/redis +on db-1 +◐ exited/);
     click('  Logs  ');
     expect(commands).toEqual(['accessory logs redis']);
     finish(0);
-    app.press('2');
+    app.press('3');
     click('Restart');
     expect(text()).toContain('Restart redis?');
     click('  Restart  ');
     expect(commands).toEqual(['accessory logs redis', 'accessory restart redis']);
-    app.press('4');
+    app.press('5');
     expect(text()).toContain('Logs of redis  shipnode accessory logs redis');
   });
 

@@ -31,6 +31,8 @@ A web page was considered and not chosen. The dashboard stays in the terminal.
 - A sidebar keeps every app one click away; below 100 columns a row of tabs replaces it.
 - Numbers and app names that matter are three rows tall.
 
+**A map of what is connected.** The maintainer asked for a section "that show how thing are connected", with the replicas of databases and servers and the load balancer. It is drawn from the config (`balancer`, `on`, `dependsOn`) and coloured by the polls. Which database copy is the primary comes from PostgreSQL, with the probe `db status` uses, because a failover changes it without changing the config. Servers that run only a balancer are polled here, and only here.
+
 ## Consequences
 
 - New actions start as CLI commands, then get a button.

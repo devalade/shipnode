@@ -7,7 +7,7 @@ import { split, type Frame, type Key, type Rect } from '../../vendor/tui.js';
 import type { FleetConnection, FleetHost } from '../observe.js';
 import { collectAlerts } from '../monitor/alerts.js';
 import { drawSpans, span, type Spans } from '../monitor/draw.js';
-import { buildFleetRows, describeEvent, type FleetRow } from '../monitor/fleet-model.js';
+import { buildFleetRows, describeEvent, replicaStatus, type FleetRow } from '../monitor/fleet-model.js';
 import { LogFeed } from '../monitor/log-feed.js';
 import { INITIAL_LOG_VIEW, logViewReducer, type LogViewAction, type LogViewState } from '../monitor/log-view-state.js';
 import { style, type Tone } from '../monitor/theme.js';
@@ -19,10 +19,12 @@ import type { CommitInfo, Folder, FolderState } from './folder.js';
 import { beginFrame, endFrame, ink, look } from './look.js';
 import { buildProjects, isBlueGreen, rollbackRefusal, type Deployment, type DeployStates, type Project } from './project.js';
 import { buildServices, type Service } from './services.js';
+import { buildTopology, readRoles, type Roles } from './topology.js';
 import {
   drawActivityPage, drawAlertStrip, drawDialog, drawFooter, drawHelp, drawRail, drawRun, drawTopBar, duration,
   RAIL_COLUMNS, railRoom, RUN_CHROME, spinner, type Dialog, type RailApp,
 } from './views/chrome.js';
+import { drawMap } from './views/map.js';
 import { drawLogsPage, LOG_PAGE_CHROME } from './views/logs.js';
 import { drawProjects, folderSpans, tileLayout } from './views/projects.js';
 import { drawDeploymentsTab, drawEnvironmentTab, drawOverviewTab, drawProjectHead, ENVIRONMENT_CHROME } from './views/project.js';
@@ -57,6 +59,7 @@ type ProjectTab = 'overview' | 'deployments' | 'logs' | 'environment';
 type Page =
   | { name: 'projects' }
   | { name: 'project'; app: string; tab: ProjectTab }
+  | { name: 'map' }
   | { name: 'services' }
   | { name: 'logs' }
   | { name: 'activity' }
@@ -102,6 +105,8 @@ export class Dashboard {
   private readonly ahead = new Map<string, number | null>();
   private readonly deployStates = new Map<string, Map<string, DeployState | null>>();
   private environment: Environment | null = null;
+  private roles: Roles = { balancers: new Map(), databases: new Map(), reports: new Map() };
+  private readingRoles = false;
   private detailsAt = 0;
   private readingDetails = false;
 
@@ -181,6 +186,9 @@ export class Dashboard {
     }
     this.readingDetails = true;
     this.detailsAt = this.now();
+    if (this.page.name === 'map') {
+      void this.readRoles();
+    }
     try {
       const { page } = this;
       const app = page.name === 'project' ? page.app : undefined;
@@ -243,6 +251,20 @@ export class Dashboard {
     }));
   }
 
+  /** Apart from the other details: a database that is starting can take seconds to say what it is. */
+  private async readRoles(): Promise<void> {
+    if (this.readingRoles) {
+      return;
+    }
+    this.readingRoles = true;
+    try {
+      this.roles = await readRoles(this.options.fleet.hosts);
+    } finally {
+      this.readingRoles = false;
+      this.options.redraw();
+    }
+  }
+
   private async readEnvironment(name: string): Promise<void> {
     const project = this.project(name);
     if (project === undefined) {
@@ -282,7 +304,7 @@ export class Dashboard {
     this.page = page;
     this.scroll = 0;
     this.controls.activeId = null;
-    if (page.name === 'project') {
+    if (page.name === 'project' || page.name === 'map') {
       this.wantDetails();
     }
     if (this.showsLogs()) {
@@ -634,7 +656,7 @@ export class Dashboard {
 
   private letter(text: string): boolean {
     const pages: Partial<Record<string, Page>> = {
-      1: { name: 'projects' }, 2: { name: 'services' }, 3: { name: 'logs' }, 4: { name: 'activity' },
+      1: { name: 'projects' }, 2: { name: 'map' }, 3: { name: 'services' }, 4: { name: 'logs' }, 5: { name: 'activity' },
     };
     const page = pages[text];
     if (page !== undefined) {
@@ -794,7 +816,7 @@ export class Dashboard {
     }
     this.railScroll = Math.min(this.railScroll, this.maxRailScroll);
     const running = this.active();
-    const notes = [String(this.projects().length), String(buildServices(this.options.fleet.hosts, servers).length), '', running === undefined ? '' : spinner(this.now())];
+    const notes = [String(this.projects().length), '', String(buildServices(this.options.fleet.hosts, servers).length), '', running === undefined ? '' : spinner(this.now())];
     drawRail(frame, rect, this.controls, {
       tabs: this.tabs().map((tab, index) => ({ ...tab, note: notes[index] })),
       apps,
@@ -808,11 +830,12 @@ export class Dashboard {
 
   private tabs(): Tab[] {
     const { page } = this;
-    const tab = (name: 'projects' | 'services' | 'logs' | 'activity', label: string, selected: boolean): Tab => ({
+    const tab = (name: 'projects' | 'map' | 'services' | 'logs' | 'activity', label: string, selected: boolean): Tab => ({
       id: `page:${name}`, label, selected, run: () => this.go({ name }),
     });
     return [
       tab('projects', 'Apps', page.name === 'projects' || page.name === 'project'),
+      tab('map', 'Map', page.name === 'map'),
       tab('services', 'Databases', page.name === 'services'),
       tab('logs', 'Logs', page.name === 'logs'),
       tab('activity', 'Activity', page.name === 'activity' || page.name === 'run'),
@@ -852,6 +875,28 @@ export class Dashboard {
       case 'project':
         this.drawProjectPage(frame, rect, page.app, page.tab);
         return;
+      case 'map': {
+        const topology = buildTopology(this.options.fleet.hosts, this.state.servers, this.roles, (app, server) => {
+          const row = this.rows.find((candidate) => candidate.app === app && candidate.server === server);
+          return row === undefined ? 'muted' : replicaStatus(row).tone;
+        });
+        this.maxScroll = drawMap(frame, rect, this.controls, {
+          topology, scroll: this.scroll,
+          open: (node) => {
+            if ('copies' in node) {
+              this.go({ name: 'services' });
+            } else if ('cpu' in node) {
+              this.go({ name: 'logs' });
+              this.dispatch({ type: 'enter', server: node.name, app: null });
+            } else if (node.apps.length === 1) {
+              this.openProject(node.apps[0]);
+            } else {
+              this.go({ name: 'projects' });
+            }
+          },
+        });
+        return;
+      }
       case 'services': {
         const services = buildServices(this.options.fleet.hosts, this.state.servers);
         this.maxScroll = Math.max(0, services.length - Math.max(1, Math.floor((rect.rows - SERVICES_HEAD) / SERVICE_ROWS)));

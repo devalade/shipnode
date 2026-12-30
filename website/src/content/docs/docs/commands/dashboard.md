@@ -25,6 +25,15 @@ It runs on your computer and connects with the SSH keys and config you already u
 - **Logs**: every server in one stream. Filter by level, server or process, search, pause, copy.
 - **Environment**: which variables differ between your env file and the server. Values are never shown.
 
+**Map** shows how everything is connected: the load balancer, the app servers behind it, and the databases they use, with a count of each.
+
+![The Map page of an example project: one load balancer, four app servers, Redis, and PostgreSQL with a primary and two replicas](/docs/dashboard-map.png)
+
+- `api ×2` means two copies of the app run on that server.
+- The primary is the database copy that takes writes now. ShipNode asks PostgreSQL, so it is right after a failover too.
+- A line turns red when the app behind it fails. Point at a card to follow its connections.
+- Click a server to read its logs, or a database to open Databases.
+
 **Databases** lists your databases and other containers, with buttons for logs, slow queries, replication state and restart, and for backups when the config has them.
 
 **Activity** keeps the output of every command you ran since you opened it.
@@ -56,7 +65,7 @@ The upload replaces the file on the server. Variables that exist only there are 
 | Arrows, `Tab` | Move between buttons |
 | `Enter` | Press the highlighted one |
 | `Esc` | Back |
-| `1` `2` `3` `4` | Apps, Databases, Logs, Activity |
+| `1` to `5` | Apps, Map, Databases, Logs, Activity |
 | `d` | Deploy the open app |
 | `/` | Find an app, or search the logs |
 | `r` | Refresh now |

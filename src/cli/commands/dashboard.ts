@@ -22,7 +22,7 @@ export async function cmdDashboard(
     fail(`Unknown app '${options.app}'. Known apps: ${config.apps.map((app) => app.name).join(', ')}`);
     return;
   }
-  const plan = planObserveHosts(config);
+  const plan = planObserveHosts(config, { balancers: true });
   if (plan.isErr()) {
     fail(plan.error.message);
     return;

@@ -58,7 +58,7 @@ export interface Rail {
 
 /** Rows the rail has for apps, and so how far it scrolls. */
 export function railRoom(rows: number, servers: number): number {
-  return Math.max(1, rows - 13 - serverRows(servers));
+  return Math.max(1, rows - 14 - serverRows(servers));
 }
 
 function serverRows(servers: number): number {
@@ -86,7 +86,7 @@ export function drawRail(frame: Frame, rect: Rect, controls: Controls, rail: Rai
     drawEnds(frame, { ...line, x, columns: width }, [span(tab.label, ink(tab.selected || active ? look.text : look.soft, { bold: tab.selected }))], [span(tab.note, ink(look.faint))]);
   });
 
-  const field: Rect = { x: rect.x + 1, y: rect.y + 9, columns: rect.columns - 2, rows: 1 };
+  const field: Rect = { x: rect.x + 1, y: rect.y + 5 + rail.tabs.length, columns: rect.columns - 2, rows: 1 };
   const { find } = rail;
   const hot = controls.add('find', field, find.start);
   surface(frame, field, find.typing || hot ? look.raised : look.card);
@@ -98,7 +98,7 @@ export function drawRail(frame: Frame, rect: Rect, controls: Controls, rail: Rai
   );
 
   const room = railRoom(rect.rows, rail.servers.length);
-  const top = rect.y + 11;
+  const top = field.y + 2;
   const shown = rail.apps.slice(rail.scroll, rail.scroll + room);
   shown.forEach((app, index) => {
     const line: Rect = { x: rect.x + 1, y: top + index, columns: rect.columns - 2, rows: 1 };
@@ -227,7 +227,7 @@ const HELP: ReadonlyArray<readonly [string, string]> = [
   ['arrows, tab', 'move between buttons'],
   ['enter', 'press the highlighted one'],
   ['esc', 'back'],
-  ['1 2 3 4', 'Apps, Databases, Logs, Activity'],
+  ['1 2 3 4 5', 'Apps, Map, Databases, Logs, Activity'],
   ['/', 'find an app, or search the logs'],
   ['d', 'deploy the open app'],
   ['wheel, page up/down', 'scroll'],

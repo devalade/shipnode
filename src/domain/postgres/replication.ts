@@ -379,3 +379,32 @@ export function writePrimaryHostCommand(cluster: string, address: string): strin
   const template = '/etc/cloud/templates/hosts.debian.tmpl';
   return `${edit('/etc/hosts')}; if [ -f ${template} ]; then ${edit(template)}; fi`;
 }
+
+/** What the primary says about its replicas now, which the config cannot know. */
+export interface ReplicationReport {
+  /** Writes wait for a replica. Deploy turns this off when no replica is connected. */
+  readonly synchronous: boolean;
+  /** Bytes each connected replica has yet to apply, by its address. */
+  readonly streaming: ReadonlyMap<string, number>;
+}
+
+/** Runs on the primary. `sync <t|f>`, then `<address> <bytes behind>` per connected replica. */
+export function reportCommand(accessory: string): string {
+  const sql =
+    "select 'sync ' || (current_setting('synchronous_standby_names') <> '')::text " +
+    "union all select coalesce(host(client_addr), 'local') || ' ' || coalesce(pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)::bigint, 0) " +
+    "from pg_stat_replication where state = 'streaming'";
+  return `sudo docker exec ${shellQuote(container(accessory))} psql -U postgres -d postgres -Atc ${shellQuote(sql)}`;
+}
+
+export function parseReport(output: string): ReplicationReport | null {
+  const lines = output.trim().split('\n').map((line) => line.trim().split(' '));
+  const sync = lines.find(([key]) => key === 'sync');
+  if (sync === undefined) {
+    return null;
+  }
+  return {
+    synchronous: sync[1] === 'true',
+    streaming: new Map(lines.flatMap(([address, bytes]) => (address === 'sync' || bytes === undefined ? [] : [[address, Number(bytes) || 0] as const]))),
+  };
+}
